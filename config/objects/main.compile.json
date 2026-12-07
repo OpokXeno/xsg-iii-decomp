@@ -3159,31 +3159,6 @@
     "-g"
    ]
   },
-  "tu182": {
-   "id": "main/tu182",
-   "ordinal": 182,
-   "path": "src/main/tu182.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/18",
-   "assembler_options": [
-    "-g"
-   ]
-  },
   "tu183": {
    "id": "main/tu183",
    "ordinal": 183,
@@ -3207,7 +3182,7 @@
    },
    "evidence": "reports/x3-compiler-calibration.md",
    "all_functions_accepted": false,
-   "accepted_functions": "0/51",
+   "accepted_functions": "0/69",
    "assembler_options": [
     "-g"
    ]

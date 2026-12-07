@@ -13,16 +13,13 @@
 #include "main/tu060.h"
 #include "main/runtime.h"
 #include "main/tu174.h"
-#include "main/tu182.h"
+#include "main/tu183.h"
 #include "main/tu175.h"
 #include "main/tu158.h"
 #include "main/tu188.h"
 #include "main/tu190.h"
 
 void fontDrawRotatedSpriteU232(ScreenPoint *pos, s32 cornerIndex, s32 offsetX, s32 offsetY);
-/* Menu functions this screen calls with records of its own view of their arguments. */
-s32 padButtonPressedIf(u8 enabled);
-s32 equipPageDrawPanel(s32 rawAlpha, void *page, void *rosterTable, void *savedStats);
 
 /* The PagedTable entries of this screen hold ids (message ids, item ids, character ids and kinds), not pointers:
    they are stored with (void *) and read back with (s32). */
@@ -80,23 +77,21 @@ typedef union BitRows {
 
 /* The voice screen state at gSeVoiceState (0x9D0 bytes). */
 typedef struct SeVoiceState {
-    u8 unk000[0x340];
+    DecodeBlock shardBlock;    /* +0x000: the shard field (shardFieldInit, shardFieldUpdate) */
     PagedTable commandMenu;    /* +0x340: the top menu, entries are message ids (100..107, 118) */
     PagedTable voiceKind;      /* +0x37C */
     PagedTable voiceTable;     /* +0x3B8 */
     PagedTable characterTable; /* +0x3F4: entries are character ids */
     SeVoiceTailBlock unk430; /* +0x430 */
-    u8 unk468[0xE8];
-    PagedTable unk550; /* +0x550 */
-    u8 unk58C[8];
-    PagedTable unk594; /* +0x594 */
-    u8 unk5D0[0x2A];
-    u16 unk5FA;
-    u8 unk5FC[0x6C];
-    u8 unk668[0x100];
-    u8 cdPath[0x180]; /* +0x768 */
-    BitRows bitRows;  /* +0x8E8 */
-    u8 scene;         /* +0x9C0 */
+    BattleStats savedStats;    /* +0x468: the stats equipPageDrawPanel compares against */
+    SaveLoadPage equipPage;    /* +0x550: the equip panel's page (equipPageDrawPanel) */
+    u8 unmodeled_600[0x664 - 0x600];
+    SaveLoadMessageDraw messageDraw; /* +0x664 */
+    u8 collectedIds[0x100];          /* +0x668 */
+    char cdPath[0x80];               /* +0x768 */
+    char sheetText[0x100];           /* +0x7E8 */
+    BitRows bitRows;                 /* +0x8E8 */
+    u8 scene;                        /* +0x9C0 */
     u8 unk9C1;
     s8 voiceFlags;  /* +0x9C2 */
     u8 bitRowIndex; /* +0x9C3 */
@@ -104,7 +99,8 @@ typedef struct SeVoiceState {
     u8 matchCount;  /* +0x9C5 */
     u8 unk9C6[2];
     u16 unk9C8;
-    u8 unk9CA[6];
+    u8 equipPairOpen; /* +0x9CA */
+    u8 unmodeled_9CB[0x9D0 - 0x9CB];
 } SeVoiceState;
 
 static SeVoiceState *gSeVoiceState;
@@ -213,7 +209,6 @@ void pxyEnableFlag8(void);
 void movieStepIfActive(void);
 void XenoActorDisp(void);
 void statusBlockFrameUpdate(void);
-void shardFieldInit(void *field);
 void seVoiceSceneEnter(s32 scene);
 void xglPadSetRepeat(s32 port, s32 mask, s32 delay, s32 interval);
 
@@ -284,7 +279,7 @@ s32 seVoiceScreenInit(s32 playMode) {
         scratchpadSendCmd23Mode0(&cdCommand);
     }
     gSeVoiceState->bitRows = gSeVoiceBitRowTemplate;
-    shardFieldInit(gSeVoiceState);
+    shardFieldInit(&gSeVoiceState->shardBlock);
     mcModuleReset();
     sheetStateReset();
     pagedTableInit(&gSeVoiceState->commandMenu, 10);
@@ -341,8 +336,8 @@ s32 seVoiceScreenInit(s32 playMode) {
     gSeVoiceState->unk430.unk0D = 10;
     gSeVoiceState->unk430.title = messageTextGet(84);
     gSeVoiceState->unk430.unk0E = 6;
-    pagedTableInit(&gSeVoiceState->unk550, 6);
-    pagedTableInit(&gSeVoiceState->unk594, 256);
+    pagedTableInit(&gSeVoiceState->equipPage.lists[0].table, 6);
+    pagedTableInit(&gSeVoiceState->equipPage.lists[1].table, 256);
     gSeVoiceCallbackFlag = 0;
     xglPadSetRepeat(0, 0xF000, 300, 3);
     return 1;
@@ -350,7 +345,6 @@ s32 seVoiceScreenInit(s32 playMode) {
 
 s32 xglPadSetDefaults();
 s32 memPoolFree(void *);
-s32 xcBlockFlagsReset(void *);
 
 /* Waits until the CD service is idle, releases the state block gSeVoiceState and clears the pointer. */
 void cdStateDestroy(void) {
@@ -358,94 +352,41 @@ void cdStateDestroy(void) {
     while (xglCdServiceIfPending() != 0) {
         statusBlockFrameUpdate();
     }
-    xcBlockFlagsReset(gSeVoiceState);
+    xcBlockFlagsReset(&gSeVoiceState->shardBlock);
     memPoolFree(gSeVoiceState);
     gSeVoiceState = 0;
 }
 
-typedef struct SeVoiceCtrlBits {
-    u32 state : 4;
-    u32 previousState : 4;
-    u32 confirm : 4;
-    u32 playing : 1;
-    u32 unk_13 : 19;
-} SeVoiceCtrlBits;
-
-typedef struct SeVoiceUnit {
-    PagedTable phaseMenu; /* 0x00: its cursor is the unit's phase, altPageSize bits 0x08/0x40/0x80 its status */
-    SteppedValue levelA;
-    u8 flag40;
-    u8 unk_41[0x3];
-    PagedTable sheetC; /* 0x44: the equipment list (equipMenuTableFill) */
-    SteppedValue levelB;
-    u8 flag84;
-    u8 unk_85[0x3];
-    TiFrameSheet box;
-    union {
-        u32 ctrl;
-        SeVoiceCtrlBits bits;
-    };
-    SteppedValue levelC;
-    u8 unk_B0[0x64];
-    void *showMessage; /* 0x114 */
-    u8 unk118[0x180];
-    u8 unk298[0x1D8];
-} SeVoiceUnit;
-
-typedef struct VoiceSheet {
-    PagedTable list; /* 0x00: the character table */
-    u8 unmodeled_3C[0x64 - 0x3C];
-    SteppedValue level; /* 0x64 */
-} VoiceSheet;
-
-typedef struct SeVoicePlaybackView {
-    u8 unk000[0x37C];
-    PagedTable voiceKind;
-    PagedTable voiceTable;
-    VoiceSheet sheet3F4;
-    u8 unk45C[0xC];
-
-    u8 unk468[0xE8];
-    SeVoiceUnit unit;
-    u8 unk9C0[2];
-    u8 voiceFlags;
-    u8 unk9C3[0x7];
-    u8 statusByte;
-} SeVoicePlaybackView;
-
-/* The voice screen state viewed as its playback layout. */
-#define gSeVoicePlayback ((SeVoicePlaybackView *) gSeVoiceState)
-
 void seVoiceStartDefault(unsigned int handle);
 
-/* Phase of a unit: its phase field, plus 5 when ctrl bit 12 is set. */
-#define unitPhase(u) ((u)->phaseMenu.cursor + (((u)->ctrl >> 12) & 1 ? 5 : 0))
+/* Selected equipment slot of the equip page: its list cursor, plus 5 when roster is 1. */
+#define equipPageSlot(page) ((page)->lists[0].table.cursor + ((page)->roster ? 5 : 0))
 
-static inline void sheetClear(VoiceSheet *sheet) {
-    sheet->list.flags &= ~1;
+static inline void sheetClear(PagedTable *table) {
+    table->flags &= ~PAGED_TABLE_CURSOR_UNLIT;
 }
 
-static inline void sheetSet(VoiceSheet *sheet) {
-    sheet->list.flags |= 1;
+static inline void sheetSet(PagedTable *table) {
+    table->flags |= PAGED_TABLE_CURSOR_UNLIT;
 }
 
-/* Sets the voice unit's mode (low nibble of ctrl; the old mode moves to the next nibble) and runs that mode's setup. */
 const CdPath gSeVoiceCdFilePath = { "mnu\\shop\\%02d.shp" };
 
 const CdCommand gSeVoiceCdCommand = { { 0x0a }, 0x80 };
 
+/* Sets equipPage.step (moving the old step to previousStep) and runs that step's setup. */
 void seVoiceUnitSetMode(s32 unitMode) {
-    SeVoiceUnit *unit;
+    SaveLoadPage *page;
     s32 i;
     s32 count;
     s32 phase;
 
-    unit = &gSeVoicePlayback->unit;
-    if ((unit->ctrl & 0xF) != unitMode) {
-        unit->ctrl = (unit->ctrl & ~0xF0) | ((unit->ctrl & 0xF) << 4);
-        unit->ctrl = (unit->ctrl & ~0xF) | (unitMode & 0xF);
+    page = &gSeVoiceState->equipPage;
+    if (page->step != unitMode) {
+        page->previousStep = page->step;
+        page->step = unitMode;
     }
-    gSeVoicePlayback->unit.showMessage = 0;
+    gSeVoiceState->messageDraw = 0;
     switch (unitMode) {
     case 2:
     case 5:
@@ -455,117 +396,113 @@ void seVoiceUnitSetMode(s32 unitMode) {
     case 11:
     default:
         mcStateSetupRequest(7, 0);
-        unit->bits.playing = gSeVoicePlayback->voiceFlags >> 2;
-        setSteppedTarget(&gSeVoicePlayback->sheet3F4.level, 0x80);
-        sheetClear(&gSeVoicePlayback->sheet3F4);
-        setSteppedTarget(&unit->levelA, 0);
-        setSteppedTarget(&unit->levelC, 0);
-        unit->flag84 = 0;
-        unit->flag40 = 0;
+        page->roster = (u8) gSeVoiceState->voiceFlags >> 2;
+        setSteppedTarget(&gSeVoiceState->unk430.stepValue2, 0x80);
+        sheetClear(&gSeVoiceState->characterTable);
+        setSteppedTarget(&page->lists[0].fade, 0);
+        setSteppedTarget(&page->alpha, 0);
+        page->lists[1].mode = 0;
+        page->lists[0].mode = 0;
         break;
     case 3:
         mcStateSetupRequest(15, 0);
-        setSteppedTarget(&gSeVoicePlayback->sheet3F4.level, 0);
-        sheetSet(&gSeVoicePlayback->sheet3F4);
-        if (unit->flag40 != 2) {
-            count = (unit->ctrl >> 12) & 1 ? 6 : 5;
-            pagedTableSetPageSizes(&unit->phaseMenu, count, 0);
+        setSteppedTarget(&gSeVoiceState->unk430.stepValue2, 0);
+        sheetSet(&gSeVoiceState->characterTable);
+        if (page->lists[0].mode != 2) {
+            count = page->roster ? 6 : 5;
+            pagedTableSetPageSizes(&page->lists[0].table, count, 0);
             for (i = 0; i < count; i++) {
-                pagedTableAppend(&unit->phaseMenu, (void *) i, 2);
+                pagedTableAppend(&page->lists[0].table, (void *) i, 2);
             }
-            pagedTableSetTextBox(&unit->phaseMenu, 0, 0xE0, 0x2F);
+            pagedTableSetTextBox(&page->lists[0].table, 0, 0xE0, 0x2F);
         }
-        unit->flag40 = 2;
-        unit->phaseMenu.altPageSize &= 0xFF77;
-        setSteppedTarget(&unit->levelA, 0x80);
-        setSteppedTarget(&unit->levelB, 0);
-        setSteppedTarget(&unit->levelC, 0x80);
-        unit->ctrl &= ~0xF00;
-        phase = unitPhase(unit);
-        if ((u32) (phase - 2) < 3u) {
-            mcStateSetupRequest(
-                15, messageTextGet(0x21));
+        page->lists[0].mode = 2;
+        page->lists[0].table.altPageSize &= ~0x88;
+        setSteppedTarget(&page->lists[0].fade, 0x80);
+        setSteppedTarget(&page->lists[1].fade, 0);
+        setSteppedTarget(&page->alpha, 0x80);
+        page->selectedEntry = 0;
+        phase = equipPageSlot(page);
+        if (phase >= 2 && phase <= 4) {
+            mcStateSetupRequest(15, messageTextGet(0x21));
             return;
         }
         mcStateSetupRequest(15, 0);
         return;
     case 4:
-        pagedTableSetPageSizes(&unit->sheetC, 10, 0x20);
-        equipMenuTableFill(&unit->sheetC,
-                      (s32) pagedTableGetCurrentEntry(&gSeVoicePlayback->sheet3F4.list),
-                      gSeVoicePlayback->unit.unk118, unitPhase(unit));
-        tiSheetCopyFields(&unit->box, &unit->sheetC);
-        unit->phaseMenu.altPageSize |= 0x88;
-        unit->flag40 = 2;
-        setSteppedTarget(&unit->levelA, 0);
-        setSteppedTarget(&unit->levelB, 0x80);
-        phase = unitPhase(unit);
+        pagedTableSetPageSizes(&page->lists[1].table, 10, 0x20);
+        equipMenuTableFill(&page->lists[1].table,
+                           (s32) pagedTableGetCurrentEntry(&gSeVoiceState->characterTable),
+                           gSeVoiceState->collectedIds, equipPageSlot(page));
+        tiSheetCopyFields(&page->sheet, &page->lists[1].table);
+        page->lists[0].table.altPageSize |= 0x88;
+        page->lists[0].mode = 2;
+        setSteppedTarget(&page->lists[0].fade, 0);
+        setSteppedTarget(&page->lists[1].fade, 0x80);
+        phase = equipPageSlot(page);
         mcStateSetupRequest(
-            15, (((unit->ctrl >> 8) & 0xF) == 0 && ((u32) (phase - 2) < 3u || phase == 10))
+            15, (page->selectedEntry == 0 && ((phase >= 2 && phase <= 4) || phase == 10))
                     ? messageTextGet(0x21)
                     : 0);
-        unit->box.originX = 0x80F8;
-        unit->box.originY = 0x7A88;
-        unit->box.columns = 1;
-        unit->box.rows = 10;
-        unit->box.valueColumn = 2;
-        unit->box.valueColumnB = 2;
-        if ((unit->ctrl >> 12) & 1) {
-            if (unit->phaseMenu.cursor == 4) {
-                unit->box.cellWidthA = 0x900;
-                unit->box.cellWidthB = 0x200;
-                unit->box.cellWidthC = 0x200;
-                unit->box.title = 0;
-                unit->box.messageText = messageTextGet(0xE3);
-                unit->box.textB = messageTextGet(0x53);
-                unit->flag84 = 2;
+        page->sheet.originX = CELL_GS_X(0x110);
+        page->sheet.originY = CELL_GS_Y(0x89);
+        page->sheet.columns = 1;
+        page->sheet.rows = 10;
+        page->sheet.valueColumn = 2;
+        page->sheet.valueColumnB = 2;
+        if (page->roster) {
+            if (page->lists[0].table.cursor == 4) {
+                page->sheet.cellWidthA = 0x900;
+                page->sheet.cellWidthB = 0x200;
+                page->sheet.cellWidthC = 0x200;
+                page->sheet.title = 0;
+                page->sheet.messageText = messageTextGet(0xE3);
+                page->sheet.textB = messageTextGet(0x53);
+                page->lists[1].mode = 2;
                 break;
-            } else if (unit->phaseMenu.cursor == 5) {
-                unit->box.cellWidthA = 0x900;
-                unit->box.cellWidthB = 0x200;
-                unit->box.cellWidthC = 0x200;
-                unit->box.title = 0;
-                unit->box.messageText = messageTextGet(0xEF);
-                unit->box.textB = messageTextGet(0x53);
-                unit->flag84 = 3;
+            } else if (page->lists[0].table.cursor == 5) {
+                page->sheet.cellWidthA = 0x900;
+                page->sheet.cellWidthB = 0x200;
+                page->sheet.cellWidthC = 0x200;
+                page->sheet.title = 0;
+                page->sheet.messageText = messageTextGet(0xEF);
+                page->sheet.textB = messageTextGet(0x53);
+                page->lists[1].mode = 3;
                 break;
             }
         }
-        unit->box.cellWidthA = 0xB00;
-        unit->box.cellWidthB = 0x200;
-        unit->box.cellWidthC = 0;
-        unit->box.title = 0;
-        unit->box.messageText = messageTextGet(0x53);
-        unit->box.textB = 0;
-        unit->flag84 = 1;
+        page->sheet.cellWidthA = 0xB00;
+        page->sheet.cellWidthB = 0x200;
+        page->sheet.cellWidthC = 0;
+        page->sheet.title = 0;
+        page->sheet.messageText = messageTextGet(0x53);
+        page->sheet.textB = 0;
+        page->lists[1].mode = 1;
         break;
     case 7:
         mcStateSetupRequest(7, 0);
-        gSeVoicePlayback->unit.showMessage = sceneShowMsgPairD7;
+        gSeVoiceState->messageDraw = sceneShowMsgPairD7;
         break;
     case 8:
-        phase = unitPhase(unit);
+        phase = equipPageSlot(page);
         mcStateSetupRequest(7, 0);
-        gSeVoicePlayback->unit.showMessage =
-            (phase == 5) ? sceneShowMsgPairE7 : sceneShowMsgPairE5;
+        gSeVoiceState->messageDraw = (phase == 5) ? sceneShowMsgPairE7 : sceneShowMsgPairE5;
         break;
     case 12:
         mcStateSetupRequest(7, 0);
-        gSeVoicePlayback->unit.showMessage = sceneShowMsgPairE8;
+        gSeVoiceState->messageDraw = sceneShowMsgPairE8;
         seVoiceStartDefault(3);
         break;
     }
 }
 
-void movieStartPlayback(void *, s32);
 s32 statusHeaderIsReadyMode20(void);
 s32 statusHeaderIsReadyMode40(void);
-void statusReadSync(u8 *, s32);
 
 /* Per-frame voice unit update: steps its levels, reacts to the status header flags and advances the unit by its mode. */
 void seVoiceUnitUpdate(void) {
-    SeVoicePlaybackView *state = gSeVoicePlayback;
-    SeVoiceUnit *unit = &state->unit;
+    SeVoiceState *state = gSeVoiceState;
+    SaveLoadPage *page = &state->equipPage;
     s32 stepDelta;
     s32 stepStarted = 0;
     s32 phase;
@@ -573,34 +510,32 @@ void seVoiceUnitUpdate(void) {
     s32 entryId;
     s32 valueBefore;
 
-    if (unit->flag40 != 0) {
-        pagedTableAnimateSlots(&unit->phaseMenu);
+    if (page->lists[0].mode != 0) {
+        pagedTableAnimateSlots(&page->lists[0].table);
     }
-    if (unit->flag84 != 0) {
-        pagedTableAnimateSlots(&unit->sheetC);
+    if (page->lists[1].mode != 0) {
+        pagedTableAnimateSlots(&page->lists[1].table);
     }
-    stepValueTowardTarget(&unit->levelA);
-    stepValueTowardTarget(&unit->levelB);
-    stepValueTowardTarget(&unit->levelC);
-    if ((unit->ctrl & 0xF) != 2 && (unit->ctrl & 0xF) != 7 && (unit->ctrl & 0xF) != 8) {
+    stepValueTowardTarget(&page->lists[0].fade);
+    stepValueTowardTarget(&page->lists[1].fade);
+    stepValueTowardTarget(&page->alpha);
+    if (page->step != 2 && page->step != 7 && page->step != 8) {
         if (getStatusHeader()->pressed & 0xC) {
             if (getStatusHeader()->pressed & 4) {
                 stepStarted = 1;
-                pagedTableMoveCursor(&gSeVoicePlayback->sheet3F4.list,
-                                                        -1);
+                pagedTableMoveCursor(&gSeVoiceState->characterTable, -1);
                 seVoiceStartDefault(1);
             }
             if (getStatusHeader()->pressed & 8) {
                 stepStarted = 1;
-                pagedTableMoveCursor(&gSeVoicePlayback->sheet3F4.list,
-                                                        1);
+                pagedTableMoveCursor(&gSeVoiceState->characterTable, 1);
                 seVoiceStartDefault(1);
             }
             seVoiceKindCursorSeek(getStatusHeader()->pressed & 4);
         }
     }
 
-    switch (unit->ctrl & 0xF) {
+    switch (page->step) {
     case 2:
     case 5:
     case 6:
@@ -608,10 +543,9 @@ void seVoiceUnitUpdate(void) {
     case 10:
     case 11:
     default:
-        sheetMoved = pagedTableUpdate(&gSeVoicePlayback->sheet3F4.list, &stepDelta);
-        pagedTableAnimateSlots(&gSeVoicePlayback->sheet3F4.list);
-        sheetSetIndex(
-            messageTextGet(((unit->ctrl >> 12) & 1) + 0xF4));
+        sheetMoved = pagedTableUpdate(&gSeVoiceState->characterTable, &stepDelta);
+        pagedTableAnimateSlots(&gSeVoiceState->characterTable);
+        sheetSetIndex(messageTextGet(page->roster + 0xF4));
         if (stepDelta != 0) {
             if (stepDelta > 0) {
                 seVoiceStartDefault(2);
@@ -628,107 +562,100 @@ void seVoiceUnitUpdate(void) {
         }
         break;
     case 3:
-        sheetMoved = pagedTableUpdate(&unit->phaseMenu, &stepDelta);
+        sheetMoved = pagedTableUpdate(&page->lists[0].table, &stepDelta);
         sheetSetIndex(messageTextGet(0xF2));
         if (sheetMoved != 0) {
             if (stepDelta == 0) {
                 seVoiceStartDefault(1);
             }
-            phase = unitPhase(unit);
-            if (((unit->ctrl >> 8) & 0xF) != 0 && (u32) (phase - 2) >= 3u) {
-                unit->ctrl &= ~0xF00;
+            phase = equipPageSlot(page);
+            if (page->selectedEntry != 0 && (phase < 2 || phase > 4)) {
+                page->selectedEntry = 0;
             }
-            if (((unit->ctrl >> 8) & 0xF) == 0 && (u32) (phase - 2) < 3u) {
-                mcStateSetupRequest(
-                    15, messageTextGet(0x21));
+            if (page->selectedEntry == 0 && (phase >= 2 && phase <= 4)) {
+                mcStateSetupRequest(15, messageTextGet(0x21));
             } else {
                 mcStateSetupRequest(15, 0);
             }
         }
-        phase = unitPhase(unit);
-        if (((unit->ctrl >> 8) & 0xF) != 0) {
-            if ((u32) (phase - 2) >= 3u) {
-                unit->ctrl = unit->ctrl & ~0xF00;
+        phase = equipPageSlot(page);
+        if (page->selectedEntry != 0) {
+            if (phase < 2 || phase > 4) {
+                page->selectedEntry = 0;
                 mcStateSetupRequest(15, 0);
             }
-        } else if (((getStatusHeader()->pressed & 0x80) != 0) && (u32) (phase - 2) < 3u) {
-            unit->ctrl = (unit->ctrl & ~0xF00) | 0x100;
+        } else if (((getStatusHeader()->pressed & 0x80) != 0) && (phase >= 2 && phase <= 4)) {
+            page->selectedEntry = 1;
             mcStateSetupRequest(15, 0);
             seVoiceStartDefault(6);
         }
-        if (unit->levelB.level == 0) {
-            unit->phaseMenu.altPageSize &= 0xFFBF;
+        if (page->lists[1].fade.level == 0) {
+            page->lists[0].table.altPageSize &= ~0x40;
         }
         if (stepDelta != 0) {
             if (stepDelta > 0) {
-                unit->ctrl = unit->ctrl & ~0xF00;
+                page->selectedEntry = 0;
                 seVoiceUnitSetMode(4);
-                unit->phaseMenu.altPageSize &= 0xFFBF;
+                page->lists[0].table.altPageSize &= ~0x40;
                 seVoiceStartDefault(2);
             } else {
-                if (((unit->ctrl >> 8) & 0xF) != 0) {
-                    unit->ctrl = unit->ctrl & ~0xF00;
-                    mcStateSetupRequest(
-                        15, messageTextGet(0x21));
+                if (page->selectedEntry != 0) {
+                    page->selectedEntry = 0;
+                    mcStateSetupRequest(15, messageTextGet(0x21));
                 } else {
                     seVoiceUnitSetMode(2);
-                    unit->phaseMenu.altPageSize &= 0xFFBF;
+                    page->lists[0].table.altPageSize &= ~0x40;
                 }
                 seVoiceStartDefault(8);
             }
         }
         break;
     case 4:
-        phase = unitPhase(unit);
+        phase = equipPageSlot(page);
         if (phase == 10) {
             sheetSetIndex(messageTextGet(0xE6));
         } else {
-            movieStartPlayback(gSeVoicePlayback->unit.unk298, phase);
+            movieStartPlayback(gSeVoiceState->sheetText, phase);
         }
-        if (pagedTableUpdate(&unit->sheetC, &stepDelta) != 0 && stepDelta == 0) {
+        if (pagedTableUpdate(&page->lists[1].table, &stepDelta) != 0 && stepDelta == 0) {
             seVoiceStartDefault(1);
         }
         if (stepStarted != 0) {
-            equipMenuTableFill(&unit->sheetC,
-                          (s32) pagedTableGetCurrentEntry(&gSeVoicePlayback->sheet3F4.list),
-                          gSeVoicePlayback->unit.unk118,
-                          unitPhase(unit));
+            equipMenuTableFill(&page->lists[1].table,
+                               (s32) pagedTableGetCurrentEntry(&gSeVoiceState->characterTable),
+                               gSeVoiceState->collectedIds, equipPageSlot(page));
         }
-        sheetMoved = pagedTableUpdate(&unit->phaseMenu, &stepDelta);
+        sheetMoved = pagedTableUpdate(&page->lists[0].table, &stepDelta);
         if (sheetMoved != 0 && stepDelta == 0) {
             seVoiceUnitSetMode(4);
             seVoiceStartDefault(1);
-            if (((unit->ctrl >> 8) & 0xF) == 0) {
-                phase = unitPhase(unit);
-                mcStateSetupRequest(
-                    15, ((u32) (phase - 2) < 3u || phase == 10)
-                            ? messageTextGet(0x21)
-                            : 0);
+            if (page->selectedEntry == 0) {
+                phase = equipPageSlot(page);
+                mcStateSetupRequest(15, ((phase >= 2 && phase <= 4) || phase == 10) ? messageTextGet(0x21) : 0);
             }
         }
-        tiSheetCopyTrailingField(&unit->box, &unit->sheetC);
-        phase = unitPhase(unit);
-        if (((unit->ctrl >> 8) & 0xF) != 0) {
-            if ((u32) (phase - 2) >= 3u && phase != 10) {
-                unit->ctrl = unit->ctrl & ~0xF00;
+        tiSheetCopyTrailingField(&page->sheet, &page->lists[1].table);
+        phase = equipPageSlot(page);
+        if (page->selectedEntry != 0) {
+            if ((phase < 2 || phase > 4) && phase != 10) {
+                page->selectedEntry = 0;
                 mcStateSetupRequest(15, 0);
             }
-        } else if (((getStatusHeader()->pressed & 0x80) != 0) &&
-                   ((u32) (phase - 2) < 3u || phase == 10)) {
-            unit->ctrl = (unit->ctrl & ~0xF00) | 0x100;
+        } else if (((getStatusHeader()->pressed & 0x80) != 0) && ((phase >= 2 && phase <= 4) || phase == 10)) {
+            page->selectedEntry = 1;
             mcStateSetupRequest(15, 0);
             seVoiceStartDefault(6);
         }
-        if (statusHeaderIsReadyMode20() != 0 && unit->sheetC.filledEntryCount != 0) {
+        if (statusHeaderIsReadyMode20() != 0 && page->lists[1].table.filledEntryCount != 0) {
             valueBefore = 0;
-            entryId = (s32) pagedTableGetCurrentEntry(&gSeVoicePlayback->sheet3F4.list);
+            entryId = (s32) pagedTableGetCurrentEntry(&gSeVoiceState->characterTable);
             if (phase == 5) {
                 valueBefore = equipSlotGet(entryId, 6)[0];
             }
-            if (equipSlotCommand(entryId, phase, (s32) pagedTableGetCurrentEntry(&unit->sheetC)) != 0) {
+            if (equipSlotCommand(entryId, phase, (s32) pagedTableGetCurrentEntry(&page->lists[1].table)) != 0) {
                 seVoiceStartDefault(2);
                 gSeVoiceCallbackFlag = 1;
-                tiSheetCopyTrailingField(&unit->box, &unit->sheetC);
+                tiSheetCopyTrailingField(&page->sheet, &page->lists[1].table);
                 if (phase == 9) {
                     if (unitSkillsClear(entryId) != 0) {
                         seVoiceUnitSetMode(8);
@@ -738,29 +665,26 @@ void seVoiceUnitUpdate(void) {
                         seVoiceUnitSetMode(8);
                     }
                 }
-                statusReadSync(&gSeVoicePlayback->statusByte, entryId);
+                statusReadSync(&gSeVoiceState->equipPairOpen, entryId);
             } else {
                 seVoiceStartDefault(3);
             }
             break;
         }
         if (statusHeaderIsReadyMode40() != 0) {
-            if (((unit->ctrl >> 8) & 0xF) != 0) {
-                unit->ctrl &= ~0xF00;
-                mcStateSetupRequest(
-                    15, ((u32) (phase - 2) < 3u || phase == 10)
-                            ? messageTextGet(0x21)
-                            : 0);
-            } else if (gSeVoicePlayback->statusByte != 0) {
+            if (page->selectedEntry != 0) {
+                page->selectedEntry = 0;
+                mcStateSetupRequest(15, ((phase >= 2 && phase <= 4) || phase == 10) ? messageTextGet(0x21) : 0);
+            } else if (gSeVoiceState->equipPairOpen != 0) {
                 seVoiceUnitSetMode(12);
             } else {
                 seVoiceUnitSetMode(3);
-                unit->phaseMenu.altPageSize |= 0x40;
+                page->lists[0].table.altPageSize |= 0x40;
             }
             seVoiceStartDefault(8);
             break;
         }
-        if (padButtonPressedIf(gSeVoicePlayback->statusByte) != 0) {
+        if (padButtonPressedIf(gSeVoiceState->equipPairOpen) != 0) {
             seVoiceUnitSetMode(12);
         }
         break;
@@ -786,7 +710,8 @@ void seVoiceUnitUpdate(void) {
 }
 
 void seVoiceStartEntry(s32 entryId) {
-    equipPageDrawPanel(entryId & 0xFF, &gSeVoiceState->unk550, &gSeVoiceState->characterTable, &gSeVoiceState->unk468);
+    equipPageDrawPanel(entryId & 0xFF, &gSeVoiceState->equipPage, &gSeVoiceState->characterTable,
+                       &gSeVoiceState->savedStats);
 }
 
 extern s8 gVsyncsPerFrame;
@@ -866,8 +791,7 @@ typedef struct SeVoiceRecordsView {
     u8 unk110A[2];
     short spriteFrame1112;
     u8 unk1114[0xE];
-    BattleStats unk468;
-    u8 unk550[0xAA];
+    u8 unmodeled_468[0x5FA - 0x468];
     u16 fadeLevel;
     u8 unk532[0x4];
     SeVoiceRecord records[8];
@@ -924,7 +848,7 @@ void seVoiceRecordTableDraw(s32 voiceSlot, s32 kindSlot, s32 index) {
         s32 needsRestore = 1;
 
         voiceSlotState = battleEntrySlot(voiceSlot);
-        ((SeVoiceRecordsView *) gSeVoiceState)->unk468 = *unitGetValueById(voiceSlot);
+        gSeVoiceState->savedStats = *unitGetValueById(voiceSlot);
         savedKindValue = equipSlotGet(voiceSlot, kindSlot)[0];
         if (kindSlot == 5) {
             pairedKindValue = equipSlotGet(voiceSlot, 6)[0];
@@ -950,58 +874,58 @@ void seVoiceRecordTableDraw(s32 voiceSlot, s32 kindSlot, s32 index) {
             switch (index) {
             case 0:
                 messageId = messageTextGet(0x3D);
-                savedValue = ((SeVoiceRecordsView *) gSeVoiceState)->unk468.maxHp;
+                savedValue = gSeVoiceState->savedStats.maxHp;
                 liveVoiceValue = voiceBlock->maxHp;
                 break;
             case 1:
                 messageId = messageTextGet(voiceSlot >= 13 ? 0x4C : 0x3E);
                 liveVoiceValue = voiceBlock->maxEp;
-                savedValue = ((SeVoiceRecordsView *) gSeVoiceState)->unk468.maxEp;
+                savedValue = gSeVoiceState->savedStats.maxEp;
                 break;
             case 2:
                 messageId = messageTextGet(voiceSlot >= 13 ? 0x4E : 0x41);
                 liveVoiceValue = voiceBlock->physAttack;
-                savedValue = ((SeVoiceRecordsView *) gSeVoiceState)->unk468.physAttack;
+                savedValue = gSeVoiceState->savedStats.physAttack;
                 break;
             case 3:
                 messageId = messageTextGet(voiceSlot >= 13 ? 0x4F : 0x42);
                 liveVoiceValue = voiceBlock->physDefence;
-                savedValue = ((SeVoiceRecordsView *) gSeVoiceState)->unk468.physDefence;
+                savedValue = gSeVoiceState->savedStats.physDefence;
                 break;
             case 4:
                 messageId = messageTextGet(0x46);
                 liveVoiceValue = voiceBlock->magAttack;
-                savedValue = ((SeVoiceRecordsView *) gSeVoiceState)->unk468.magAttack;
+                savedValue = gSeVoiceState->savedStats.magAttack;
                 break;
             case 5:
                 messageId = messageTextGet(0x47);
                 liveVoiceValue = voiceBlock->magDefence;
-                savedValue = ((SeVoiceRecordsView *) gSeVoiceState)->unk468.magDefence;
+                savedValue = gSeVoiceState->savedStats.magDefence;
                 break;
             case 6:
                 messageId = messageTextGet(0x5E);
                 liveVoiceValue = voiceBlock->maxBreak;
-                savedValue = ((SeVoiceRecordsView *) gSeVoiceState)->unk468.maxBreak;
+                savedValue = gSeVoiceState->savedStats.maxBreak;
                 break;
             case 7:
                 messageId = messageTextGet(0x43);
                 liveVoiceValue = voiceBlock->hitRate;
-                savedValue = ((SeVoiceRecordsView *) gSeVoiceState)->unk468.hitRate;
+                savedValue = gSeVoiceState->savedStats.hitRate;
                 break;
             case 8:
                 messageId = messageTextGet(0x44);
                 liveVoiceValue = voiceBlock->evadeRate;
-                savedValue = ((SeVoiceRecordsView *) gSeVoiceState)->unk468.evadeRate;
+                savedValue = gSeVoiceState->savedStats.evadeRate;
                 break;
             case 9:
                 messageId = messageTextGet(0x45);
                 liveVoiceValue = voiceBlock->rollBias;
-                savedValue = ((SeVoiceRecordsView *) gSeVoiceState)->unk468.rollBias;
+                savedValue = gSeVoiceState->savedStats.rollBias;
                 break;
             case 10:
                 messageId = messageTextGet(0x48);
                 liveVoiceValue = voiceBlock->critRate;
-                savedValue = ((SeVoiceRecordsView *) gSeVoiceState)->unk468.critRate;
+                savedValue = gSeVoiceState->savedStats.critRate;
                 break;
             }
             if (savedValue != liveVoiceValue) {
@@ -1093,7 +1017,6 @@ void seVoiceRecordTableDraw(s32 voiceSlot, s32 kindSlot, s32 index) {
 
 void xglFontFlush(void);
 void fontQueueSpriteReset(void);
-void shardFieldUpdate(SeVoiceRecordsView *state);
 void seVoicePanelDraw(s32 alpha);
 void mcStateSeekEntry(s32 value);
 
@@ -1107,7 +1030,8 @@ void seVoiceScreenDraw(void) {
     xglFontSetAlphaScale(((SeVoiceRecordsView *) gSeVoiceState)->fadePhase < 16
                              ? (u8) (((SeVoiceRecordsView *) gSeVoiceState)->fadePhase << 3)
                              : 128);
-    shardFieldUpdate(((SeVoiceRecordsView *) gSeVoiceState));
+    /* shardFieldUpdate takes the ShardField view of the same block */
+    shardFieldUpdate((ShardField *) &gSeVoiceState->shardBlock);
     xglFontSetAlphaScale(128);
     xglFontFreeBuffer();
     fontQueueColorState(0x80808080);
@@ -1172,8 +1096,8 @@ void seVoiceScreenDraw(void) {
         helpBarDraw(0, 11, messageTextGet(3), 0);
         break;
     }
-    if (((SeVoiceRecordsView *) gSeVoiceState)->onFinish != 0) {
-        ((SeVoiceRecordsView *) gSeVoiceState)->onFinish();
+    if (gSeVoiceState->messageDraw != 0) {
+        gSeVoiceState->messageDraw();
     }
     xglFontSetAlphaScale(128);
 }
@@ -1505,8 +1429,8 @@ void seVoiceListBuild(s32 unusedArg, s32 restoreFlag) {
         break;
     case 1:
         gSeVoiceState->bitRowIndex = 0;
-        voiceListSize = inventoryHeldItemsCollect(gSeVoiceState->unk668, gSeVoiceState->bitRowIndex);
-        voiceListItems = gSeVoiceState->unk668;
+        voiceListSize = inventoryHeldItemsCollect(gSeVoiceState->collectedIds, gSeVoiceState->bitRowIndex);
+        voiceListItems = gSeVoiceState->collectedIds;
         break;
     case 2:
     case 6:
@@ -1517,8 +1441,8 @@ void seVoiceListBuild(s32 unusedArg, s32 restoreFlag) {
     case 3:
     case 7:
         gSeVoiceState->bitRowIndex = slotKindResolve((s32) pagedTableGetCurrentEntry(&gSeVoiceState->voiceKind));
-        voiceListSize = inventoryHeldItemsCollect(gSeVoiceState->unk668, gSeVoiceState->bitRowIndex);
-        voiceListItems = gSeVoiceState->unk668;
+        voiceListSize = inventoryHeldItemsCollect(gSeVoiceState->collectedIds, gSeVoiceState->bitRowIndex);
+        voiceListItems = gSeVoiceState->collectedIds;
         break;
     }
     if (restoreFlag == 0) {
@@ -1639,10 +1563,9 @@ void seVoicePlayAndSetup(void) {
     seekPending = 1;
     playTitleText = messageTextGet((gSeVoiceState->voiceFlags & 1) ? 0x79 : 0x77);
     voiceKindEntry = (s32) pagedTableGetCurrentEntry(&gSeVoiceState->voiceKind);
-    sprintf(
-        &gSeVoiceState->cdPath[0x80], playTitleText, messageTextGet(voiceKindEntry + 0x7B));
+    sprintf(gSeVoiceState->sheetText, playTitleText, messageTextGet(voiceKindEntry + 0x7B));
     sheetSetIndex(0);
-    sheetSetIndex(&gSeVoiceState->cdPath[0x80]);
+    sheetSetIndex(gSeVoiceState->sheetText);
     gSeVoiceState->matchCount = 0;
     voiceSlot = seVoiceLookupSlot();
     if (voiceSlot == 0) {
@@ -1740,7 +1663,7 @@ void seVoiceSceneEnter(s32 scene) {
         mcStateSetupRequest(7, 0);
         return;
     case 7:
-        gSeVoiceState->unk5FA = 0;
+        gSeVoiceState->equipPage.drawAlpha = 0;
         seVoiceUnitSetMode(2);
         return;
     case 1:

@@ -106,6 +106,14 @@ typedef struct PartyGrowthEntry {
     } growth;
 } PartyGrowthEntry;
 
+/* The kinds of a group entry (LearnGroupEntry.kind), dispatched by groupEntryApply. */
+enum GroupEntryKind {
+    GROUP_KIND_SLOT_FLAG = 1,
+    GROUP_KIND_ITEM_FLAG = 2,
+    GROUP_KIND_ACTION_KEY = 3,
+    GROUP_KIND_EXP_FLAG = 4
+};
+
 /* An entry of a group: what a party member learns. */
 typedef struct LearnGroupEntry {
     u8 kind;

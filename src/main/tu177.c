@@ -1130,16 +1130,16 @@ u8 skillBoardNodeTypeGet(s32 character, s32 page, s32 row, s32 column) {
 }
 
 /* Value (low byte) of the same skill-board node. */
-u8 skillBoardNodeValueGet(s32 character, s32 page, s32 row, s32 column) {
+s32 skillBoardNodeValueGet(s32 character, s32 page, s32 row, s32 column) {
     if (page >= 2) {
         page &= 1;
         row--;
         if (row < 0) {
             return 0;
         }
-        return gSkillBoardUpperNodes[character - 1][page][row].nodes[column];
+        return (u8) gSkillBoardUpperNodes[character - 1][page][row].nodes[column];
     }
-    return gSkillBoardNodes[character - 1][page][row][column];
+    return (u8) gSkillBoardNodes[character - 1][page][row][column];
 }
 
 /* Cost of the skill-board node at page, row and column of character; 0 for row 0 of pages 2 and up. */

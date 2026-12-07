@@ -59,7 +59,7 @@ s32 skillBoardRowBitTest(s32 character, s32 page, s32 row, s32 column);
 s32 skillBoardRowNibbleGet(s32 character, s32 page, s32 row);
 /* Type, value and cost of the skill-board node at page, row and column of character. */
 u8 skillBoardNodeTypeGet(s32 character, s32 page, s32 row, s32 column);
-u8 skillBoardNodeValueGet(s32 character, s32 page, s32 row, s32 column);
+s32 skillBoardNodeValueGet(s32 character, s32 page, s32 row, s32 column);
 u16 skillBoardNodeCostGet(s32 character, s32 page, s32 row, s32 column);
 s32 skillBoardRowVisible(s32 character, s32 page, s32 row);
 EquipDescriptor *equipDescriptorGet(s32 itemId);

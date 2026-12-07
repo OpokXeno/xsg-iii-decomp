@@ -6275,7 +6275,6 @@
   "tu177",
   "tu178",
   "xgl_cd_clock",
-  "tu182",
   "tu183",
   "res_get_path",
   "tu185",
@@ -79300,12 +79299,12 @@
    }
   },
   {
-   "id": "main/tu182",
+   "id": "main/tu183",
    "unit": "main",
-   "ordinal": 182,
-   "name": "tu182",
-   "path": "src/main/tu182.c",
-   "scaffold_path": "scaffold/src/main/tu182.c",
+   "ordinal": 183,
+   "name": "tu183",
+   "path": "src/main/tu183.c",
+   "scaffold_path": "scaffold/src/main/tu183.c",
    "kind": "gcc",
    "mode": "c",
    "category": "game",
@@ -79314,8 +79313,8 @@
    "in_scope": true,
    "boundary_kind": "inferred",
    "boundary_evidence": [
-    "model log-odds -0.68",
-    "precision of this score band on X1, held out: 0.188 (12/64)"
+    "model log-odds -1.36",
+    "precision of this score band on X1, held out: 0.19 (19/100)"
    ],
    "boundary_confidence": "low",
    "provisional": true,
@@ -79344,7 +79343,7 @@
     "assembler_class": "LA29",
     "assembler_confidence": "medium",
     "g_flag": "-G4",
-    "g_basis": "19 gp-relative instructions in the code; was -G8, -G4 by reports/x3-g4-threshold.md (user order 2026-11-24)",
+    "g_basis": "456 gp-relative instructions in the code; was -G8, -G4 by reports/x3-g4-threshold.md (user order 2026-11-24)",
     "g_confidence": "high",
     "optimization": "-O2",
     "source": "reports/x3-compiler-calibration.md"
@@ -79352,7 +79351,7 @@
    "accepted": {
     "all_functions_accepted": false,
     "functions": 0,
-    "of": 18,
+    "of": 69,
     "migration_hints": [],
     "records": []
    },
@@ -79518,94 +79517,7 @@
      "va": "0x002260c8",
      "name_basis": "address",
      "provenance": "estimated"
-    }
-   ],
-   "owners": {
-    ".text": "c"
-   },
-   "sections": {},
-   "text": {
-    "start": "0x00225bd8",
-    "end": "0x00226100",
-    "code_end": "0x00226100",
-    "size": 1320,
-    "splat": "c",
-    "splat_range": [
-     "0x00225bd8",
-     "0x00226100"
-    ],
-    "note": null
-   },
-   "import": {
-    "mode": "c",
-    "note": "X3 bulk express integration (user 2026-11-21)",
-    "source": {
-     "include_dirs": [
-      "include"
-     ],
-     "kind": "file",
-     "path": "src/main/tu182.c"
-    }
-   }
-  },
-  {
-   "id": "main/tu183",
-   "unit": "main",
-   "ordinal": 183,
-   "name": "tu183",
-   "path": "src/main/tu183.c",
-   "scaffold_path": "scaffold/src/main/tu183.c",
-   "kind": "gcc",
-   "mode": "c",
-   "category": "game",
-   "map_class": "game",
-   "domain": null,
-   "in_scope": true,
-   "boundary_kind": "inferred",
-   "boundary_evidence": [
-    "model log-odds -1.36",
-    "precision of this score band on X1, held out: 0.19 (19/100)"
-   ],
-   "boundary_confidence": "low",
-   "provisional": true,
-   "name_basis": "no name evidence",
-   "name_confidence": "none",
-   "contract": {
-    "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-    "assembler_path": "tool:ee-as-la29-vsqrt-swap",
-    "assembler_sha256": "448143a3f1f7ecd4fffb79ea3e641afa36863895366873f93462028535f95494",
-    "cc1_sha256": "f34429986ff9cb2e1a6a6d1c22eb631e78de3dd88bf91267f9e06a0dcb08c7c0",
-    "cc_dir": "tool:ee-gcc2.96-realconv-lp7",
-    "compiler_profile": "ee-gcc2_96-realconv-lp7",
-    "flags": [
-     "-O2",
-     "-G4"
-    ],
-    "language": "c",
-    "source_class": "c",
-    "assembler_options": [
-     "-g"
-    ]
-   },
-   "contract_evidence": {
-    "compiler": "2.96",
-    "compiler_confidence": "medium",
-    "assembler_class": "LA29",
-    "assembler_confidence": "medium",
-    "g_flag": "-G4",
-    "g_basis": "437 gp-relative instructions in the code; was -G8, -G4 by reports/x3-g4-threshold.md (user order 2026-11-24)",
-    "g_confidence": "high",
-    "optimization": "-O2",
-    "source": "reports/x3-compiler-calibration.md"
-   },
-   "accepted": {
-    "all_functions_accepted": false,
-    "functions": 0,
-    "of": 51,
-    "migration_hints": [],
-    "records": []
-   },
-   "functions": [
+    },
     {
      "binding": "GLOBAL",
      "name": "seEngineAllocate",
@@ -79653,9 +79565,9 @@
     },
     {
      "binding": "GLOBAL",
-     "name": "func_00227450",
+     "name": "saveLoadMenuSwitchPage",
      "size": 912,
-     "splat_name": "func_00227450",
+     "splat_name": "saveLoadMenuSwitchPage",
      "va": "0x00227450",
      "name_basis": "address",
      "provenance": "estimated"
@@ -79761,9 +79673,9 @@
     },
     {
      "binding": "GLOBAL",
-     "name": "func_00228E18",
+     "name": "equipPageSetStep",
      "size": 2576,
-     "splat_name": "func_00228E18",
+     "splat_name": "equipPageSetStep",
      "va": "0x00228e18",
      "name_basis": "address",
      "provenance": "estimated"
@@ -79797,18 +79709,18 @@
     },
     {
      "binding": "GLOBAL",
-     "name": "func_0022A888",
+     "name": "learnGroupHasEntry",
      "size": 160,
-     "splat_name": "func_0022A888",
+     "splat_name": "learnGroupHasEntry",
      "va": "0x0022a888",
      "name_basis": "address",
      "provenance": "estimated"
     },
     {
      "binding": "GLOBAL",
-     "name": "func_0022A928",
+     "name": "statusPageListBuild",
      "size": 1328,
-     "splat_name": "func_0022A928",
+     "splat_name": "statusPageListBuild",
      "va": "0x0022a928",
      "name_basis": "address",
      "provenance": "estimated"
@@ -80169,13 +80081,13 @@
     }
    },
    "text": {
-    "start": "0x00226100",
+    "start": "0x00225bd8",
     "end": "0x00230430",
     "code_end": "0x00230430",
-    "size": 41776,
+    "size": 43096,
     "splat": "c",
     "splat_range": [
-     "0x00226100",
+     "0x00225bd8",
      "0x00230430"
     ],
     "note": null

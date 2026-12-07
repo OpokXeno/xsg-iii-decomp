@@ -32,14 +32,6 @@ enum GrowthStat {
     GROWTH_MAX_EP
 };
 
-/* The kinds of a group entry (LearnGroupEntry.kind), dispatched by groupEntryApply. */
-enum GroupEntryKind {
-    GROUP_KIND_SLOT_FLAG = 1,
-    GROUP_KIND_ITEM_FLAG = 2,
-    GROUP_KIND_ACTION_KEY = 3,
-    GROUP_KIND_EXP_FLAG = 4
-};
-
 /* Fills every experience record: clears them, then gives each battle unit's record its entry numbers as slot flags and
  * its fallback value as an action key. */
 void expRecordsInit(void)

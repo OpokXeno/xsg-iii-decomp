@@ -45493,7 +45493,7 @@
      2
     ],
     [
-     "func_00227450",
+     "saveLoadMenuSwitchPage",
      2258000,
      912,
      2
@@ -45565,7 +45565,7 @@
      2
     ],
     [
-     "func_00228E18",
+     "equipPageSetStep",
      2264600,
      2576,
      2
@@ -45589,13 +45589,13 @@
      2
     ],
     [
-     "func_0022A888",
+     "learnGroupHasEntry",
      2271368,
      160,
      2
     ],
     [
-     "func_0022A928",
+     "statusPageListBuild",
      2271528,
      1328,
      2
