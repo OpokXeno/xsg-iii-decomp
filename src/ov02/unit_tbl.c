@@ -1,16 +1,15 @@
 #include "common.h"
 #include "shared.h"
 
-#include "main/res_get_path.h"
-#include "main/tu352.h"
+#include "main/saveScreen.h"
+#include "main/undulate.h"
 #include "main/xenoActor.h"
 #include "main/xgl_cd.h"
-#include "ov02/tu012.h"
-#include "ov02/tu060.h"
+#include "ov02/scene_load.h"
+#include "ov02/unit_tbl.h"
 #include "ov02/robo.h"
 #include "ov02/battle_stat_flags.h"
 #include "ov02/battle_counters.h"
-#include "ov02/unit_tbl.h"
 
 struct XenoActor;
 
@@ -48,7 +47,7 @@ extern XglTaskPrefix *xglTaskEntryNext(XglTaskScheduler *scheduler,
 
 struct ObjectTask {
     XglTaskPrefix task; /* the scheduler header xglTaskEntryNext maintains. */
-    void *workAllocation; /* textEntryRemove passes this slot to objWorkFree. */
+    void *workAllocation; /* the unit remover passes this slot to objWorkFree. */
 };
 
 void *memset(void *destination, int value, unsigned int count);
@@ -215,8 +214,8 @@ s32 unitEnNumGet(void) {
     return unitEnNum;
 }
 
-/* Entry index of the combined unit table (side 2). The check is index > count,
- * so index == count is not rejected by it. */
+/* Returns the unit at an index of the combined unit table (side 2), or 0 for a negative index or one above the count.
+ * The check is count < index, so index == count is not rejected and reads the slot after the table. */
 BattleUnit *unitTblEntryGet(int combinedUnitIndex)
 {
     BattleUnit **combinedUnits;

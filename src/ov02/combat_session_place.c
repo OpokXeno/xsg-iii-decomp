@@ -1,18 +1,19 @@
 /*
- * OV02 original TU 41: 0x00a8e830..0x00a8ed30 (6 functions)
+ * Where the units stand while a command plays (the near and far placement layouts), and the choice of the battle camera and
+ * text event that the command starts.
  */
 #include "common.h"
-#include "main/tu238.h"
+#include "main/battleCamShot.h"
 #include "main/battle_shared.h"
 #include "ov02/combat_session_place.h"
 #include "ov02/calc_hit.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 #include "ov02/robo.h"
 #include "ov02/unit_cmd.h"
 
 /* Places the units of the session's command (by the handler select nibble, or the far or near layout unless command flag
  * 1 is set), then starts the command's text event. */
-void actorBlockUpdate(CombatSession *session) {
+void combatSessionPlaceAndStart(CombatSession *session) {
     CombatCommand *command = session->attackers[0].command;
     s32 handlerSelect = (s8) command->unk_1E & 0xF0;
     s32 handled;
@@ -116,11 +117,11 @@ void combatSessionPlaceFar(CombatSession *actor) {
     }
 }
 
-void textEndScene(void);
+void camShotEnd(void);
 
-/* Ends the text scene. The name is kept: it is declared in ov02/combat_session_place.h and used by other files. */
-void battlePendingCommit(void) {
-    textEndScene();
+/* Ends the current battle text scene (camShotEnd); nothing is committed or pending. */
+void battleTextSceneEnd(void) {
+    camShotEnd();
 }
 
 /* Starts the text event of the session's command. The kind 2 and 3 commands pick the band or index entry by action kind
@@ -148,39 +149,39 @@ void combatSessionStartEvent(CombatSession *session)
     case 2:
         if (command->actionKind == 1) {
             if (command->flags & 8) {
-                textSubmitBandEntryWithFallback1500(defenderSlot);
+                camShotSubmitTierAWithFallback(defenderSlot);
             } else {
-                textSubmitBandEntry1500(defenderSlot);
+                camShotSubmitTierA(defenderSlot);
             }
             break;
         }
         if (command->actionKind == 6) {
             if (command->flags & 8) {
-                textSubmitIndexOrRandomEntry(attackerSlot, defenderSlot);
+                camShotSubmitIndexOrRandomEntry(attackerSlot, defenderSlot);
             } else {
-                textSubmitIndexEntry(attackerSlot, defenderSlot);
+                camShotSubmitIndexEntry(attackerSlot, defenderSlot);
             }
             break;
         }
         /* fall through */
     case 3:
         if (command->flags & 8) {
-            textSubmitBandEntryWithFallback1830(defenderSlot);
+            camShotSubmitTierBWithFallback(defenderSlot);
         } else {
-            textSubmitBandEntry1830(defenderSlot);
+            camShotSubmitTierB(defenderSlot);
         }
         break;
     default:
         if (attacker->targetingFlags & 0x80) {
-            textSubmitScoredEntry(attackerSlot, defenderSlot);
+            camShotSubmitScoredEntry(attackerSlot, defenderSlot);
         } else if (command->flags & 8) {
-            textSubmitIndexOrRandomEntry(attackerSlot, defenderSlot);
+            camShotSubmitIndexOrRandomEntry(attackerSlot, defenderSlot);
         } else if (command->flags & 4) {
-            textSubmitBandEntry1830(defenderSlot);
+            camShotSubmitTierB(defenderSlot);
         } else if (command->flags & 0x20) {
-            textSubmitIndexEntry(attackerSlot, defenderSlot);
+            camShotSubmitIndexEntry(attackerSlot, defenderSlot);
         } else {
-            textSubmitSlotPairByLevel(attackerSlot, defenderSlot);
+            camShotSubmitSlotPairByLevel(attackerSlot, defenderSlot);
         }
         break;
     }

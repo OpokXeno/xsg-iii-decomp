@@ -1,6 +1,6 @@
 #include "common.h"
 #include "shared.h"
-#include "main/tu022.h"
+#include "main/xgl_intc.h"
 
 extern XglIntrRecord xglIntcRecords[];
 
@@ -43,6 +43,7 @@ int xglIntcHandlerTimer1(int cause);
 
 #define VIF_FBRST_STC 8
 
+/* INTC handler for GS: counts one event for its cause, then ends the handler (sync, ei). */
 int xglIntcHandlerGs(int cause)
 {
     int *eventCount = &xglIntcRecords[xglIntcSlotMap[cause]].eventCount;
@@ -54,6 +55,7 @@ int xglIntcHandlerGs(int cause)
     return 0;
 }
 
+/* INTC handler for VBLANK start: counts one event for its cause, then ends the handler (sync, ei). */
 int xglIntcHandlerVblankStart(int cause)
 {
     int *eventCount = &xglIntcRecords[xglIntcSlotMap[cause]].eventCount;
@@ -65,6 +67,7 @@ int xglIntcHandlerVblankStart(int cause)
     return 0;
 }
 
+/* INTC handler for VBLANK end: counts one event for its cause, then ends the handler (sync, ei). */
 int xglIntcHandlerVblankEnd(int cause)
 {
     int *eventCount = &xglIntcRecords[xglIntcSlotMap[cause]].eventCount;
@@ -76,6 +79,7 @@ int xglIntcHandlerVblankEnd(int cause)
     return 0;
 }
 
+/* INTC handler for VIF0: counts one event for its cause, then ends the handler (sync, ei). */
 int xglIntcHandlerVif0(int cause)
 {
     int *eventCount = &xglIntcRecords[xglIntcSlotMap[cause]].eventCount;
@@ -124,6 +128,7 @@ int intrTimerGetAccum(void)
     return intrTimerAccum;
 }
 
+/* INTC handler for VU0: counts one event for its cause, then ends the handler (sync, ei). */
 int xglIntcHandlerVu0(int cause)
 {
     int *eventCount = &xglIntcRecords[xglIntcSlotMap[cause]].eventCount;
@@ -135,6 +140,7 @@ int xglIntcHandlerVu0(int cause)
     return 0;
 }
 
+/* INTC handler for VU1: counts one event for its cause, then ends the handler (sync, ei). */
 int xglIntcHandlerVu1(int cause)
 {
     int *eventCount = &xglIntcRecords[xglIntcSlotMap[cause]].eventCount;
@@ -146,6 +152,7 @@ int xglIntcHandlerVu1(int cause)
     return 0;
 }
 
+/* INTC handler for IPU: counts one event for its cause, then ends the handler (sync, ei). */
 int xglIntcHandlerIpu(int cause)
 {
     int *eventCount = &xglIntcRecords[xglIntcSlotMap[cause]].eventCount;
@@ -157,6 +164,7 @@ int xglIntcHandlerIpu(int cause)
     return 0;
 }
 
+/* INTC handler for timer 0: counts one event for its cause, then ends the handler (sync, ei). */
 int xglIntcHandlerTimer0(int cause)
 {
     int *eventCount = &xglIntcRecords[xglIntcSlotMap[cause]].eventCount;
@@ -168,6 +176,7 @@ int xglIntcHandlerTimer0(int cause)
     return 0;
 }
 
+/* INTC handler for timer 1: counts one event for its cause, then ends the handler (sync, ei). */
 int xglIntcHandlerTimer1(int cause)
 {
     int *eventCount = &xglIntcRecords[xglIntcSlotMap[cause]].eventCount;
@@ -223,6 +232,7 @@ extern XglIntrRecord xglDmaRecords[8];
 /* DMAC channel event handlers, one per channel registered in xglDmaRecords: VIF0, VIF1, GIF,
  * from IPU, to IPU, from SPR, to SPR (channels 0, 1, 2, 3, 4, 8, 9). The bodies are identical:
  * each bumps the count of its channel's record and returns 0. */
+/* DMAC handler for VIF0: counts one event for its channel's record, then ends the handler (sync, ei). */
 int xglDmaHandlerVif0(int channel)
 {
     int *eventCount = &xglDmaRecords[xglDmaSlotMap[channel]].eventCount;
@@ -234,6 +244,7 @@ int xglDmaHandlerVif0(int channel)
     return 0;
 }
 
+/* DMAC handler for VIF1: counts one event for its channel's record, then ends the handler (sync, ei). */
 int xglDmaHandlerVif1(int channel)
 {
     int *eventCount = &xglDmaRecords[xglDmaSlotMap[channel]].eventCount;
@@ -245,6 +256,7 @@ int xglDmaHandlerVif1(int channel)
     return 0;
 }
 
+/* DMAC handler for GIF: counts one event for its channel's record, then ends the handler (sync, ei). */
 int xglDmaHandlerGif(int channel)
 {
     int *eventCount = &xglDmaRecords[xglDmaSlotMap[channel]].eventCount;
@@ -256,6 +268,7 @@ int xglDmaHandlerGif(int channel)
     return 0;
 }
 
+/* DMAC handler for IPU-to-EE (from IPU): counts one event for its channel's record, then ends the handler (sync, ei). */
 int xglDmaHandlerFromIpu(int channel)
 {
     int *eventCount = &xglDmaRecords[xglDmaSlotMap[channel]].eventCount;
@@ -267,6 +280,7 @@ int xglDmaHandlerFromIpu(int channel)
     return 0;
 }
 
+/* DMAC handler for EE-to-IPU (to IPU): counts one event for its channel's record, then ends the handler (sync, ei). */
 int xglDmaHandlerToIpu(int channel)
 {
     int *eventCount = &xglDmaRecords[xglDmaSlotMap[channel]].eventCount;
@@ -278,6 +292,7 @@ int xglDmaHandlerToIpu(int channel)
     return 0;
 }
 
+/* DMAC handler for SPR-to-EE (from SPR): counts one event for its channel's record, then ends the handler (sync, ei). */
 int xglDmaHandlerFromSpr(int channel)
 {
     int *eventCount = &xglDmaRecords[xglDmaSlotMap[channel]].eventCount;
@@ -289,6 +304,7 @@ int xglDmaHandlerFromSpr(int channel)
     return 0;
 }
 
+/* DMAC handler for EE-to-SPR (to SPR): counts one event for its channel's record, then ends the handler (sync, ei). */
 int xglDmaHandlerToSpr(int channel)
 {
     int *eventCount = &xglDmaRecords[xglDmaSlotMap[channel]].eventCount;
@@ -407,7 +423,7 @@ int RemoveDmacHandler(int channel, int handlerId);
 
 /* Removes every handler xglIntrInit registered (RemoveIntcHandler / RemoveDmacHandler, kernel services
  * 0x11 and 0x13) and disables its INTC cause or DMAC channel. */
-void func_00190688(void)
+void xglIntrRemoveHandlers(void)
 {
     int i;
 

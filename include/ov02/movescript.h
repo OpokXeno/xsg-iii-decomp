@@ -41,7 +41,7 @@ typedef struct MoveScript {
 /* The 0x18-byte parameter block (pParam) moveScriptParamInit fills; tu078 builds one on the stack and hands it to
  * moveScriptStart. */
 typedef struct MoveScriptParam {
-    int baseBlockId;                         /* 0x00: sbBaseBlockIdGet; moveScriptStart asserts it as pHeader */
+    int baseBlockId;                         /* 0x00: moveScriptBufferGet; moveScriptStart asserts it as pHeader */
     int selectFlags;                    /* 0x04: moveScriptStart's script choice tests bits 1..3 */
     int category;                       /* 0x08: -1..10 */
     const Vector4 *pPos;                /* 0x0C */

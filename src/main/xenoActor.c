@@ -3,12 +3,11 @@
 #include "quadword.h"
 #include "main/TiDynamicsColl.h"
 #include "main/TiMRPackage.h"
-#include "main/tu141.h"
-#include "main/tu352.h"
+#include "main/sv_get_image_item.h"
+#include "main/undulate.h"
 #include "main/xenoActor.h"
 #include "main/xgl_2.h"
-#include "main/tu045.h"
-#include "main/undulate.h"
+#include "main/nml_model_set.h"
 #include "main/TiMotionSolver.h"
 #include "vu0_macro.h"
 /* Row-major 4x4 float matrix. */
@@ -36,9 +35,9 @@ void XenoActorRelease(XenoActor *actor);
 void XenoActorReleaseAll(void);
 void XenoActorSetHoldFlag(void);
 
-/* Package B of an actor (shadowB, +0x560) as the TiMRPackage of main/TiMRPackage.h. Its state A (+0x570, stateFlags) and
+/* The motion package of an actor (field shadowB, +0x560; motionPack in the original asserts) as the TiMRPackage of main/TiMRPackage.h. Its state A (+0x570, stateFlags) and
  * state B (+0x5C0) are the TiMRState blocks at +0x10 and +0x60 of the package. */
-#define XenoActorPackageB(a) ((TiMRPackage *)&(a)->shadowB)
+#define XenoActorPackageB(a) ((TiMRPackage *)&(a)->motionPack)
 #define XenoActorStateA(a) (&XenoActorPackageB(a)->bodyAnimBlend)
 #define XenoActorStateB(a) (&XenoActorPackageB(a)->faceAnimBlend)
 /* Slot index halfword at +0x4C8 (unmodeled_4c8): stored by the attach calls, read by XenoActorPushMatrix. */
@@ -49,15 +48,15 @@ void XenoActorSetHoldFlag(void);
 #define XenoActorSlotTable(a, slot) (((OffsetTable **)&(a)->rsrc[4])[slot])
 /* The local matrix at +0xB0 as an XenoMatrix. */
 #define XenoActorLocalMatrix(a) ((XenoMatrix *)&(a)->localMatrix)
-/* The focus vector at +0x590 (colorIndex block) read as a Vector4. */
-#define XenoActorFocusVector(a) ((Vector4 *)(a)->colorIndex)
+/* The aim vector at +0x590 (field colorIndex, which is not a colour index) read as a Vector4. */
+#define XenoActorFocusVector(a) ((Vector4 *)(a)->aimVector)
 /* The "pxy" tag of a model pack (PxyModelHeader.magic), read as a little-endian 24-bit word. */
 #define XENO_PXY_TAG 0x797870
 
 extern int XenoActorPoolCount;
 extern XenoActor **XenoActorActiveTable;
-extern const char D_0053F9A8[];
-extern const char D_0053F910[];
+extern const char gXenoActorExprPact[];
+extern const char gXenoActorSourceFile[];
 extern unsigned char xenoActorAssertExpr[];
 extern int XenoActorHoldFlag;
 extern int xenoActorHrcItemLabel[];
@@ -66,55 +65,55 @@ void *memset(void *dst, int value, unsigned int size);
 void XenoActorInit(XenoActor *actor);
 
 /* Scaffold .rodata strings of this TU; the names the asserts pass to assertFailed and the strings of the asm functions. */
-const char D_0053F910[16] = "xenoActor.euc.c";
+const char gXenoActorSourceFile[16] = "xenoActor.euc.c";
 
-const char D_0053F920[24] = "pAct->pDynamics != NIL";
+const char gXenoActorAssertDynamicsNotNil[24] = "pAct->pDynamics != NIL";
 
-const char D_0053F938[24] = "pAct->pLocalMat != NIL";
+const char gXenoActorAssertLocalMatNotNil[24] = "pAct->pLocalMat != NIL";
 
-const char D_0053F950[24] = "pAct->pGlobalMat != NIL";
+const char gXenoActorAssertGlobalMatNotNil[24] = "pAct->pGlobalMat != NIL";
 
-const char D_0053F968[24] = "pAct->pBlendMat != NIL";
+const char gXenoActorAssertBlendMatNotNil[24] = "pAct->pBlendMat != NIL";
 
-const char D_0053F980[40] = "pAct->motionPack.pPartsInfo==NULL";
+const char gXenoActorAssertPartsInfoNull[40] = "pAct->motionPack.pPartsInfo==NULL";
 
-const char D_0053F9A8[8] = "pAct";
+const char gXenoActorExprPact[8] = "pAct";
 
-const char D_0053F9B0[40] = "*** Cluster is not \"CLST\" %c%c%c%c\n";
+const char gXenoClusterTagErrorFormat[40] = "*** Cluster is not \"CLST\" %c%c%c%c\n";
 
-const char D_0053F9D8[24] = "bRelease";
+const char gXenoActorExprBReleaseText[24] = "bRelease";
 
-const char D_0053FA10[32] = "pAct->motionPack.pHrcData";
+const char gXenoActorAssertHrcData[32] = "pAct->motionPack.pHrcData";
 
-const char D_0053FA30[32] = "pAct->motionPack.pGlobalMat";
+const char gXenoActorAssertMotionGlobalMat[32] = "pAct->motionPack.pGlobalMat";
 
-const char D_0053FA50[80] = "pAct->motionPack.pHrcData->numTransform - 1 >= pPxyHead->nJointMatrix";
+const char gXenoActorAssertJointMatrixCount[80] = "pAct->motionPack.pHrcData->numTransform - 1 >= pPxyHead->nJointMatrix";
 
 void *RgHeapAllocById(unsigned int heapId, unsigned int size, const char *pSourceFile, int line);
 
 /* Allocates index * 0x40 bytes (one 4x4 float matrix per index) from RG heap 5, the actor matrix heap of XenoActorInitHeap. */
-void *func_0028D350(int index) {
-    return RgHeapAllocById(5, index << 6, D_0053F910, 35);
+void *XenoActorAllocMatrixBlock(int matrixSetIndex) {
+    return RgHeapAllocById(5, matrixSetIndex << 6, gXenoActorSourceFile, 35);
 }
 
-/* Frees a matrix block from func_0028D350 when it is not null. */
-void func_0028D378(void *pPtr) {
-    if (pPtr != 0) {
-        RgHeapFree(pPtr, D_0053F910, 43);
+/* Frees a matrix block from XenoActorAllocMatrixBlock when it is not null. */
+void XenoActorFreeMatrixBlock(void *matrixSetPtr) {
+    if (matrixSetPtr != 0) {
+        RgHeapFree(matrixSetPtr, gXenoActorSourceFile, 43);
     }
 }
 
 extern XenoActor *XenoActorPool;
 
 /* Returns the pool record at index, or null when the index is outside the live pool. */
-XenoActor *func_0028D3B0(int index) {
-    if (index < 0 || index >= XenoActorPoolCount) {
+XenoActor *XenoActorPoolGet(int pooledActorIndex) {
+    if (pooledActorIndex < 0 || pooledActorIndex >= XenoActorPoolCount) {
         return 0;
     }
-    return &XenoActorPool[index];
+    return &XenoActorPool[pooledActorIndex];
 }
 
-/* Pool record stride: 0x6D0 bytes. */
+/* Pool record stride: 0x6D0 bytes (128 records fill 223232 bytes). */
 /* Header of resource slot 0: only the offset of its extra block is read here. */
 typedef struct XenoRsrcHeader {
     unsigned char unk_00[0xD0];
@@ -128,7 +127,7 @@ typedef struct XenoRsrcHeader {
 extern unsigned char XenoActorHeapMemory[];
 extern unsigned char XenoActorDefaultPool[];
 void tiGlobalCollClearCounters(void);
-void func_0028F2C8(float value);
+void XenoActorSetFadeDistanceScale(float value);
 void tiMRStateSetValue(TiMRState *motionState, float channelValue);
 void tiMRPackageSetXstHeader(TiMRPackage *pMRPackage, int value);
 /* Builds the actor transform on the matrix stack from its parent (or from itself), saves it in localMatrix and concatenates * the override matrix; a slot of 2 or more also multiplies by the parent's joint matrix and the pack's joint matrix. */
@@ -177,7 +176,7 @@ unsigned char *XenoActorPoolInit(void *actorPoolMemory, int actorPoolCount) {
 /* Default pool init: clears the counters, sets the scale to 1.0 and initializes the pool at XenoActorDefaultPool with 128 records. */
 unsigned char *XenoActorPoolInitDefault(void) {
     tiGlobalCollClearCounters();
-    func_0028F2C8(1.0f);
+    XenoActorSetFadeDistanceScale(1.0f);
     return XenoActorPoolInit(XenoActorDefaultPool, 128);
 }
 
@@ -198,7 +197,7 @@ void XenoActorInit(XenoActor *actor) {
     actor->unmodeled_0a0 = 0.2f;
     actor->vector60.w = 1.0f;
     actor->alpha = 1.0f;
-    actor->unmodeled_098 = 1.0f;
+    actor->cameraFalloff = 1.0f;
     actor->scale.w = 1.0f;
     actor->scale.z = 1.0f;
     actor->scale.y = 1.0f;
@@ -208,7 +207,7 @@ void XenoActorInit(XenoActor *actor) {
     actor->unmodeled_13c = 1.0f;
     actor->sweepSpeed = 1.0f;
     actor->clipPlaneScale = 1.0f;
-    actor->shadowValue3 = 1.0f;
+    actor->clipValue3 = 1.0f;
     actor->unmodeled_12c = 1.0f;
     actor->unmodeled_124 = 0.5f;
     actor->unmodeled_128 = -1.0f;
@@ -216,9 +215,9 @@ void XenoActorInit(XenoActor *actor) {
     actor->requestedMotionSlot = -1;
     XenoActorSlotIndex(actor) = -1;
     actor->unmodeled_0fc = 0;
-    actor->shadowValue = 0;
+    actor->clipValue = 0;
     actor->sweepPhase = 0;
-    actor->shadowCount = 0;
+    actor->sweepActive = 0;
     actor->shadowPlaneA = 0;
     actor->shadowPlaneB = 0;
     actor->unmodeled_0f8 = 0;
@@ -233,8 +232,8 @@ void XenoActorInit(XenoActor *actor) {
     actor->partFlags = 0;
     actor->partWeights = 0;
     xglLightSetDefaults(&actor->light);
-    /* kept: XenoActor.collision is the byte block of the MapCollisionObject (xenoActor.h, +0x6A0); func_002A70E8 takes that object. */
-    func_002A70E8((MapCollisionObject *) actor->collision);
+    /* kept: XenoActor.collision is the byte block of the MapCollisionObject (xenoActor.h, +0x6A0); mapCollisionObjectInit takes that object. */
+    mapCollisionObjectInit((MapCollisionObject *) actor->collision);
     actor->unmodeled_004 = 0;
     actor->unmodeled_010 = 0.3f;
 }
@@ -270,39 +269,40 @@ XenoActor *XenoActorAlloc(void) {
 }
 
 void XenoActorSetMode(XenoActor *actor, int motionSlot);
-void XenoActorSetSelector(XenoActor *actor, int selector);
+void XenoActorSetFaceMode(XenoActor *actor, int selector);
 void pxyUnscrambleHeader(void *header);
 
+/* Frees and reallocates the matrix and dynamics buffers from the HRC data, rebinds the motion package to them, and rebuilds the parts info when the model pack has a clamp range. Always returns 1. */
 int XenoActorRebuildBuffers(XenoActor *actor) {
     XenoHrc *hrc;
     PxyModelHeader *hdr;
-    PxyModelHeader *part;
+    PxyModelHeader *modelSubPack;
     u8 *clamp;
     int xstHeader;
     void *animData;
     void *animTable;
     void *faceData;
     void *faceTable;
-    void *entryTable;
+    void *entryTableCRsrc;
 
     if (actor->pLocalMat != 0) {
-        RgHeapFree(actor->pLocalMat, D_0053F910, 214);
+        RgHeapFree(actor->pLocalMat, gXenoActorSourceFile, 214);
         actor->pLocalMat = 0;
     }
     if (actor->pGlobalMat != 0) {
-        RgHeapFree(actor->pGlobalMat, D_0053F910, 215);
+        RgHeapFree(actor->pGlobalMat, gXenoActorSourceFile, 215);
         actor->pGlobalMat = 0;
     }
     if (actor->pBlendMat != 0) {
-        RgHeapFree(actor->pBlendMat, D_0053F910, 216);
+        RgHeapFree(actor->pBlendMat, gXenoActorSourceFile, 216);
         actor->pBlendMat = 0;
     }
     if (actor->pDynamics != 0) {
-        RgHeapFree(actor->pDynamics, D_0053F910, 217);
+        RgHeapFree(actor->pDynamics, gXenoActorSourceFile, 217);
         actor->pDynamics = 0;
     }
     if (actor->pPartsInfo != 0) {
-        RgHeapFree(actor->pPartsInfo, D_0053F910, 218);
+        RgHeapFree(actor->pPartsInfo, gXenoActorSourceFile, 218);
         actor->pPartsInfo = 0;
     }
 
@@ -310,27 +310,27 @@ int XenoActorRebuildBuffers(XenoActor *actor) {
     if (hrc != 0) {
         animData = (void *) actor->rsrc[XAct_Rsrc_3];
         animTable = (void *) actor->rsrc[XAct_Rsrc_XAP];
-        entryTable = (void *) actor->rsrc[XAct_Rsrc_EntryTableC];
+        entryTableCRsrc = (void *) actor->rsrc[XAct_Rsrc_EntryTableC];
         xstHeader = actor->xstHeader;
         faceData = (void *) actor->rsrc[XAct_Rsrc_SlotEntry];
         faceTable = (void *) actor->rsrc[XAct_Rsrc_SlotTableB];
-        actor->pLocalMat = RgHeapAllocById(5, hrc->numTransform << 6, D_0053F910, 235);
-        actor->pGlobalMat = RgHeapAllocById(5, hrc->numTransform << 6, D_0053F910, 236);
-        actor->pBlendMat = RgHeapAllocById(5, hrc->numTransform << 6, D_0053F910, 237);
+        actor->pLocalMat = RgHeapAllocById(5, hrc->numTransform << 6, gXenoActorSourceFile, 235);
+        actor->pGlobalMat = RgHeapAllocById(5, hrc->numTransform << 6, gXenoActorSourceFile, 236);
+        actor->pBlendMat = RgHeapAllocById(5, hrc->numTransform << 6, gXenoActorSourceFile, 237);
         if (hrc->jointRecordCount != 0) {
-            actor->pDynamics = RgHeapAllocById(5, hrc->jointRecordCount << 6, D_0053F910, 241);
+            actor->pDynamics = RgHeapAllocById(5, hrc->jointRecordCount << 6, gXenoActorSourceFile, 241);
             if (actor->pDynamics == 0) {
-                assertFailed(D_0053F920, D_0053F910, 242);
+                assertFailed(gXenoActorAssertDynamicsNotNil, gXenoActorSourceFile, 242);
             }
         }
         if (actor->pLocalMat == 0) {
-            assertFailed(D_0053F938, D_0053F910, 247);
+            assertFailed(gXenoActorAssertLocalMatNotNil, gXenoActorSourceFile, 247);
         }
         if (actor->pGlobalMat == 0) {
-            assertFailed(D_0053F950, D_0053F910, 248);
+            assertFailed(gXenoActorAssertGlobalMatNotNil, gXenoActorSourceFile, 248);
         }
         if (actor->pBlendMat == 0) {
-            assertFailed(D_0053F968, D_0053F910, 249);
+            assertFailed(gXenoActorAssertBlendMatNotNil, gXenoActorSourceFile, 249);
         }
         tiMRPackageInit(XenoActorPackageB(actor));
         tiMRPackageSetLocalMat(XenoActorPackageB(actor), actor->pLocalMat);
@@ -341,30 +341,30 @@ int XenoActorRebuildBuffers(XenoActor *actor) {
         tiMRPackageSetAnimTable(XenoActorPackageB(actor), animTable);
         tiMRPackageSetFaceAnimData(XenoActorPackageB(actor), faceData);
         tiMRPackageSetFaceAnimTable(XenoActorPackageB(actor), faceTable);
-        tiMRPackageSetEntryTableC(XenoActorPackageB(actor), entryTable);
+        tiMRPackageSetNodeTable(XenoActorPackageB(actor), entryTableCRsrc);
         tiMRPackageSetXstHeader(XenoActorPackageB(actor), xstHeader);
         tiMRPackageBindDynamics(XenoActorPackageB(actor), actor->pDynamics);
         XenoActorSetMode(actor, 0);
-        XenoActorSetSelector(actor, 0);
+        XenoActorSetFaceMode(actor, 0);
         actor->resetFlags |= 0x200;
     }
 
     hdr = XenoActorModelPack(actor);
     if (hdr != 0) {
         pxyUnscrambleHeader(hdr);
-        part = (PxyModelHeader *) ((u8 *) hdr + hdr->subPackOffset);
-        pxyUnscrambleHeader(part);
-        if (part->geometryCount != 0 && *(int *) ((u8 *) part + 248) != 0) {
+        modelSubPack = (PxyModelHeader *) ((u8 *) hdr + hdr->subPackOffset);
+        pxyUnscrambleHeader(modelSubPack);
+        if (modelSubPack->geometryCount != 0 && *(int *) ((u8 *) modelSubPack + 248) != 0) {
             if (actor->pPartsInfo != 0) {
-                assertFailed(D_0053F980, D_0053F910, 282);
+                assertFailed(gXenoActorAssertPartsInfoNull, gXenoActorSourceFile, 282);
             }
-            actor->partsMatrix = (u8 *) part + part->entryMatrixOffset;
+            actor->partsMatrix = (u8 *) modelSubPack + modelSubPack->entryMatrixOffset;
             clamp = (u8 *) hdr + *(int *) ((u8 *) hdr + 248);
             tiMRPackageInit(XenoActorPackageB(actor));
             tiMRPackageSetPartsMat(XenoActorPackageB(actor), actor->partsMatrix);
-            tiMRPackageSetClampRange(XenoActorPackageB(actor), clamp);
+            tiMRPackageSetPartsAnimData(XenoActorPackageB(actor), clamp);
             if (*(int *) (clamp + 12) != 0) {
-                actor->pPartsInfo = RgHeapAllocById(5, *(int *) (clamp + 12) * 12, D_0053F910, 291);
+                actor->pPartsInfo = RgHeapAllocById(5, *(int *) (clamp + 12) * 12, gXenoActorSourceFile, 291);
                 xrgPartsResetStates(XenoActorPackageB(actor));
             }
         }
@@ -505,16 +505,16 @@ void XenoActorSetFlagAll(int drawFlagMask) {
     }
 }
 
-extern int D_00551138;
+extern int gXenoActorSuppressFogFlag;
 
-/* Sets the global flag D_00551138 (name unknown). */
+/* Sets the global flag gXenoActorSuppressFogFlag (name unknown). */
 void actorSuppressFogThisFrame(void) {
-    D_00551138 = 1;
+    gXenoActorSuppressFogFlag = 1;
 }
 
 /* Sets or clears bit 0x800 of state A (+0x570) by the flag; returns 1. */
-int func_0028DE40(XenoActor *actor, int flag) {
-    if (flag != 0) {
+int XenoActorSetStateBit800(XenoActor *actor, int setBitFlag) {
+    if (setBitFlag != 0) {
         tiWordSetBits(XenoActorStateA(actor), 2048);
     } else {
         tiWordClearBits(XenoActorStateA(actor), 2048);
@@ -523,52 +523,52 @@ int func_0028DE40(XenoActor *actor, int flag) {
 }
 
 /* Sets the value of state A (+0x570) through tiMRStateSetValue. */
-void XenoActorSetChannelValue(XenoActor *actor, float channelValue) {
+void XenoActorSetBlendFrames(XenoActor *actor, float channelValue) {
     if (actor == 0) {
-        assertFailed(D_0053F9A8, D_0053F910, 501);
+        assertFailed(gXenoActorExprPact, gXenoActorSourceFile, 501);
     }
     tiMRStateSetValue(XenoActorStateA(actor), channelValue);
 }
 
 /* Sets the value of state B (+0x5C0) through tiMRStateSetValue; asserts the actor is set. */
-void XenoActorSetChannelValueB(XenoActor *actor, float channelValue) {
+void XenoActorSetFaceBlendFrames(XenoActor *actor, float channelValue) {
     if (actor == 0) {
-        assertFailed(D_0053F9A8, D_0053F910, 511);
+        assertFailed(gXenoActorExprPact, gXenoActorSourceFile, 511);
     }
     tiMRStateSetValue(XenoActorStateB(actor), channelValue);
 }
 
 /* Sets flag bits 4 and 2 of state A (+0x570). */
-void XenoActorEnableChannel(XenoActor *actor) {
+void XenoActorRequestLocalBlend(XenoActor *actor) {
     if (actor == 0) {
-        assertFailed(D_0053F9A8, D_0053F910, 523);
+        assertFailed(gXenoActorExprPact, gXenoActorSourceFile, 523);
     }
     tiWordSetBits(XenoActorStateA(actor), 4);
     tiWordSetBits(XenoActorStateA(actor), 2);
 }
 
 /* Clears flag bit 4 and sets bit 2 of state A (+0x570). */
-void XenoActorDisableChannel(XenoActor *actor) {
+void XenoActorRequestGlobalBlend(XenoActor *actor) {
     if (actor == 0) {
-        assertFailed(D_0053F9A8, D_0053F910, 536);
+        assertFailed(gXenoActorExprPact, gXenoActorSourceFile, 536);
     }
     tiWordClearBits(XenoActorStateA(actor), 4);
     tiWordSetBits(XenoActorStateA(actor), 2);
 }
 
-/* Sets flag bits 4 and 2 of state B (+0x5C0). */
-void XenoActorEnableChannelB(XenoActor *actor) {
+/* Sets flag bits 4 and 2 of state B (+0x5C0): requests a blend of the local matrices on the face channel (twin of XenoActorRequestLocalBlend); it does not switch the channel on. */
+void XenoActorRequestLocalBlendB(XenoActor *actor) {
     if (actor == 0) {
-        assertFailed(D_0053F9A8, D_0053F910, 547);
+        assertFailed(gXenoActorExprPact, gXenoActorSourceFile, 547);
     }
     tiWordSetBits(XenoActorStateB(actor), 4);
     tiWordSetBits(XenoActorStateB(actor), 2);
 }
 
-/* Clears flag bit 4 and sets bit 2 of state B (+0x5C0). */
-void XenoActorDisableChannelB(XenoActor *actor) {
+/* Clears flag bit 4 and sets bit 2 of state B (+0x5C0): requests a blend of the global matrices on the face channel (twin of XenoActorRequestGlobalBlend); it does not switch the channel off. */
+void XenoActorRequestGlobalBlendB(XenoActor *actor) {
     if (actor == 0) {
-        assertFailed(D_0053F9A8, D_0053F910, 558);
+        assertFailed(gXenoActorExprPact, gXenoActorSourceFile, 558);
     }
     tiWordClearBits(XenoActorStateB(actor), 4);
     tiWordSetBits(XenoActorStateB(actor), 2);
@@ -577,8 +577,8 @@ void XenoActorDisableChannelB(XenoActor *actor) {
 void tiMRStateSetRange(void *state, int start, int end);
 void tiMRPackageSelectEntryB(TiMRPackage *pMRPackage, int index);
 void tiDrawCollisionDrawObjectRing(float weight, void *payload, const char *text);
-void func_0028F8C8(XenoActor *actor);
-void func_0028FBA0(XenoActor *actor);
+void XenoActorUpdateJointAttach(XenoActor *actor);
+void XenoActorUpdateTree(XenoActor *actor);
 void tiMRStateSetPosition(TiMRState *motionState, float position);
 void tiMtnBlendSwapLocal(TiMRPackage *pMRPackage, int *blendStateFlags);
 void tiMtnBlendSwapGlobal(TiMRPackage *pMRPackage, int *blendStateFlags);
@@ -606,7 +606,7 @@ void XenoActorSetMode(XenoActor *actor, int motionSlot) {
     TiOffsetEntry *motionKey;
 
     if (actor == 0) {
-        assertFailed(D_0053F9A8, D_0053F910, 589);
+        assertFailed(gXenoActorExprPact, gXenoActorSourceFile, 589);
     }
     actor->requestedMotionSlot = -1;
     actor->currentMotionSlot = motionSlot;
@@ -643,7 +643,7 @@ void XenoActorCheckMode(XenoActor *actor, int motionSlot) {
 /* Sets the play range of state A (stateFlags) and clamps the play position into [start, end]: outside it, a backward motion (speed < 0) restarts from end and a forward one from start. */
 void XenoActorSetPlayRange(XenoActor *actor, int playStart, int playEnd) {
     if (actor == 0) {
-        assertFailed(D_0053F9A8, D_0053F910, 647);
+        assertFailed(gXenoActorExprPact, gXenoActorSourceFile, 647);
     }
     actor->resetFlags |= 0x40;
     if (actor->frame < playStart || playEnd < actor->frame) {
@@ -659,7 +659,7 @@ void XenoActorSetPlayRange(XenoActor *actor, int playStart, int playEnd) {
 void XenoActorConvertSourceRecord(XenoMotionState *record);
 
 /* Sets the frame to the first range bound of state A and converts state A's source record. */
-void XenoActorApplySourceValue(XenoActor *actor) {
+void XenoActorRewindToRange(XenoActor *actor) {
     actor->frame = XenoActorStateA(actor)->rangeMin;
     XenoActorConvertSourceRecord((XenoMotionState *)XenoActorStateA(actor));
 }
@@ -669,7 +669,7 @@ void XenoActorSetModeInSlot(XenoActor *actor, u32 motionTableIndex, int motionSl
     TiOffsetEntry *motionKey;
 
     if (actor == 0) {
-        assertFailed(D_0053F9A8, D_0053F910, 677);
+        assertFailed(gXenoActorExprPact, gXenoActorSourceFile, 677);
     }
     if (motionTableIndex >= 4) {
         return;
@@ -700,12 +700,12 @@ void XenoActorSetModeInSlot(XenoActor *actor, u32 motionTableIndex, int motionSl
 }
 
 /* Selects entry `selector` of package B (shadowB) and stores it as a halfword at +0x500, then copies the entry's range minimum into the cached float at +0x4FC. When state B (+0x5C0) has bit 2 and the blend is not swapped yet, the blend is swapped in and 0x10 is set. */
-void XenoActorSetSelector(XenoActor *actor, int selector) {
+void XenoActorSetFaceMode(XenoActor *actor, int selector) {
     TiOffsetEntry *selectorEntry;
     float selectorRangeMin;
 
     if (actor == 0) {
-        assertFailed(D_0053F9A8, D_0053F910, 725);
+        assertFailed(gXenoActorExprPact, gXenoActorSourceFile, 725);
     }
     actor->selectedEntry = selector;
     tiMRPackageSelectEntryB(XenoActorPackageB(actor), (short)selector);
@@ -725,7 +725,7 @@ void XenoActorSetSelector(XenoActor *actor, int selector) {
 /* Requests a mode for the actor: stores the mode as a halfword at +0x4F8. */
 void XenoActorRequestMode(XenoActor *actor, int requestedMode) {
     if (actor == 0) {
-        assertFailed(D_0053F9A8, D_0053F910, 754);
+        assertFailed(gXenoActorExprPact, gXenoActorSourceFile, 754);
     }
     actor->requestedMotionSlot = requestedMode;
 }
@@ -733,7 +733,7 @@ void XenoActorRequestMode(XenoActor *actor, int requestedMode) {
 /* Returns 1 when state A (stateFlags) has bit 8 set, else 0. */
 int XenoActorIsDone(XenoActor *actor) {
     if (actor == 0) {
-        assertFailed(D_0053F9A8, D_0053F910, 765);
+        assertFailed(gXenoActorExprPact, gXenoActorSourceFile, 765);
     }
     if ((XenoActorStateA(actor)->motionFlags & 8) != 0) {
         return 1;
@@ -773,11 +773,11 @@ void xglCurMulRotateZ(float angle);
 void xglCurMulScaleXYZ(float *scale);
 
 /* Stores the matrices of a placement list: for each record with a valid translate, builds its transform on the matrix stack (translate, then rotate Z, Y, X, then scale), saves it in matrix slot i and sets the slot's flag bit 1. Does nothing when the count differs from the sub-pack's matrix count. */
-void func_0028E5E8(XenoActor *actor, XenoPlacement *placement, int frame) {
+void XenoActorApplyPlacementMatrices(XenoActor *actor, XenoPlacement *placement, int frame) {
     XenoRsrcHeader *rsrcHeader;
     XenoSubPack *subPack;
     XenoMatrixSlot *matrices;
-    XenoPlacementRecord record;
+    XenoPlacementRecord placementRecord;
     u8 *cursor;
     u32 i;
 
@@ -794,29 +794,29 @@ void func_0028E5E8(XenoActor *actor, XenoPlacement *placement, int frame) {
     matrices = (XenoMatrixSlot *) ((u8 *) subPack + subPack->matrixOffset);
     cursor = (u8 *) placement + placement->dataOffset;
     for (i = 0; i < placement->count; i++) {
-        tiMotionReadAnimatedValues(record.translate, &cursor, frame, 9);
-        if (record.translate[0] > -99999.0f) {
+        tiMotionReadAnimatedValues(placementRecord.translate, &cursor, frame, 9);
+        if (placementRecord.translate[0] > -99999.0f) {
             tiVu0LoadIdentityMatrix();
-            if (record.translate[0] != 0.0f || record.translate[1] != 0.0f || record.translate[2] != 0.0f) {
-                xglCurMulTranslate(record.translate);
+            if (placementRecord.translate[0] != 0.0f || placementRecord.translate[1] != 0.0f || placementRecord.translate[2] != 0.0f) {
+                xglCurMulTranslate(placementRecord.translate);
             }
-            if (record.rotate[2] != 0.0f) {
-                xglCurMulRotateZ(record.rotate[2]);
+            if (placementRecord.rotate[2] != 0.0f) {
+                xglCurMulRotateZ(placementRecord.rotate[2]);
             }
-            if (record.rotate[1] != 0.0f) {
-                xglCurMulRotateY(record.rotate[1]);
+            if (placementRecord.rotate[1] != 0.0f) {
+                xglCurMulRotateY(placementRecord.rotate[1]);
             }
-            if (record.rotate[0] != 0.0f) {
-                xglCurMulRotateX(record.rotate[0]);
+            if (placementRecord.rotate[0] != 0.0f) {
+                xglCurMulRotateX(placementRecord.rotate[0]);
             }
-            xglCurMulScaleXYZ(record.scale);
+            xglCurMulScaleXYZ(placementRecord.scale);
             xglCurMatrixGet(&matrices[i]);
             matrices[i].flags |= 1;
         }
     }
 }
 
-/* The tag of a cluster entry, "CLST" in the file (the assert of func_0028E788 prints it). */
+/* The tag of a cluster entry, "CLST" in the file (the assert of XenoActorApplyClusterEntry prints it). */
 #define XENO_CLUSTER_TAG_CLST 0x54534C43
 
 typedef struct XenoClusterEntry {
@@ -846,13 +846,13 @@ int printf(const char *format, ...);
 
 /* Applies the cluster of the actor's motion frame: finds the cluster entry whose frame range holds actor->frame, sets the
  * actor's position, rotation and scale from its placement record, stores the matrices and the two alpha/visibility flags. */
-void func_0028E788(XenoActor *actor) {
+void XenoActorApplyClusterEntry(XenoActor *actor) {
     XenoCluster *cluster;
-    XenoClusterEntry *entry;
-    XenoPlacementRecord record;
-    float params[16];
+    XenoClusterEntry *clusterEntry;
+    XenoPlacementRecord placementRecord;
+    float visualParams[16];
     u8 *placement;
-    u8 *next;
+    u8 *entryFixedEnd;
     u8 *cursor;
     float frame;
     u32 k;
@@ -863,46 +863,46 @@ void func_0028E788(XenoActor *actor) {
     if (cluster == 0 || actor->rsrc[XAct_Rsrc_XHR] != 0) {
         return;
     }
-    entry = cluster->entries;
+    clusterEntry = cluster->entries;
     for (k = 0; k < cluster->count; k++) {
-        if (entry->tag != XENO_CLUSTER_TAG_CLST) {
-            printf(D_0053F9B0, ((u8 *) &entry->tag)[0], ((u8 *) &entry->tag)[1], ((u8 *) &entry->tag)[2],
-                   ((u8 *) &entry->tag)[3]);
+        if (clusterEntry->tag != XENO_CLUSTER_TAG_CLST) {
+            printf(gXenoClusterTagErrorFormat, ((u8 *) &clusterEntry->tag)[0], ((u8 *) &clusterEntry->tag)[1], ((u8 *) &clusterEntry->tag)[2],
+                   ((u8 *) &clusterEntry->tag)[3]);
             return;
         }
         frame = actor->frame;
-        if ((float) entry->startFrame <= frame && frame <= (float) entry->endFrame) {
-            if (entry->flag != 1) {
+        if ((float) clusterEntry->startFrame <= frame && frame <= (float) clusterEntry->endFrame) {
+            if (clusterEntry->flag != 1) {
                 return;
             }
-            t = (int) (frame - (float) entry->startFrame);
-            placement = (u8 *) cluster + entry->dataOffset;
+            t = (int) (frame - (float) clusterEntry->startFrame);
+            placement = (u8 *) cluster + clusterEntry->dataOffset;
             cursor = placement + 96;
-            tiMotionReadAnimatedValues(record.translate, &cursor, t, 9);
-            if (-99999.0f < record.translate[0]) {
-                actor->position.x = record.translate[0];
-                actor->position.y = record.translate[1];
-                actor->position.z = record.translate[2];
-                actor->rotation.x = record.rotate[0];
-                actor->rotation.y = record.rotate[1];
-                actor->rotation.z = record.rotate[2];
-                actor->scale.x = record.scale[0];
-                actor->scale.y = record.scale[1];
-                actor->scale.z = record.scale[2];
+            tiMotionReadAnimatedValues(placementRecord.translate, &cursor, t, 9);
+            if (-99999.0f < placementRecord.translate[0]) {
+                actor->position.x = placementRecord.translate[0];
+                actor->position.y = placementRecord.translate[1];
+                actor->position.z = placementRecord.translate[2];
+                actor->rotation.x = placementRecord.rotate[0];
+                actor->rotation.y = placementRecord.rotate[1];
+                actor->rotation.z = placementRecord.rotate[2];
+                actor->scale.x = placementRecord.scale[0];
+                actor->scale.y = placementRecord.scale[1];
+                actor->scale.z = placementRecord.scale[2];
             }
-            func_0028E5E8(actor, (XenoPlacement *) placement, t);
+            XenoActorApplyPlacementMatrices(actor, (XenoPlacement *) placement, t);
             if (((XenoPlacementTail *) placement)->countB == 0) {
                 return;
             }
             cursor = placement + ((XenoPlacementTail *) placement)->dataOffsetB;
-            tiMotionReadAnimatedValues(params, &cursor, t, 15);
-            actor->alpha = params[0];
-            if (params[0] < 0.999f) {
+            tiMotionReadAnimatedValues(visualParams, &cursor, t, 15);
+            actor->alpha = visualParams[0];
+            if (visualParams[0] < 0.999f) {
                 actor->drawFlags |= 0x10000;
             } else {
                 actor->drawFlags &= 0xFFFEFFFF;
             }
-            if (0.99999f < params[1]) {
+            if (0.99999f < visualParams[1]) {
                 actor->drawFlags |= 0x1000;
             } else {
                 actor->drawFlags &= 0xFFFFEFFF;
@@ -910,23 +910,24 @@ void func_0028E788(XenoActor *actor) {
             return;
         }
         /* kept: 176 is the fixed part of a cluster entry, the stride is added after it */
-        next = (u8 *) entry + 176;
-        entry = (XenoClusterEntry *) (next + entry->stride);
+        entryFixedEnd = (u8 *) clusterEntry + 176;
+        clusterEntry = (XenoClusterEntry *) (entryFixedEnd + clusterEntry->stride);
     }
 }
 
 void tiMRPackageAdvanceFrame(TiMRPackage *pMRPackage, float (*matrix)[4]);
 void xrgPartsAdvance(int value, TiMRPackage *pMRPackage, int other);
 
+/* Switches to the motion slot requested with XenoActorRequestMode once the current one is done, keeps state bit 0x400 in step with reset flag 0x4000 and advances the motion packages of an HRC actor. */
 void XenoActorApplyRequestedMode(XenoActor *actor) {
     XenoRsrcHeader *resourceHeader;
 
     if (actor == 0) {
-        assertFailed(D_0053F9A8, D_0053F910, 910);
+        assertFailed(gXenoActorExprPact, gXenoActorSourceFile, 910);
     }
     if (actor->requestedMotionSlot >= 0) {
         if (XenoActorIsDone(actor)) {
-            XenoActorEnableChannel(actor);
+            XenoActorRequestLocalBlend(actor);
             XenoActorSetMode(actor, actor->requestedMotionSlot);
             actor->requestedMotionSlot = -1;
         }
@@ -955,6 +956,7 @@ void XenoActorApplyRequestedMode(XenoActor *actor) {
     tiWordClearBits(XenoActorStateA(actor), 16);
 }
 
+/* Returns 1 when the motion range motionRangeIndex of motionSlot's table exists and its rangeMin is not above its rangeMax; otherwise 0. */
 int XenoActorSlotRangeValid(XenoActor *actor, int motionSlot, unsigned int motionRangeIndex) {
     OffsetTable *motionTable;
     TiOffsetEntry *motionRangeEntry;
@@ -986,6 +988,7 @@ void XenoActorClearHoldFlag(void) {
 /* Flag bit 0x800 of resetFlags (+0x4EC): set by XenoActorWrapRotation; the next update only snapshots the joint rows. */
 #define XENO_FLAG_SKIP_DELTA 0x800
 
+/* Frees the actor's buffers, clears its active-table entry and its slot in the parent's children, detaches its children and re-initialises the record. Asserts when the actor is not in the active table. */
 void XenoActorRelease(XenoActor *actor) {
     int i;
     int j;
@@ -993,26 +996,26 @@ void XenoActorRelease(XenoActor *actor) {
     XenoActor *parent;
 
     if (actor == 0) {
-        assertFailed(D_0053F9A8, D_0053F910, 1016);
+        assertFailed(gXenoActorExprPact, gXenoActorSourceFile, 1016);
     }
     if (actor->pLocalMat != 0) {
-        RgHeapFree(actor->pLocalMat, D_0053F910, 1018);
+        RgHeapFree(actor->pLocalMat, gXenoActorSourceFile, 1018);
         actor->pLocalMat = 0;
     }
     if (actor->pGlobalMat != 0) {
-        RgHeapFree(actor->pGlobalMat, D_0053F910, 1019);
+        RgHeapFree(actor->pGlobalMat, gXenoActorSourceFile, 1019);
         actor->pGlobalMat = 0;
     }
     if (actor->pBlendMat != 0) {
-        RgHeapFree(actor->pBlendMat, D_0053F910, 1020);
+        RgHeapFree(actor->pBlendMat, gXenoActorSourceFile, 1020);
         actor->pBlendMat = 0;
     }
     if (actor->pDynamics != 0) {
-        RgHeapFree(actor->pDynamics, D_0053F910, 1021);
+        RgHeapFree(actor->pDynamics, gXenoActorSourceFile, 1021);
         actor->pDynamics = 0;
     }
     if (actor->pPartsInfo != 0) {
-        RgHeapFree(actor->pPartsInfo, D_0053F910, 1022);
+        RgHeapFree(actor->pPartsInfo, gXenoActorSourceFile, 1022);
         actor->pPartsInfo = 0;
     }
     found = 0;
@@ -1024,7 +1027,7 @@ void XenoActorRelease(XenoActor *actor) {
         }
     }
     if (!found) {
-        assertFailed(&D_0053F9A8[0x30], D_0053F910, 1050);
+        assertFailed(&gXenoActorExprPact[0x30], gXenoActorSourceFile, 1050);
     }
     parent = actor->parent;
     if (parent != 0) {
@@ -1048,12 +1051,12 @@ void xglMatrixStackRotY(float angle);
 void xglMatrixStackMulVector(Vector4 *destination, const Vector4 *source);
 
 /* Updates the actor's sweep clip planes (clipPlaneA/B) from sweepPhase and moveState: the range is the model sphere radius (1.0 without a pxy pack), and the eight moveState patterns set the plane angles. */
-void func_0028ED20(XenoActor *actor) {
+void XenoActorUpdateClipSweep(XenoActor *actor) {
     float sweepFraction;
     float sweepRange;
     float sweepSpeed;
 
-    if (actor->shadowCount == 0) {
+    if (actor->sweepActive == 0) {
         return;
     }
     sweepSpeed = 0.0f;
@@ -1071,7 +1074,7 @@ void func_0028ED20(XenoActor *actor) {
     if (sweepSpeed < 0.0f) {
         if (actor->sweepPhase >= 1.0f) {
             actor->sweepPhase = 0.0f;
-            actor->shadowCount = 0;
+            actor->sweepActive = 0;
         }
     }
     switch (actor->moveState) {
@@ -1178,10 +1181,10 @@ void func_0028ED20(XenoActor *actor) {
 }
 
 /* Sets the distance fade (unmodeled_13c) of a root actor with draw flag 0x4000 from its distance to the active camera: 1.0 inside 20 times unmodeled_010, fading out beyond. */
-void func_0028F1A8(XenoActor *actor) {
+void XenoActorUpdateShadowFade(XenoActor *actor) {
     XglCamera *camera;
     PxyModelHeader *pack;
-    DoublewordAlignedVector4 target;
+    DoublewordAlignedVector4 actorCenter;
     DoublewordVector4 cameraPosition;
     float radius;
     float distance;
@@ -1202,10 +1205,10 @@ void func_0028F1A8(XenoActor *actor) {
         return;
     }
     radius = actor->unmodeled_010 * 20.0f;
-    target = actor->position;
+    actorCenter = actor->position;
     cameraPosition = *(DoublewordVector4 *) &camera->travel.position;
-    target.w = 1.0f;
-    distance = xglPointLength(&cameraPosition.vector, &target);
+    actorCenter.w = 1.0f;
+    distance = xglPointLength(&cameraPosition.vector, &actorCenter);
     if (radius < distance) {
         alpha = 1.0f - (distance - radius) / radius;
         actor->unmodeled_13c = alpha;
@@ -1218,8 +1221,8 @@ void func_0028F1A8(XenoActor *actor) {
 }
 
 /* Sets the global fade distance scale (XenoActorFadeDistanceScale). */
-void func_0028F2C8(float value) {
-    XenoActorFadeDistanceScale = value;
+void XenoActorSetFadeDistanceScale(float scale) {
+    XenoActorFadeDistanceScale = scale;
 }
 
 /* Fades the actor with its distance to the active camera: alphaScale ramps from 0 at the fade radius to 1 at 1.6 times it
@@ -1290,11 +1293,11 @@ void XenoActorUpdateDistanceFade(XenoActor *actor)
 
 /* Fades the per-part alpha table (partAlpha) of the stage parts by their distance to the camera. The parts flagged in partFlags
  * are reset to 255 first; a part only lowers its alpha. */
-void func_0028F510(XenoActor *actor) {
+void XenoActorUpdatePartDistanceFade(XenoActor *actor) {
     Vector4 *cameraPosition;
     PxyModelHeader *subPack;
-    PxyPart *parts;
-    PxyPart *part;
+    PxyPart *modelParts;
+    PxyPart *modelPart;
     XenoMatrix *matrices;
     XenoMatrix *partMatrix;
     DoublewordVector4 minPoint;
@@ -1318,7 +1321,7 @@ void func_0028F510(XenoActor *actor) {
     cameraPosition = &xglStudioSelectGetActiveCamera(0)->travel.position;
     subPack =
         (PxyModelHeader *) BYTE_OFFSET(XenoActorModelPack(actor), XenoActorModelPack(actor)->subPackOffset);
-    parts = (PxyPart *) BYTE_OFFSET(subPack, subPack->partOffset);
+    modelParts = (PxyPart *) BYTE_OFFSET(subPack, subPack->partOffset);
     matrices = (XenoMatrix *) BYTE_OFFSET(subPack, subPack->entryMatrixOffset);
     for (i = 0; i < 256; i++) {
         if (actor->partFlags[i] & 1) {
@@ -1329,28 +1332,28 @@ void func_0028F510(XenoActor *actor) {
     if (subPack->partCount > 0) {
         fullFade = 1.0f;
         do {
-            part = &parts[i];
+            modelPart = &modelParts[i];
             weight = 1.0f;
-            if (part->matrixIndex >= 256 || (actor->partFlags[part->matrixIndex] & 1) == 0) {
+            if (modelPart->matrixIndex >= 256 || (actor->partFlags[modelPart->matrixIndex] & 1) == 0) {
                 continue;
             }
             if (actor->partWeights != 0) {
-                weight = actor->partWeights[part->matrixIndex];
+                weight = actor->partWeights[modelPart->matrixIndex];
             }
-            minPoint = *(DoublewordVector4 *) &part->boundsMin;
-            maxPoint = *(DoublewordVector4 *) &part->boundsMax;
-            minPoint.vector.x += matrices[part->matrixIndex].m[3][0];
-            minPoint.vector.y += matrices[part->matrixIndex].m[3][1];
-            minPoint.vector.z += matrices[part->matrixIndex].m[3][2];
-            maxPoint.vector.x += matrices[part->matrixIndex].m[3][0];
-            maxPoint.vector.y += matrices[part->matrixIndex].m[3][1];
-            maxPoint.vector.z += matrices[part->matrixIndex].m[3][2];
+            minPoint = *(DoublewordVector4 *) &modelPart->boundsMin;
+            maxPoint = *(DoublewordVector4 *) &modelPart->boundsMax;
+            minPoint.vector.x += matrices[modelPart->matrixIndex].m[3][0];
+            minPoint.vector.y += matrices[modelPart->matrixIndex].m[3][1];
+            minPoint.vector.z += matrices[modelPart->matrixIndex].m[3][2];
+            maxPoint.vector.x += matrices[modelPart->matrixIndex].m[3][0];
+            maxPoint.vector.y += matrices[modelPart->matrixIndex].m[3][1];
+            maxPoint.vector.z += matrices[modelPart->matrixIndex].m[3][2];
             extent.vector.x = __builtin_fabsf(maxPoint.vector.x - minPoint.vector.x);
             extent.vector.z = __builtin_fabsf(maxPoint.vector.z - minPoint.vector.z);
             extent.vector.w = extent.vector.x;
             extent.vector.w = extent.vector.w < extent.vector.z ? extent.vector.z : extent.vector.w;
             fade = 1.0f;
-            partMatrix = matrices + part->matrixIndex;
+            partMatrix = matrices + modelPart->matrixIndex;
             delta.x = partMatrix->m[3][0] - cameraPosition->x;
             delta.z = partMatrix->m[3][2] - cameraPosition->z;
             distance = __builtin_sqrtf(delta.x * delta.x + delta.z * delta.z);
@@ -1369,30 +1372,30 @@ void func_0028F510(XenoActor *actor) {
             if (fade < fullFade) {
                 unsigned char partAlphaByte = (unsigned int) (fade * 255.0f);
 
-                if (partAlphaByte < actor->partAlpha[part->matrixIndex]) {
-                    actor->partAlpha[part->matrixIndex] = partAlphaByte;
+                if (partAlphaByte < actor->partAlpha[modelPart->matrixIndex]) {
+                    actor->partAlpha[modelPart->matrixIndex] = partAlphaByte;
                 }
             }
         } while (++i < subPack->partCount);
     }
 }
 
-/* Stores the stage-part flag table that func_0028F510 reads. */
-void func_0028F8B8(XenoActor *actor, unsigned char *partFlags) {
-    actor->partFlags = partFlags;
+/* Stores the stage-part flag table that XenoActorUpdatePartDistanceFade reads. */
+void XenoActorSetPartFlags(XenoActor *actor, unsigned char *visibilityFlags) {
+    actor->partFlags = visibilityFlags;
 }
 
-/* Stores the stage-part weight table that func_0028F510 reads (null = weight 1.0). */
-void func_0028F8C0(XenoActor *actor, float *partWeights) {
+/* Stores the stage-part weight table that XenoActorUpdatePartDistanceFade reads (null = weight 1.0). */
+void XenoActorSetPartWeights(XenoActor *actor, float *partWeights) {
     actor->partWeights = partWeights;
 }
 
-void xrgObjectUpdateParts(XenoActor *actor);
+void xenoActorApplyXstVisuals(XenoActor *actor);
 
 /* Re-attaches the actor to its parent at the joint of the last motion key whose frame has been reached (keys of format 1.6 and up),
- * then runs xrgObjectUpdateParts and func_0028E788. */
-void func_0028F8C8(XenoActor *actor) {
-    TiOffsetEntry *entry;
+ * then runs xenoActorApplyXstVisuals and XenoActorApplyClusterEntry. */
+void XenoActorUpdateJointAttach(XenoActor *actor) {
+    TiOffsetEntry *motionEntry;
     XenoActor *parent;
     XenoJointKeyTable *keyTable;
     int jointId;
@@ -1401,9 +1404,9 @@ void func_0028F8C8(XenoActor *actor) {
     float *framePtr;
 
     if (actor != 0) {
-        if (actor->pLocalMat != 0 && (entry = actor->motionKeys[0]) != 0 && 1.6f <= entry->version &&
-            entry->tables.second.flags != 0 && (parent = actor->parent) != 0) {
-            keyTable = (XenoJointKeyTable *) BYTE_OFFSET(entry, entry->keyTableOffset);
+        if (actor->pLocalMat != 0 && (motionEntry = actor->motionKeys[0]) != 0 && 1.6f <= motionEntry->version &&
+            motionEntry->tables.second.flags != 0 && (parent = actor->parent) != 0) {
+            keyTable = (XenoJointKeyTable *) BYTE_OFFSET(motionEntry, motionEntry->keyTableOffset);
             framePtr = &keyTable->keys[0].frame;
             idPtr = &keyTable->keys[0].jointId;
             if (keyTable->count != 0) {
@@ -1424,8 +1427,8 @@ void func_0028F8C8(XenoActor *actor) {
                 XenoActorAttachChildToJoint(parent, actor, jointId);
             }
         }
-        xrgObjectUpdateParts(actor);
-        func_0028E788(actor);
+        xenoActorApplyXstVisuals(actor);
+        XenoActorApplyClusterEntry(actor);
     }
 }
 
@@ -1447,8 +1450,8 @@ typedef struct XenoKeyList {
 
 /* For the key tables flagged 2 and 4 of a version 1.6+ offset entry, sets resetFlags 0x20000 (table 2) or 0x40000 (table 4)
  * when a key of that table lies in [frame, frame + speed) of state A. The tables follow one another; flag 1 skips the first. */
-void func_0028FA28(XenoActor *actor) {
-    TiOffsetEntry *entry;
+void XenoActorUpdateResetKeyHits(XenoActor *actor) {
+    TiOffsetEntry *motionEntry;
     XenoKeyList *keyList;
     float *frameCursor;
     int *valueCursor;
@@ -1457,23 +1460,23 @@ void func_0028FA28(XenoActor *actor) {
     int keyCountA;
     int keyCountB;
 
-    entry = actor->motionKeys[0];
-    if (entry == 0) {
+    motionEntry = actor->motionKeys[0];
+    if (motionEntry == 0) {
         return;
     }
-    if (entry->version < 1.6f) {
+    if (motionEntry->version < 1.6f) {
         return;
     }
     hitValue = 0;
-    keyList = (XenoKeyList *) BYTE_OFFSET(entry, entry->keyTableOffset);
+    keyList = (XenoKeyList *) BYTE_OFFSET(motionEntry, motionEntry->keyTableOffset);
     frameCursor = &keyList->keys[0].frame;
     valueCursor = &keyList->keys[0].value;
-    if (entry->tables.second.flags & 1) {
+    if (motionEntry->tables.second.flags & 1) {
         keyList = (XenoKeyList *) &keyList->keys[keyList->count];
         frameCursor = &keyList->keys[0].frame;
         valueCursor = &keyList->keys[0].value;
     }
-    if (entry->tables.second.flags & 2) {
+    if (motionEntry->tables.second.flags & 2) {
         keyCountA = keyList->count;
         for (i = 0; i < keyCountA; i++) {
             if (actor->frame <= *frameCursor && *frameCursor < actor->frame + XenoActorStateA(actor)->speed) {
@@ -1523,21 +1526,21 @@ void tiMRPackageAdvanceAnim(TiMRPackage *package);
 void tiMRPackageAdvanceAnimUnwrapped(TiMRPackage *package);
 void tiMRPackageAdvanceFaceAnim(TiMRPackage *package);
 void tiMRPackageAdvanceFaceAnimUnwrapped(TiMRPackage *package);
-void func_0028F1A8(XenoActor *actor);
+void XenoActorUpdateShadowFade(XenoActor *actor);
 void XenoActorShiftJoints(XenoActor *actor, int shiftDirection, int moveX, int moveY, int moveZ);
 
 /* Advances the actor one frame: rebuilds its matrix stack, updates the joint rest rows and the root vector (vector70) from the
  * joint matrices, steps the motion of packages A and B, runs the sweep, fade and part-fade updates and recurses into the children. */
-void func_0028FBA0(XenoActor *actor) {
+void XenoActorUpdateTree(XenoActor *actor) {
     Matrix4 stackMatrix;
     Matrix4 inverseMatrix;
     Vector4 posDelta;
     Vector4 angleDelta;
     Vector4 angles;
     Vector4 jointDelta;
-    float one;
+    float fpOne;
     Vector4 *localPosition;
-    float zero;
+    float fpZero;
     unsigned char *subPack;
     XenoRsrcHeader *resourceHeader;
     int isActive;
@@ -1551,7 +1554,7 @@ void func_0028FBA0(XenoActor *actor) {
     int remaining;
 
     if (actor == 0) {
-        assertFailed(D_0053F9A8, D_0053F910, 1684);
+        assertFailed(gXenoActorExprPact, gXenoActorSourceFile, 1684);
     }
     hasSolver = 0;
     isActive = 1;
@@ -1641,33 +1644,33 @@ void func_0028FBA0(XenoActor *actor) {
         actor->vector70.y = actor->jointMatrices[1].m[3][1];
         actor->vector70.z = actor->jointMatrices[1].m[3][2];
         actor->vector70.w = 1.0f;
-        func_0028FA28(actor);
+        XenoActorUpdateResetKeyHits(actor);
     } else {
         if (hasSolver && !(actor->resetFlags & 0x2000)) {
             tiMRStateSetPosition(XenoActorStateA(actor), actor->frame);
             tiMRStateSetPosition(XenoActorStateB(actor), actor->selectorRangeMin);
             XenoActorApplyRequestedMode(actor);
             actor->resetFlags &= ~0x200;
-            /* kept: zero and one are loaded before the stores (decides the emitted order) */
-            zero = 0.0f;
-            one = 1.0f;
-            actor->vector70.z = zero;
-            actor->vector70.y = zero;
-            actor->vector70.x = zero;
-            actor->vector70.w = one;
+            /* kept: fpZero and fpOne are loaded before the stores (decides the emitted order) */
+            fpZero = 0.0f;
+            fpOne = 1.0f;
+            actor->vector70.z = fpZero;
+            actor->vector70.y = fpZero;
+            actor->vector70.x = fpZero;
+            actor->vector70.w = fpOne;
         } else if (actor->jointMatrices != 0 && actor->pLocalMat != 0 && !(actor->resetFlags & 0x200)) {
             actor->vector70.x = actor->jointMatrices[1].m[3][0];
             actor->vector70.y = actor->jointMatrices[1].m[3][1];
             actor->vector70.z = actor->jointMatrices[1].m[3][2];
             actor->vector70.w = 1.0f;
         } else {
-            /* kept: zero and one are loaded before the stores (decides the emitted order) */
-            zero = 0.0f;
-            one = 1.0f;
-            actor->vector70.z = zero;
-            actor->vector70.y = zero;
-            actor->vector70.x = zero;
-            actor->vector70.w = one;
+            /* kept: fpZero and fpOne are loaded before the stores (decides the emitted order) */
+            fpZero = 0.0f;
+            fpOne = 1.0f;
+            actor->vector70.z = fpZero;
+            actor->vector70.y = fpZero;
+            actor->vector70.x = fpZero;
+            actor->vector70.w = fpOne;
         }
     }
 
@@ -1709,17 +1712,17 @@ void func_0028FBA0(XenoActor *actor) {
         }
     }
 
-    func_0028ED20(actor);
+    XenoActorUpdateClipSweep(actor);
     XenoActorUpdateDistanceFade(actor);
-    func_0028F1A8(actor);
-    func_0028F510(actor);
+    XenoActorUpdateShadowFade(actor);
+    XenoActorUpdatePartDistanceFade(actor);
     childSlot = actor->children;
     remaining = 7;
     do {
         child = *childSlot;
         childSlot++;
         if (child != 0) {
-            func_0028FBA0(child);
+            XenoActorUpdateTree(child);
         }
         remaining--;
     } while (remaining >= 0);
@@ -1734,13 +1737,13 @@ typedef struct XenoHrcItem {
 } XenoHrcItem;
 
 /* Draws each item of the HRC table at actor+0x630 (0x30 bytes each, from its dataOffset) at the item's weight through tiDrawCollisionDrawObjectRing. */
-void XenoActorRefreshItems(XenoActor *actor) {
+void XenoActorDrawCollisionRings(XenoActor *actor) {
     XenoHrc *hrcData;
     unsigned int hrcItemIndex;
     XenoHrcItem *hrcItem;
 
     if (actor == 0) {
-        assertFailed(D_0053F9A8, D_0053F910, 0x77D);
+        assertFailed(gXenoActorExprPact, gXenoActorSourceFile, 0x77D);
     }
     hrcData = actor->pHrcData;
     hrcItemIndex = 0;
@@ -1760,8 +1763,9 @@ void XenoActorRefreshItems(XenoActor *actor) {
 int tiMRPackageGetNodeMatrix(Vector4 *block, void *arg);
 void xglMatrixMul(XenoMatrix *dst, XenoMatrix *a, XenoMatrix *b);
 
+/* Multiplies matrix by the override matrix, or by the local matrix when none is set, for the node named nodeKey. Returns 0 and leaves matrix alone when the node is not found. */
 int XenoActorMulMatrix(XenoActor *actor, void *nodeKey, XenoMatrix *matrix) {
-    if (tiMRPackageGetNodeMatrix(&actor->shadowB, nodeKey) == 0) {
+    if (tiMRPackageGetNodeMatrix(&actor->motionPack, nodeKey) == 0) {
         return 0;
     }
     if (actor->overrideMatrix != 0) {
@@ -1774,8 +1778,9 @@ int XenoActorMulMatrix(XenoActor *actor, void *nodeKey, XenoMatrix *matrix) {
 
 int tiMRPackageGetNodePoint(Vector4 *block, void *arg);
 
+/* Transforms vector by the override matrix, or by the local matrix when none is set, for the node named nodeKey. Returns 0 and leaves vector alone when the node is not found. */
 int XenoActorMulVector(XenoActor *actor, void *nodeKey, Vector4 *vector) {
-    if (tiMRPackageGetNodePoint(&actor->shadowB, nodeKey) == 0) {
+    if (tiMRPackageGetNodePoint(&actor->motionPack, nodeKey) == 0) {
         return 0;
     }
     if (actor->overrideMatrix != 0) {
@@ -1819,11 +1824,11 @@ void XenoActorPushMatrix(XenoActor *actor) {
     }
 }
 
-void tiMRPackageSetFirstWord(TiMRPackage *pMRPackage, int value);
+void tiMRPackageSetSolverPassCount(TiMRPackage *pMRPackage, int value);
 
 /* Sets the first word of package B (shadowB) of the actor. */
-void XenoActorSetFirstWord(XenoActor *actor, int value) {
-    tiMRPackageSetFirstWord(XenoActorPackageB(actor), value);
+void XenoActorSetSolverPasses(XenoActor *actor, int value) {
+    tiMRPackageSetSolverPassCount(XenoActorPackageB(actor), value);
 }
 
 void tiMRPackageSetVectorUniform(TiMRPackage *pMRPackage, float value);
@@ -1842,20 +1847,20 @@ void XenoActorSetVector(XenoActor *actor, float x, float y, float z) {
 
 void pxySetClipPlaneWithAngle(Vector4 *plane, Vector4 *angle, Vector4 *rotation);
 void pxyAddClipPlanePair(Vector4 *plane, Vector4 *angle);
-void pxySetClipPlaneMasked(Vector4 *plane, Vector4 *angle, int maskedPlaneCount, float x, float y, float z, u32 *planeMask);
+void pxySetBreakup(Vector4 *plane, Vector4 *angle, int maskedPlaneCount, float x, float y, float z, u32 *planeMask);
 void xenoActorLightBindActor(XenoActor *actor, unsigned char *data);
 void tiDrawJointDrawActor(XenoActor *actor, XenoMatrix *joints, XenoMatrix *localMatrix);
 void pxySetShadowMode(int mode, float a, float b, float c);
-void pxySetShadowOffset(float x, float y);
+void pxySetTrackCallerValues(float x, float y);
 void pxySetPlaneParams(float a, float b);
 void pxySetJointMatrices(XenoMatrix *joints, XenoMatrix *global);
 void pxySetMotionGlobalMatrices(XenoMatrix *global);
 void nmlModelSetFogDist(float fogNear, float fogFar, float fogMin, float fogMax);
 void nmlModelSetFogCol(void *color);
-void nmlModelSetStoredFlag(XglLightSet *light);
+void nmlModelSetLight(XglLightSet *light);
 void nmlModelSetScale(const Vector4 *scale);
 void nmlModelSetSortOffset(float value);
-void nmlModelSetCurrentPtr(void *visibility);
+void nmlModelSetHideMask(void *visibility);
 void nmlModelSetTransparency(float value);
 void nmlModelSetStencil(int value);
 void nmlModelSetZwrite(int value);
@@ -1864,19 +1869,19 @@ void nmlModelSetFlagBit80000(void);
 void nmlModelSetFlagBit200000(void);
 void nmlModelSetDrawMatrix(float matrix[4][4]);
 void nmlModelSetTexture(void *texture);
-void nmlModelSetStoredMode(void *mode);
+void nmlModelSetPartStrengths(void *mode);
 void *xglPacketReserve(int size);
 void pxySetModelPosition(Vector4 *position);
 void pxySetAnimTime(float value);
 void pxyAddRenderLevel(int level);
 int pxySubmitModel(PxyModelHeader *pack);
-void pxyStateSetWord0(unsigned char *block);
-void pxySetLightPtr(void *light);
+void pxySetReceiverPartList(unsigned char *block);
+void pxySetParentModel(void *light);
 void pxyAbortModel(void);
 void pxyEnableRenderFlag10000(void);
 void pxyEnableRenderFlag20000(void);
 void pxyEnableRenderFlag40000(void);
-void pxyFreezeAnimation(void);
+void pxyHideModel(void);
 int pxyIsModelHidden(void);
 void pxyStateSetFlag3E4Bit3(void);
 void pxySetStateFlag4(void);
@@ -1885,7 +1890,7 @@ void tiMotionUpdateVisibility(TiMRPackage *pMRPack, unsigned char *pVisible);
 
 /* Draws one actor: sets the alpha and distance fade of its parts and shadow, then the joint matrices, focus and clip planes,
  * submits its model pack and draws its children. Returns early when the alpha reaches zero or the record is not a pxy model. */
-void func_00290590(XenoActor *actor) {
+void XenoActorDrawMotion(XenoActor *actor) {
     int keepDepthWrite;
     int renderLevel;
     float drawAlpha;
@@ -1905,7 +1910,7 @@ void func_00290590(XenoActor *actor) {
     alphaFactor = 1.0f;
 
     if (actor == 0) {
-        assertFailed(D_0053F9A8, D_0053F910, 2061);
+        assertFailed(gXenoActorExprPact, gXenoActorSourceFile, 2061);
     }
     {
         int flags;
@@ -1920,14 +1925,14 @@ void func_00290590(XenoActor *actor) {
     XenoActorPushMatrix(actor);
     if (actor->jointMatrices != 0 && (actor->attr & 0x2)) {
         if (actor->pHrcData == 0) {
-            assertFailed(D_0053FA10, D_0053F910, 2079);
+            assertFailed(gXenoActorAssertHrcData, gXenoActorSourceFile, 2079);
         }
         if (actor->jointMatrices == 0) {
-            assertFailed(D_0053FA30, D_0053F910, 2080);
+            assertFailed(gXenoActorAssertMotionGlobalMat, gXenoActorSourceFile, 2080);
         }
         tiDrawJointDrawActor(actor, actor->jointMatrices, XenoActorLocalMatrix(actor));
         if (actor->attr & 0x4) {
-            XenoActorRefreshItems(actor);
+            XenoActorDrawCollisionRings(actor);
         }
     }
     if (actor != 0 && (pack = XenoActorModelPack(actor)) != 0 && (*(u64 *) pack & 0xFFFFFF) == XENO_PXY_TAG) {
@@ -1935,10 +1940,10 @@ void func_00290590(XenoActor *actor) {
         nmlModelSetDrawMatrix(localMatrix->m);
         nmlModelSetScale(&actor->scale);
         if (((unsigned char *) &actor->sourceBlock)[0] != 0xFF) {
-            pxyStateSetWord0((unsigned char *) &actor->sourceBlock);
+            pxySetReceiverPartList((unsigned char *) &actor->sourceBlock);
         }
         if (actor->parent != 0) {
-            pxySetLightPtr(XenoActorModelPack(actor->parent));
+            pxySetParentModel(XenoActorModelPack(actor->parent));
             if (actor->parent->drawFlags & 0x08008000) {
                 if (actor->parent->alphaScale < 1.0f) {
                     drawAlpha = actor->parent->alphaScale;
@@ -1952,7 +1957,7 @@ void func_00290590(XenoActor *actor) {
         } else {
             if (actor->drawFlags & 0x8) {
                 xenoActorLightBindActor(actor, (unsigned char *) &actor->localPosition);
-                nmlModelSetStoredFlag((XglLightSet *) &actor->light);
+                nmlModelSetLight((XglLightSet *) &actor->light);
                 if (actor->light.intensity > 0.0f) {
                     actor->drawFlags |= 0x20;
                 } else {
@@ -1977,9 +1982,9 @@ void func_00290590(XenoActor *actor) {
             }
         }
         if (actor->drawFlags & 0x1) {
-            if (D_00551138 == 0) {
+            if (gXenoActorSuppressFogFlag == 0) {
                 nmlModelSetFogCol(&actor->colorBlock);
-                nmlModelSetFogDist(actor->color[0], actor->color[1], actor->color[2], actor->color[3]);
+                nmlModelSetFogDist(actor->fogDistances[0], actor->fogDistances[1], actor->fogDistances[2], actor->fogDistances[3]);
             }
         }
         if (actor->drawFlags & 0x30000) {
@@ -1990,7 +1995,7 @@ void func_00290590(XenoActor *actor) {
                 keepDepthWrite = 1;
             }
             if (actor->drawFlags & 0x20000) {
-                distanceFade = actor->unmodeled_098;
+                distanceFade = actor->cameraFalloff;
             }
             if (actor->drawFlags & 0x10000) {
                 alphaFactor = actor->alpha;
@@ -2015,7 +2020,7 @@ void func_00290590(XenoActor *actor) {
         if (actor->drawFlags & 0x1000000) {
             pxyEnableRenderFlag20000();
         }
-        nmlModelSetCurrentPtr(visibility);
+        nmlModelSetHideMask(visibility);
         nmlModelSetSortOffset(actor->unmodeled_0fc);
         {
             Vector4 modelPosition;
@@ -2028,14 +2033,14 @@ void func_00290590(XenoActor *actor) {
             nmlModelSetFlagBit200000();
         }
         if (actor->drawFlags & 0x200) {
-            pxyFreezeAnimation();
+            pxyHideModel();
         }
         if (actor->pLocalMat != 0) {
             actor->unmodeled_124 = actor->vector70.y;
             actor->unmodeled_128 = ((XenoMatrix *) actor->pLocalMat)->m[3][1] - 0.5f;
         }
         if (0.0f < actor->unmodeled_0a0 * actor->unmodeled_13c &&
-            ((actor->drawFlags & 0x4000) == 0 || 0.7f <= actor->unmodeled_098)) {
+            ((actor->drawFlags & 0x4000) == 0 || 0.7f <= actor->cameraFalloff)) {
             switch (actor->shadowKind) {
             case 1:
                 pxySetShadowMode(1, actor->unmodeled_0a0 * actor->unmodeled_13c, actor->unmodeled_0f8,
@@ -2080,7 +2085,7 @@ void func_00290590(XenoActor *actor) {
             hrcPack = XenoActorModelPack(actor);
             hrc = actor->pHrcData;
             if (hrc->numTransform - 1 < (unsigned int) hrcPack->nJointMatrix) {
-                assertFailed(D_0053FA50, D_0053F910, 2327);
+                assertFailed(gXenoActorAssertJointMatrixCount, gXenoActorSourceFile, 2327);
             }
             if (hrcPack->nJointMatrix != 0) {
                 XenoMatrix *packet;
@@ -2095,7 +2100,7 @@ void func_00290590(XenoActor *actor) {
                 pxySetMotionGlobalMatrices(actor->jointMatrices + 2);
             }
             if (actor->attr & 0x4) {
-                XenoActorRefreshItems(actor);
+                XenoActorDrawCollisionRings(actor);
             }
             tiMotionUpdateVisibility(XenoActorPackageB(actor), visibility);
             if ((actor->drawFlags & 0x100) == 0) {
@@ -2122,17 +2127,17 @@ void func_00290590(XenoActor *actor) {
         if (actor->rsrc[1] != 0) {
             nmlModelSetTexture((void *) actor->rsrc[1]);
         }
-        if ((actor->drawFlags & 0x141801C0) != 0 || actor->shadowCount != 0) {
+        if ((actor->drawFlags & 0x141801C0) != 0 || actor->sweepActive != 0) {
             if (actor->drawFlags & 0x4000000) {
                 pxyEnableRenderFlag40000();
             }
             if (actor->drawFlags & 0x140) {
-                pxySetShadowOffset(actor->focusX, actor->focusY);
+                pxySetTrackCallerValues(actor->focusX, actor->focusY);
                 actor->drawFlags &= ~0x40;
                 actor->drawFlags &= ~0x100;
             }
             if (actor->drawFlags & 0x80) {
-                pxySetShadowOffset(actor->unmodeled_0f8, actor->unmodeled_0fc);
+                pxySetTrackCallerValues(actor->unmodeled_0f8, actor->unmodeled_0fc);
             }
             if (actor->drawFlags & 0x80000) {
                 nmlModelSetStencil(1);
@@ -2146,7 +2151,7 @@ void func_00290590(XenoActor *actor) {
                 pxyAddClipPlanePair(&actor->clipPlaneSecondA, &actor->clipPlaneSecondB);
                 actor->drawFlags &= ~0x100000;
             }
-            if (actor->shadowCount != 0) {
+            if (actor->sweepActive != 0) {
                 if (pack->flags & 0x2000) {
                     unsigned char *geometry;
                     int geometryIndex;
@@ -2160,8 +2165,8 @@ void func_00290590(XenoActor *actor) {
                         geometry += 0x70;
                     }
                 }
-                pxySetClipPlaneMasked(&actor->clipPlaneA, &actor->clipPlaneB, actor->shadowCount,
-                                      actor->shadowValue, actor->clipPlaneScale, actor->shadowValue3,
+                pxySetBreakup(&actor->clipPlaneA, &actor->clipPlaneB, actor->sweepActive,
+                                      actor->clipValue, actor->clipPlaneScale, actor->clipValue3,
                                       actor->geometryMask);
             }
             if (actor->drawFlags & 0x10000000) {
@@ -2197,16 +2202,16 @@ void func_00290590(XenoActor *actor) {
             actor->resetFlags &= ~0x10000;
         }
         if (submitPack->subPackOffset != 0) {
-            pxySetLightPtr(submitPack);
+            pxySetParentModel(submitPack);
             nmlModelSetDrawMatrix(localMatrix->m);
             if (actor->drawFlags & 0x1) {
-                if (D_00551138 == 0) {
+                if (gXenoActorSuppressFogFlag == 0) {
                     nmlModelSetFogCol(&actor->colorBlock);
-                    nmlModelSetFogDist(actor->color[0], actor->color[1], actor->color[2], actor->color[3]);
+                    nmlModelSetFogDist(actor->fogDistances[0], actor->fogDistances[1], actor->fogDistances[2], actor->fogDistances[3]);
                 }
             }
             if (actor->drawFlags & 0x8) {
-                nmlModelSetStoredFlag((XglLightSet *) &actor->light);
+                nmlModelSetLight((XglLightSet *) &actor->light);
             }
             if (actor->rsrc[1] != 0) {
                 nmlModelSetTexture((void *) actor->rsrc[1]);
@@ -2220,10 +2225,10 @@ void func_00290590(XenoActor *actor) {
                     return;
                 }
             } else if (actor->drawFlags & 0x40000000) {
-                nmlModelSetStoredMode(actor->partAlpha);
+                nmlModelSetPartStrengths(actor->partAlpha);
                 nmlModelSetTransparency(1.0f);
             }
-            nmlModelSetCurrentPtr(actor->subVisibility);
+            nmlModelSetHideMask(actor->subVisibility);
             pxySetAnimTime(actor->animTime);
             pxyAddRenderLevel(renderLevel);
             pxySubmitModel((PxyModelHeader *) ((unsigned char *) submitPack + submitPack->subPackOffset));
@@ -2232,7 +2237,7 @@ void func_00290590(XenoActor *actor) {
     for (i = 0; i < 8; i++) {
         child = actor->children[i];
         if (child != 0) {
-            func_00290590(child);
+            XenoActorDrawMotion(child);
         }
     }
 }
@@ -2267,8 +2272,8 @@ void XenoActorReleaseAll(void) {
     }
 }
 
-/* Per-frame update of the active records: func_0028F8C8 for every live record without drawFlags 0x400, then, unless the hold
- * flag is set, func_0028FBA0 for every live root record (no parent) without drawFlags 0x400. */
+/* Per-frame update of the active records: XenoActorUpdateJointAttach for every live record without drawFlags 0x400, then, unless the hold
+ * flag is set, XenoActorUpdateTree for every live root record (no parent) without drawFlags 0x400. */
 void XenoActorDoit(void) {
     XenoActor *actor;
     int i;
@@ -2279,7 +2284,7 @@ void XenoActorDoit(void) {
             actor = XenoActorActiveTable[i];
             i++;
             if (actor != 0 && !(actor->attr & 0x8) && (actor->drawFlags & 0x400) == 0) {
-                func_0028F8C8(actor);
+                XenoActorUpdateJointAttach(actor);
             }
         } while (i < XenoActorPoolCount);
     }
@@ -2290,7 +2295,7 @@ void XenoActorDoit(void) {
                 actor = XenoActorActiveTable[i];
                 i++;
                 if (actor != 0 && !(actor->attr & 0x8) && !(actor->drawFlags & 0x400) && !actor->parent) {
-                    func_0028FBA0(actor);
+                    XenoActorUpdateTree(actor);
                 }
             } while (i < XenoActorPoolCount);
         }
@@ -2301,8 +2306,8 @@ void ACT_DrawShadowBegin(void);
 void ACT_DrawShadowEnd(void);
 void actorDrawShadowByType(XenoActor *actor);
 
-/* Draws the root records of the active table (func_00290590), then their shadows when one has shadow mode 6 or 7
- * (ACT_DrawShadowBegin and ACT_DrawShadowEnd around actorDrawShadowByType). Clears D_00551138 at the end. */
+/* Draws the root records of the active table (XenoActorDrawMotion), then their shadows when one has shadow mode 6 or 7
+ * (ACT_DrawShadowBegin and ACT_DrawShadowEnd around actorDrawShadowByType). Clears gXenoActorSuppressFogFlag at the end. */
 void XenoActorDisp(void) {
     int i;
     int drawShadows;
@@ -2313,7 +2318,7 @@ void XenoActorDisp(void) {
     for (i = 0; i < XenoActorPoolCount; i++) {
         actor = ((XenoActor **) XenoActorActiveTable)[i];
         if (actor != 0 && !(actor->attr & 0x8) && actor->parent == 0) {
-            func_00290590(actor);
+            XenoActorDrawMotion(actor);
             if (0.0f < actor->unmodeled_0a0 * actor->unmodeled_13c) {
                 if ((unsigned short) (actor->shadowKind - 6) < 2) {
                     drawShadows = 1;
@@ -2331,7 +2336,7 @@ void XenoActorDisp(void) {
         }
         ACT_DrawShadowEnd();
     }
-    D_00551138 = 0;
+    gXenoActorSuppressFogFlag = 0;
 }
 
 /* Returns the index of the first geometry entry (112 bytes each, from the model pack's geometryOffset) whose name matches partName; -1 when none matches or the record has no pxy model. */
@@ -2358,6 +2363,7 @@ int XenoActorFindPart(XenoActor *actor, const char *partName) {
     return -1;
 }
 
+/* Sets the visibility bit of the first geometry entry named partName (sub-pack first, then the main pack). Returns 1 when a part matched, otherwise 0. */
 int XenoActorHidePart(XenoActor *actor, const char *partName) {
     PxyModelHeader *pack;
     PxyModelHeader *subPack;
@@ -2389,6 +2395,7 @@ int XenoActorHidePart(XenoActor *actor, const char *partName) {
     return 0;
 }
 
+/* Clears the visibility bit of the first geometry entry named partName (sub-pack first, then the main pack). Returns 1 when a part matched, otherwise 0. */
 int XenoActorShowPart(XenoActor *actor, const char *partName) {
     PxyModelHeader *pack;
     PxyModelHeader *subPack;
@@ -2420,10 +2427,12 @@ int XenoActorShowPart(XenoActor *actor, const char *partName) {
     return 0;
 }
 
+/* Sets reset flag 0x400 so the next frame update shifts the joints with XenoActorShiftJoints. */
 void XenoActorRequestJointShift(XenoActor *actor) {
     actor->resetFlags |= 0x400;
 }
 
+/* Adds (shiftDirection > 0) or subtracts the root offset vector70 from the translation of every joint record, on each axis whose flag is non-zero. Does nothing without an HRC. */
 void XenoActorShiftJoints(XenoActor *actor, int shiftDirection, int moveX, int moveY, int moveZ) {
     XenoHrc *hrcData;
     XenoJointRecord *jointRecordBase;
@@ -2553,7 +2562,7 @@ void XenoActorApplyRootOffset(XenoActor *actor, int moveX, int moveY, int moveZ)
 }
 
 /* Sets bit 0x200 of state A. */
-void func_00291BC0(XenoActor *actor) {
+void XenoActorSetStateBit200(XenoActor *actor) {
     tiWordSetBits(XenoActorStateA(actor), 512);
 }
 
@@ -2583,7 +2592,7 @@ int XenoActorGetSlotRange(XenoActor *actor, int motionSlot, unsigned int motionR
     TiOffsetEntry *motionRangeEntry;
 
     if (actor == 0) {
-        assertFailed(D_0053F9A8, D_0053F910, 2988);
+        assertFailed(gXenoActorExprPact, gXenoActorSourceFile, 2988);
     }
     motionTable = XenoActorSlotTable(actor, motionSlot);
     if (motionTable == 0) {
@@ -2614,63 +2623,63 @@ void XenoActorTransformOffset(XenoActor *actor, Vector4 *vector) {
 
 /* Scaffold .bss items of this TU as objects; each run of items that starts off an 8-byte boundary is one object. */
 unsigned char XenoActorDefaultPool[60896];
-static unsigned char D_00780060[1952];
-static unsigned char D_00780800[2048];
-static unsigned char D_00781000[25720];
-static unsigned char D_00787478[37768];
-static unsigned char D_00790800[28784];
-static unsigned char D_00797870[36752];
-static unsigned char D_007A0800[29312];
-XenoActor *D_007A7A80[128];
+static unsigned char sXenoActorBuffer1952[1952];
+static unsigned char sXenoActorBuffer2048[2048];
+static unsigned char sXenoActorBuffer25720[25720];
+static unsigned char sXenoActorBuffer37768[37768];
+static unsigned char sXenoActorBuffer28784[28784];
+static unsigned char sXenoActorBuffer36752[36752];
+static unsigned char sXenoActorBuffer29312[29312];
+XenoActor *gXenoActorActiveTableStorage[128];
 unsigned char XenoActorHeapMemory[35712];
-static unsigned char D_007B0800[65536];
-static unsigned char D_007C0800[65536];
-static unsigned char D_007D0800[65536];
-static unsigned char D_007E0800[29824];
+static unsigned char sXenoActorBufferFirst65536[65536];
+static unsigned char sXenoActorBufferSecond65536[65536];
+static unsigned char sXenoActorBufferThird65536[65536];
+static unsigned char sXenoActorBuffer29824[29824];
 
 int xenoActorHrcItemLabel[] = { 96, 170, 96, 255 };
 
 XenoActor *XenoActorPool = (XenoActor *) XenoActorDefaultPool;
 
-XenoActor **XenoActorActiveTable = D_007A7A80;
+XenoActor **XenoActorActiveTable = gXenoActorActiveTableStorage;
 
 int XenoActorHoldFlag = 0;
 
-int D_00551138 = 0;
+int gXenoActorSuppressFogFlag = 0;
 
 float XenoActorFadeDistanceScale = 1.0f;
 
 /* Strings of short names the original keeps in .sdata: no reader here, so each 4-byte word is its own int. */
-int D_00551140 = 7233896;
+int gXenoActorShortNameHan = 7233896;
 
-int D_00551144 = 0;
+int gXenoActorShortNameHanTail = 0;
 
-int D_00551148 = 30840;
+int gXenoActorShortNameXx = 30840;
 
-int D_0055114C = 0;
+int gXenoActorShortNameXxTail = 0;
 
-int D_00551150 = 26466;
+int gXenoActorShortNameBg = 26466;
 
-int D_00551154 = 0;
+int gXenoActorShortNameBgTail = 0;
 
-int D_00551158 = 7106403;
+int gXenoActorShortNameCol = 7106403;
 
-int D_0055115C = 0;
+int gXenoActorShortNameColTail = 0;
 
-int D_00551160 = 31090;
+int gXenoActorShortNameRy = 31090;
 
-int D_00551164 = 0;
+int gXenoActorShortNameRyTail = 0;
 
-int D_00551168 = 30834;
+int gXenoActorShortNameRx = 30834;
 
-int D_0055116C = 0;
+int gXenoActorShortNameRxTail = 0;
 
-int D_00551170 = 31329;
+int gXenoActorShortNameAz = 31329;
 
-int D_00551174 = 0;
+int gXenoActorShortNameAzTail = 0;
 
-int D_00551178 = 31073;
+int gXenoActorShortNameAy = 31073;
 
-int D_0055117C = 0;
+int gXenoActorShortNameAyTail = 0;
 
-int D_00551180 = 30817;
+int gXenoActorShortNameAx = 30817;

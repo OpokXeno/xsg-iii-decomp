@@ -1,7 +1,7 @@
 #include "common.h"
 #include "shared.h"
 
-#include "main/tu007.h"
+#include "main/xgl_pad.h"
 #include "main/xenoActor.h"
 
 extern struct PadRecord PadData[2];
@@ -18,8 +18,9 @@ void XenoActorDoit(void);
 void XenoActorDisp(void);
 void XenoActorPoolInitDefault(void);
 struct XenoActor *XenoActorAlloc(void);
-int testLoadFile(int *loadAddr, const char *path);
+int testLoadFile(int *loadCursor, const char *path);
 
+/* Moves the actor with the left stick (x and z) and the up and down buttons (y), and turns it to the stick direction. */
 void glowUpdateFromPad(struct XenoActor *actor)
 {
     actor->position.x += PadData[0].leftX * 0.001f;
@@ -35,25 +36,27 @@ void glowUpdateFromPad(struct XenoActor *actor)
     }
 }
 
-void glowUpdateEmpty(void) {
-
+/* Empty update step: nothing is moved (no caller). */
+void glowUpdateEmpty(void)
+{
 }
 
+/* Glow test scene: loads the landscape (nep.pxy and nep.txy) and Chaos (shionH00.pxy and shionH00.txy) as actors, lets the pad move Chaos until SELECT and START are pressed together, then releases the actors and clears gifStateModeHook. */
 void glowRunScene(void)
 {
     struct XenoActor *pLandscape;
-    int loadAddr;
+    int loadCursor;
     struct XglCamera *camera;
     struct XenoActor *pChaos;
 
-    loadAddr = 0x00e00000;
+    loadCursor = 0x00e00000;
     XenoActorPoolInitDefault();
     pLandscape = XenoActorAlloc();
     if (pLandscape == 0) {
         assertFailed("pLandscape", "glow.euc.c", 167);
     }
-    pLandscape->rsrc[XAct_Rsrc_MDL] = testLoadFile(&loadAddr, "host0:/home/xeno/work/iwase/nep.pxy");
-    pLandscape->rsrc[XAct_Rsrc_TEX] = testLoadFile(&loadAddr, "host0:/home/xeno/work/iwase/nep.txy");
+    pLandscape->rsrc[XAct_Rsrc_MDL] = testLoadFile(&loadCursor, "host0:/home/xeno/work/iwase/nep.pxy");
+    pLandscape->rsrc[XAct_Rsrc_TEX] = testLoadFile(&loadCursor, "host0:/home/xeno/work/iwase/nep.txy");
     if (pLandscape->rsrc[XAct_Rsrc_MDL] == 0) {
         assertFailed("pLandscape->rsrc[XAct_Rsrc_MDL]", "glow.euc.c", 170);
     }
@@ -65,8 +68,8 @@ void glowRunScene(void)
     if (pChaos == 0) {
         assertFailed("pChaos", "glow.euc.c", 174);
     }
-    pChaos->rsrc[XAct_Rsrc_MDL] = testLoadFile(&loadAddr, "host0:/home/xeno/work/iwase/shionH00.pxy");
-    pChaos->rsrc[XAct_Rsrc_TEX] = testLoadFile(&loadAddr, "host0:/home/xeno/work/iwase/shionH00.txy");
+    pChaos->rsrc[XAct_Rsrc_MDL] = testLoadFile(&loadCursor, "host0:/home/xeno/work/iwase/shionH00.pxy");
+    pChaos->rsrc[XAct_Rsrc_TEX] = testLoadFile(&loadCursor, "host0:/home/xeno/work/iwase/shionH00.txy");
     if (pChaos->rsrc[XAct_Rsrc_MDL] == 0) {
         assertFailed("pChaos->rsrc[XAct_Rsrc_MDL]", "glow.euc.c", 177);
     }

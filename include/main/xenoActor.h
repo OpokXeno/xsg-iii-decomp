@@ -2,7 +2,7 @@
 #ifndef INCLUDE_MAIN_XENOACTOR_H
 #define INCLUDE_MAIN_XENOACTOR_H
 
-/* Types owned by main/tu325 and shared with other TUs (unified 2026-11-20 from the TU-local copies; offsets measured with the compiler). */
+/* Types owned by xenoActor.c and shared with other TUs (unified 2026-11-20 from the TU-local copies; offsets measured with the compiler). */
 
 #include "shared.h"
 #include "main/TiMRPackage.h"
@@ -11,7 +11,7 @@ typedef struct XenoActor XenoActor;
 
 /* Indices of XenoActor.rsrc: the model pack (.pxy, xenoActor.c reads it as PxyModelHeader *), the texture (.txy), the
  * hierarchy (.xhr, XenoActorAllocMatrices builds the matrices from it), the motion tables (.xap: slot n is
- * XAct_Rsrc_XAP + n, slots 0..5 = indices 4..9) and a few entries xenoActor.c reads as pointers. The names of the
+ * XAct_Rsrc_XAP + n, four motion tables, indices 4..7; indices 8 and 9 are the face channel) and a few entries xenoActor.c reads as pointers. The names of the
  * first seven are those of the original's asserts; no assert names the rest. */
 enum XActRsrc {
     XAct_Rsrc_MDL,
@@ -93,7 +93,7 @@ typedef struct XenoLight {
 } XenoLight;
 
 /* The actor of a map object, a battle unit or a cut-scene model: one record of the pool of src/main/xenoActor.c
- * (0x7F0 bytes each). Names of the original's asserts are used where the code shows them. */
+ * (0x6D0 bytes each). Names of the original's asserts are used where the code shows them. */
 struct XenoActor {
     unsigned short attr;                    /* +0x000: bit 0 = live pool record; 0 marks a free one */
     unsigned char unmodeled_002[0x4 - 0x2];
@@ -110,7 +110,7 @@ struct XenoActor {
     DoublewordAlignedVector4 scale;         /* +0x080 */
     int drawFlags;                          /* +0x090 */
     float alpha;                            /* +0x094 */
-    float unmodeled_098;                    /* +0x098: 1.0 in the actor init */
+    float cameraFalloff;                    /* +0x098: 1.0 in the actor init */
     short shadowKind;                       /* +0x09C: shadow kind 1..9, cleared by the actor init */
     unsigned char unmodeled_09e[0xA0 - 0x9E];
     float unmodeled_0a0;                    /* +0x0A0 */
@@ -122,13 +122,13 @@ struct XenoActor {
     float focusY;                           /* +0x0F4 */
     float unmodeled_0f8;                    /* +0x0F8: cleared by the actor init, shadow offset x */
     float unmodeled_0fc;                    /* +0x0FC: shadow offset y, sort offset */
-    float sweepPhase;                       /* +0x100: written by the shadow keys (tu122) */
+    float sweepPhase;                       /* +0x100: clip sweep phase, written by the sweep keys of the object animation */
     float sweepSpeed;                       /* +0x104 */
-    float shadowValue;                      /* +0x108 */
-    short shadowCount;                      /* +0x10C */
+    float clipValue;                      /* +0x108 */
+    short sweepActive;                      /* +0x10C */
     short moveState;                        /* +0x10E */
     float clipPlaneScale;                   /* +0x110 */
-    float shadowValue3;                     /* +0x114 */
+    float clipValue3;                     /* +0x114 */
     float unmodeled_118;                    /* +0x118: height offset added to the y of the model position */
     float shadowPlaneA;                     /* +0x11C: cleared by the actor init */
     float shadowPlaneB;                     /* +0x120 */
@@ -140,7 +140,7 @@ struct XenoActor {
     float fadeRadius;                       /* +0x138: radius override of the camera fade, 0 = use the pack sphere */
     float unmodeled_13c;                    /* +0x13C */
     XenoLight light;                        /* +0x140: the light set the actor init defaults (xglLightSetDefaults) */
-    float color[4];                         /* +0x2C0 */
+    float fogDistances[4];                         /* +0x2C0 */
     float colorBlock[3];                    /* +0x2D0 */
     unsigned char unmodeled_2dc[0x4];
     Vector4 localPosition;                  /* +0x2E0: the vector the draw path copies the position into and transforms by localMatrix */
@@ -148,8 +148,8 @@ struct XenoActor {
     unsigned int subVisibility[8];          /* +0x310 */
     unsigned int geometryMask[8];           /* +0x330: one bit per model geometry (set when its flag 0x100000 is), 0xFF bytes in the actor init */
     unsigned char partAlpha[0x100];         /* +0x350: per-part alpha bytes, 0xFF in the actor init */
-    unsigned char *partFlags;               /* +0x450: byte table of the stage parts, set by func_0028F8B8, cleared by the actor init */
-    float *partWeights;                     /* +0x454: weight table of the stage parts, set by func_0028F8C0 */
+    unsigned char *partFlags;               /* +0x450: byte table of the stage parts, set by XenoActorSetPartFlags, cleared by the actor init */
+    float *partWeights;                     /* +0x454: weight table of the stage parts, set by XenoActorSetPartWeights */
     unsigned char unmodeled_458[0x460 - 0x458];
     AlignedVector4 clipPlaneA;              /* +0x460 */
     AlignedVector4 clipPlaneSecondA;        /* +0x470: the row after clipPlaneA (plane argument of the second pxyAddClipPlanePair) */
@@ -179,12 +179,12 @@ struct XenoActor {
     void *partsMatrix;                      /* +0x54C: the parts matrix of the model pack, stored by the rebuild (tiMRPackageSetPartsMat) */
     void *pDynamics;                        /* +0x550: heap-5 block of jointRecordCount * 64 bytes, bound by tiMRPackageBindDynamics */
     unsigned char unmodeled_554[0x560 - 0x554];
-    Vector4 shadowB;                        /* +0x560 */
-    int stateFlags;                         /* +0x570: state A, the TiMRState at +0x10 of the package at shadowB */
+    Vector4 motionPack;                        /* +0x560 */
+    int stateFlags;                         /* +0x570: state A, the TiMRState at +0x10 of the package at motionPack */
     float stateSpeed;                       /* +0x574 */
     unsigned char unmodeled_578[0x580 - 0x578];
     unsigned char shadowC[0x10];            /* +0x580 */
-    unsigned char colorIndex[16];           /* +0x590 */
+    unsigned char aimVector[16];           /* +0x590 */
     Vector4 focusCopy;                      /* +0x5A0: written from focusSource by XenoActorSetFocusTarget */
     Vector4 focusSource;                    /* +0x5B0 */
     unsigned char unmodeled_5c0[0xC];
@@ -203,7 +203,7 @@ struct XenoActor {
     unsigned char unmodeled_664[0x694 - 0x664];
     void *pPartsInfo;                       /* +0x694: 12-byte parts info entries of the model pack, freed by XenoActorRelease */
     unsigned char unmodeled_698[0x6A0 - 0x698];
-    unsigned char collision[0x6D0 - 0x6A0]; /* +0x6A0: the block the actor init initializes (func_002A70E8) */
+    unsigned char collision[0x6D0 - 0x6A0]; /* +0x6A0: the block the actor init initializes (mapCollisionObjectInit) */
 };
 
 int XenoActorIsDone(XenoActor *actor);

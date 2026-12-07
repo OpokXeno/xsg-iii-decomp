@@ -1,15 +1,15 @@
 /*
- * OV02 original TU 5: 0x00a839a8..0x00a83b80 (3 functions)
+ * Roster helpers of the battle: the command kind test, the reserve members that wait outside the fight, and the Boost stock
+ * awarded at a head start.
  */
 #include "common.h"
-#include "main/tu176.h"
+#include "main/partyRoster.h"
 #include "ov02/boost_gauge.h"
 #include "main/battle_shared.h"
-#include "ov02/tu060.h"
-#include "ov02/mons_slot.h"
+#include "ov02/unit_tbl.h"
+#include "ov02/battleMapRecord.h"
 #include "ov02/calc.h"
 #include "ov02/battle_roster.h"
-#include "ov02/unit_tbl.h"
 
 /* True for the kinds 8, 9 and 10, 0 for the others. */
 int kindIsEightToTen(int commandKind)
@@ -25,7 +25,7 @@ int kindIsEightToTen(int commandKind)
 
 void *memset(void *destination, int value, unsigned int count);
 
-/* Counts the roster entries with hp above 0 that are not in the side-0 unit table. When foundKeys is not null it clears
+/* Counts the reserve members: roster entries with hp above 0 that are not in the party unit table (side 0). When foundKeys is not null it clears
  * the array first (0x28 bytes) and stores the key of each counted entry. unit is not read. */
 int reserveMembersGet(BattleUnit *unit, int *foundKeys)
 {
@@ -73,12 +73,12 @@ int reserveMembersGet(BattleUnit *unit, int *foundKeys)
     return benchCount;
 }
 
-/* Awards one to three boost stock when the thread flag 8 is set; the roll sets the amount. */
+/* At a head start (thread flag 8) awards one to three Boost stock to the party: 1 for a roll of 0 to 0x50, 2 for 0x51 to 0x5F, 3 from 0x60. */
 int battleStartBoostAward(void) {
     int awardedStock;
     int roll;
 
-    if (!(gSbThreadBlock.threadFlags & 8))
+    if (!(gBattleRequest.battleFlags & 8))
         return 0;
     awardedStock = 3;
     roll = rnd(100);

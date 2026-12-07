@@ -2,7 +2,7 @@
 #ifndef INCLUDE_OV02_BATTLE_BOOST_ROLL_H
 #define INCLUDE_OV02_BATTLE_BOOST_ROLL_H
 
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 #include "shared.h"
 
 void unitRollBoostByEntry(BattleUnit *unit);

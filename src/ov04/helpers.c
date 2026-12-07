@@ -6,22 +6,22 @@
 #include "ov04/helpers.h"
 
 extern s32 gScratchpadSendValue;
-s32 scratchpadSendCmd23Mode0(s32 *);
+s32 filterGlobalFadeAwayStart(s32 *);
 
-/* Stores the 16-bit value in gScratchpadSendValue and sends it with scratchpad command 23, mode 0.
-   Callers: screenCountdownTick (value 20) and tu020 (value 60). */
-void scratchpadSetValueEnd(s16 scratchpadValue) {
+/* Screen fade from black: stores the 16-bit value (the fade length in frames) in gScratchpadSendValue and sends it
+   with scratchpad command 23, mode 0. Callers: screenCountdownTick (value 20) and the round set-up of minigameMainLoop (value 60). */
+void screenFadeFromBlack(s16 scratchpadValue) {
     gScratchpadSendValue = scratchpadValue;
-    scratchpadSendCmd23Mode0(&gScratchpadSendValue);
+    filterGlobalFadeAwayStart(&gScratchpadSendValue);
 }
 
-s32 scratchpadSendCmd23Mode1(s32 *);
+s32 filterGlobalFadeInStart(s32 *);
 
-/* Stores the 16-bit value in gScratchpadSendValue and sends it with scratchpad command 23, mode 1.
-   Caller: screenExitUpdate (value 22). */
-void scratchpadSetValueStart(s16 scratchpadValue) {
+/* Screen fade to black: stores the 16-bit value (the fade length in frames) in gScratchpadSendValue and sends it with
+   scratchpad command 23, mode 1. Caller: screenExitUpdate (value 22). */
+void screenFadeToBlack(s16 scratchpadValue) {
     gScratchpadSendValue = scratchpadValue;
-    scratchpadSendCmd23Mode1(&gScratchpadSendValue);
+    filterGlobalFadeInStart(&gScratchpadSendValue);
 }
 
 /* Scales the red, green and blue bytes of a packed colour (red in the low byte) by scale; the top byte is kept. */

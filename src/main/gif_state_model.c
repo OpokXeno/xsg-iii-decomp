@@ -8,8 +8,8 @@
 GifStatusBlock gifStatus = { 0 };
 
 void gifStateSetDepth(int depth);
-void nmlModelSetMulColor(Vector4 *color);
-void nmlModelUseSubWindow(unsigned int subWindowIndex, int enabled);
+void gifStateSetBlurDirection(Vector4 *color);
+void gifStateSetModeParam(unsigned int subWindowIndex, int enabled);
 void gifStateSetDecrease(f32 decrease);
 void gifStateSetCenter(int centerX, int centerY);
 void gifStateSetEffectAlpha(int alphaType, int alpha);
@@ -19,9 +19,9 @@ void gifStateSetBlur(int blur);
 #define NML_WINDOW_COUNT 4
 
 /* Sets the model multiply colour (a quadword copy). */
-void nmlModelSetMulColor(Vector4 *color)
+void gifStateSetBlurDirection(Vector4 *color)
 {
-    QuadwordCopy(&gifStatus.mulColor, color);
+    QuadwordCopy(&gifStatus.blurDirection, color);
 }
 
 /* Sets the alpha type and the alpha value of the effect (gifStatus +0x0C/+0x10). */
@@ -30,7 +30,7 @@ void gifStateSetEffectAlpha(int alphaType, int alpha) {
     gifStatus.effectAlpha = alpha;
 }
 
-/* Sets the ratio step of the effect: the draw functions lower the ratio by it each frame. */
+/* Sets the ratio step of the effect (gifStatus +0x24): the draw functions lower the ratio by it each frame. */
 void gifStateSetDecrease(f32 decrease) {
     gifStatus.ratioStep = decrease;
 }
@@ -56,14 +56,16 @@ void gifStateSetBlur(int blur) {
     gifStatus.blur = blur;
 }
 
-void nmlModelUseSubWindow(unsigned int subWindowIndex, int enabled) {
+/* Enables (non-zero) or disables sub-window subWindowIndex (0 to 3); other indices are ignored. */
+void gifStateSetModeParam(unsigned int subWindowIndex, int enabled) {
     if (subWindowIndex < NML_WINDOW_COUNT) {
-        gifStatus.subWindow[subWindowIndex] = enabled;
+        gifStatus.modeParams[subWindowIndex] = enabled;
     }
 }
 
-void nmlModelSetSubWindowValue(u32 subWindowIndex, f32 subWindowValue) {
-    if (subWindowIndex < 4U) {
-        gifStatus.subWindowValue[subWindowIndex] = subWindowValue;
+/* Stores the value of sub-window subWindowIndex (0 to 3); other indices are ignored. */
+void gifStateSetModeFloatParam(u32 subWindowIndex, f32 subWindowValue) {
+    if (subWindowIndex < NML_WINDOW_COUNT) {
+        gifStatus.modeFloatParams[subWindowIndex] = subWindowValue;
     }
 }

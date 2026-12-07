@@ -1,15 +1,14 @@
 /*
- * Battle target selection: the units a command can hit (battle overlay, original 0x00a94c68..0x00a95088).
+ * Battle target selection: the units a command can hit (battle overlay).
  */
 #include "common.h"
 #include "main/battle_shared.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 #include "ov02/battle_target.h"
 #include "ov02/calc_hit.h"
 #include "ov02/battle_data_records.h"
 #include "ov02/robo.h"
 #include "shared.h"
-#include "ov02/unit_tbl.h"
 
 /*
  * Picks the targets of the command of record. With the flag 0x80 the picked unit and its pair are
@@ -42,8 +41,9 @@ s32 combatSessionPickTargets(Combatant *combatant, BattleUnit *pickedUnit)
 
 /*
  * Fills the session with the units the command of record can hit: the picked unit when it is accepted,
- * otherwise every unit of the side the command selects (4 = the attacker itself, 3 = both sides,
- * 1 = the enemies, 0 = the party). Returns the number of targets.
+ * otherwise every unit of the side the command selects (flag 4 = the attacker itself, flags 3 = both sides,
+ * flag 1 = the attacker's own side, no side flag = the opposing side; flag 0x10 selects defeated units instead of live
+ * ones). Returns the number of targets.
  */
 s32 combatSessionCollectTargets(Combatant *combatant, BattleUnit *pickedUnit)
 {

@@ -5,10 +5,10 @@
 #include "ov02/calc_hit.h"
 #include "ov02/robo.h"
 #include "shared.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 
-s32 combatSessionCollectTargets(Combatant *record, BattleUnit *value);
-s32 unitCanBeTargeted(Combatant *record, BattleUnit *unit);
-s32 combatSessionPickTargets(Combatant *record, BattleUnit *value);
+s32 combatSessionCollectTargets(Combatant *combatant, BattleUnit *pickedUnit);
+s32 unitCanBeTargeted(Combatant *combatant, BattleUnit *unit);
+s32 combatSessionPickTargets(Combatant *record, BattleUnit *pickedUnit);
 
 #endif /* INCLUDE_OV02_BATTLE_TARGET_H */

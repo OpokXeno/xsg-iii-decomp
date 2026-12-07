@@ -7,8 +7,8 @@
 /* Starts the default sound effect voice `voice`. */
 void seStartDefaultVoice(s32 voice);
 /* The sound bank (the payload section) the sound state and the state index are set from. */
-void seSetSoundStateValue(void *bank);
-void seSetStateIndex(void *bank);
+void seCurrentBankSet(void *bank);
+void seLoadEventBank(void *bank);
 
 void seResetInitialized(void);
 void seInitOnce(void);

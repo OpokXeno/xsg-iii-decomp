@@ -2,7 +2,7 @@
 #include "shared.h"
 #include "gs.h"
 #include "main/xgl_2.h"
-#include "main/tu007.h"
+#include "main/xgl_pad.h"
 #include "main/xenoActor.h"
 #include "main/assert_fail.h"
 
@@ -24,9 +24,9 @@ typedef union ColourInt {
 } ColourInt;
 
 typedef struct ColourWords {
-    ColourPair low;
-    ColourInt b;
-    int a;
+    ColourPair rg;
+    ColourInt blue;
+    int alpha;
 } ColourWords;
 
 /* A one-int view: the queue count read and written through a struct keeps its own alias set. */
@@ -61,17 +61,17 @@ static inline QueueRecord *queueBegin(void) {
 }
 
 /* Adds the committed records to the queue count and defers the direct queue. */
-static inline void queueCommit(QueueRecord *record, QueueRecord *start) {
-    QUEUE_COUNT += ((u32) record - (u32) start) >> 4;
+static inline void queueCommit(QueueRecord *nextRecord, QueueRecord *firstRecord) {
+    QUEUE_COUNT += ((u32) nextRecord - (u32) firstRecord) >> 4;
     xglDirectQueueDefer(0, 10);
 }
 
 /*
- * Draws the visible part of a small test quad: projects the start points through the active camera,
- * keeps the ones in front of the screen (z >= 0), then queues a test state and one coloured GS vertex
- * per visible point.
+ * Draws a small test line strip (it sets no scissor and draws no quad): projects four start points through the
+ * active camera, keeps the ones in front of the screen (z >= 0), then queues a GS test state, a PRIM of type 2
+ * (line strip) and one coloured vertex per visible point.
  */
-void func_0024BF58(void) {
+void scisTestDrawLineStrip(void) {
     XglCamera *camera;
     ColourWords colour;
     DoublewordAlignedVector4 pointA;
@@ -82,7 +82,7 @@ void func_0024BF58(void) {
     Vector4 screenPoints[64];
     Vector4 visiblePoints[128];
     QueueRecord *queueStart;
-    QueueRecord *record;
+    QueueRecord *queueRecord;
     int visibleCount;
     int i;
     int shade;
@@ -145,20 +145,20 @@ void func_0024BF58(void) {
     }
 
     nmlPacketGsInit();
-    queueStart = record = queueBegin();
-    record->value = GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 2);
-    record->reg = GS_TEST_1;
-    record++;
-    record->value = GS_SET_PRIM(2, 0, 0, 0, 0, 0, 0, 0, 0);
-    record->reg = GS_PRIM;
-    record++;
+    queueStart = queueRecord = queueBegin();
+    queueRecord->value = GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 2);
+    queueRecord->reg = GS_TEST_1;
+    queueRecord++;
+    queueRecord->value = GS_SET_PRIM(2, 0, 0, 0, 0, 0, 0, 0, 0);
+    queueRecord->reg = GS_PRIM;
+    queueRecord++;
 
     for (i = 0; i < visibleCount; i++) {
         float *zBase = &visiblePoints[0].y;
 
         shade = (int) ((float) i * 30.0f);
-        colour.low.i[0] = shade;
-        colour.low.i[1] = shade;
+        colour.rg.i[0] = shade;
+        colour.rg.i[1] = shade;
         (&visiblePoints[i])->x += camera->screen.screenOffset.x;
         yCoord = &visiblePoints[i].y;
         *yCoord += camera->screen.screenOffset.y;
@@ -167,20 +167,20 @@ void func_0024BF58(void) {
         *zCoord *= camera->screen.screenScale.z;
         *zCoord += camera->screen.screenOffset.z;
         gsVertexFixed(&xyz, &visiblePoints[i]);
-        record->value = GS_SET_RGBAQ(colour.low.i[0], colour.low.i[1], colour.b.i, colour.a, 0x3F800000);
-        record->reg = GS_RGBAQ;
-        record++;
-        record->value = GS_SET_XYZ(xyz.x, xyz.y, xyz.z);
-        record->reg = GS_XYZF2;
-        record++;
+        queueRecord->value = GS_SET_RGBAQ(colour.rg.i[0], colour.rg.i[1], colour.blue.i, colour.alpha, 0x3F800000);
+        queueRecord->reg = GS_RGBAQ;
+        queueRecord++;
+        queueRecord->value = GS_SET_XYZ(xyz.x, xyz.y, xyz.z);
+        queueRecord->reg = GS_XYZF2;
+        queueRecord++;
     }
 
-    queueCommit(record, queueStart);
+    queueCommit(queueRecord, queueStart);
 }
 
-void func_0024BF58(void);
+void scisTestDrawLineStrip(void);
 
-enum BlendTestPath {
+enum ScisTestPath {
     PATH_MDL,
     PATH_TEX,
     PATH_XHR,
@@ -188,11 +188,11 @@ enum BlendTestPath {
     PATH_COUNT
 };
 
-typedef struct BlendTestPathTable {
+typedef struct ScisTestPathTable {
     const char *file[2][PATH_COUNT];
-} BlendTestPathTable;
+} ScisTestPathTable;
 
-extern const BlendTestPathTable scisTestActorPathTable;
+extern const ScisTestPathTable scisTestActorPathTable;
 extern PadRecord PadData[2];
 XenoActor *XenoActorAlloc(void);
 int XenoActorRebuildBuffers(XenoActor *actor);
@@ -202,8 +202,8 @@ void XenoActorPoolInitDefault(void);
 void XenoActorReleaseAll(void);
 void XenoActorSetHoldFlag(void);
 void XenoActorClearHoldFlag(void);
-void XenoActorEnableChannel(XenoActor *actor);
-void XenoActorSetChannelValue(XenoActor *actor, float value);
+void XenoActorRequestLocalBlend(XenoActor *actor);
+void XenoActorSetBlendFrames(XenoActor *actor, float value);
 void XenoActorSetMode(XenoActor *actor, u32 mode);
 void xglStudioReset(void);
 void xglStudioMainCameraInit(void);
@@ -213,41 +213,41 @@ void xglSleep(void);
 u32 xglSRand(void);
 void setCurrentStudio(s32 studio_index);
 void studioCameraAt(XglCamera **camera, int index);
-void pxySetHeaderScanEnabled(int enabled);
+void pxySetFieldMode(int enabled);
 int testLoadFile(int *loadAddr, const char *path);
 
-/* Blend test data: the vector tables read by func_0024BF58 and the path table of scisTestRun. */
+/* SCIS test data: the colour and start vectors read by scisTestDrawLineStrip and the path table of scisTestRun. */
 const u32 scisTestColourWords[4] = { 0x80, 0x80, 0x80, 0x80 };
 
 const float scisTestStartA[4] = { 0.0f, 1.0f, 0.0f, 1.0f };
 
 const float scisTestStartB[4] = { 0.0f, 1.0f, 0.0f, 1.0f };
 
-const char D_0053B470[48] = "host0:/home/xeno/work/iwase/EP3/C3jr00.pxy";
+const char gScisTestJrModelPath[48] = "host0:/home/xeno/work/iwase/EP3/C3jr00.pxy";
 
-const char D_0053B4A0[48] = "host0:/home/xeno/work/iwase/EP3/C3jr00.txy";
+const char gScisTestJrTexturePath[48] = "host0:/home/xeno/work/iwase/EP3/C3jr00.txy";
 
-const char D_0053B4D0[48] = "host0:/home/xeno/work/iwase/EP3/C3jr00.xhr";
+const char gScisTestJrHeaderPath[48] = "host0:/home/xeno/work/iwase/EP3/C3jr00.xhr";
 
-const char D_0053B500[48] = "host0:/home/xeno/work/iwase/EP3/C3jr00.xap";
+const char gScisTestJrModePath[48] = "host0:/home/xeno/work/iwase/EP3/C3jr00.xap";
 
-const char D_0053B530[48] = "host0:/home/xeno/work/iwase/EP3/C3ziggy00.pxy";
+const char gScisTestZiggyModelPath[48] = "host0:/home/xeno/work/iwase/EP3/C3ziggy00.pxy";
 
-const char D_0053B560[48] = "host0:/home/xeno/work/iwase/EP3/C3ziggy00.txy";
+const char gScisTestZiggyTexturePath[48] = "host0:/home/xeno/work/iwase/EP3/C3ziggy00.txy";
 
-const char D_0053B590[48] = "host0:/home/xeno/work/iwase/EP3/C3ziggy00.xhr";
+const char gScisTestZiggyHeaderPath[48] = "host0:/home/xeno/work/iwase/EP3/C3ziggy00.xhr";
 
-const BlendTestPathTable scisTestActorPathTable = {
+const ScisTestPathTable scisTestActorPathTable = {
     {
-        { D_0053B470, D_0053B4A0, D_0053B4D0, D_0053B500 },
-        { D_0053B530, D_0053B560, D_0053B590, D_0053B500 },
+        { gScisTestJrModelPath, gScisTestJrTexturePath, gScisTestJrHeaderPath, gScisTestJrModePath },
+        { gScisTestZiggyModelPath, gScisTestZiggyTexturePath, gScisTestZiggyHeaderPath, gScisTestJrModePath },
     },
 };
 
-/* Blend test scene: loads the map and the two actor sets of actorPathTable, places the actors, then runs the per-frame
+/* SCIS test scene: loads the map and the two actor sets of actorPathTable, places the actors, then runs the per-frame
  * control loop until the pad holds 0x0100 with 0x0800 pressed (heldAndPressed, low and high halfword). */
 void scisTestRun(void) {
-    BlendTestPathTable actorPathTable;
+    ScisTestPathTable actorPathTable;
     int loadCursor;
     XglCamera *camera;
     XenoActor *mapActor;
@@ -305,20 +305,20 @@ void scisTestRun(void) {
     if ((PadData[0].heldAndPressed & (0x0100 | (0x0800 << 16))) != (0x0100 | (0x0800 << 16))) {
         do {
             studioCameraAt(&camera, 0);
-            pxySetHeaderScanEnabled(1);
+            pxySetFieldMode(1);
             if (PadData[0].repeated & 0x10) {
                 OffsetTable *xapModeTable = actors[0]->rsrc[XAct_Rsrc_XAP];
-                XenoActorSetChannelValue(actors[0], 10.0f);
-                XenoActorEnableChannel(actors[0]);
+                XenoActorSetBlendFrames(actors[0], 10.0f);
+                XenoActorRequestLocalBlend(actors[0]);
                 XenoActorSetMode(actors[0], xglSRand() % xapModeTable->count);
             }
             if (PadData[0].repeated & 0x40) {
                 OffsetTable *xapModeTable = actors[1]->rsrc[XAct_Rsrc_XAP];
-                XenoActorSetChannelValue(actors[1], 20.0f);
-                XenoActorEnableChannel(actors[1]);
+                XenoActorSetBlendFrames(actors[1], 20.0f);
+                XenoActorRequestLocalBlend(actors[1]);
                 XenoActorSetMode(actors[1], xglSRand() % xapModeTable->count);
             }
-            func_0024BF58();
+            scisTestDrawLineStrip();
             if (PadData[0].pressed & 0x1000) {
                 holdMode = holdMode != 1;
             }
@@ -344,26 +344,26 @@ void scisTestRun(void) {
     xglRenderClearFrame();
 }
 
-const unsigned char D_0053B740[16] = { 0x0d, 0x02, 0x49, 0x6e, 0x74, 0x56, 0x61, 0x6c, 0x34, 0x20, 0x20, 0x20, 0x25, 0x66, 0x00, 0x00 };
+const unsigned char gTiWaterDebugLabelIntValFour[16] = { 0x0d, 0x02, 0x49, 0x6e, 0x74, 0x56, 0x61, 0x6c, 0x34, 0x20, 0x20, 0x20, 0x25, 0x66, 0x00, 0x00 };
 
-const unsigned char D_0053B750[16] = { 0x0d, 0x02, 0x49, 0x6e, 0x74, 0x56, 0x61, 0x6c, 0x33, 0x20, 0x20, 0x20, 0x25, 0x66, 0x00, 0x00 };
+const unsigned char gTiWaterDebugLabelIntValThree[16] = { 0x0d, 0x02, 0x49, 0x6e, 0x74, 0x56, 0x61, 0x6c, 0x33, 0x20, 0x20, 0x20, 0x25, 0x66, 0x00, 0x00 };
 
-const unsigned char D_0053B760[16] = { 0x0d, 0x02, 0x49, 0x6e, 0x74, 0x56, 0x61, 0x6c, 0x32, 0x20, 0x20, 0x20, 0x25, 0x66, 0x00, 0x00 };
+const unsigned char gTiWaterDebugLabelIntValTwo[16] = { 0x0d, 0x02, 0x49, 0x6e, 0x74, 0x56, 0x61, 0x6c, 0x32, 0x20, 0x20, 0x20, 0x25, 0x66, 0x00, 0x00 };
 
-const unsigned char D_0053B770[16] = { 0x0d, 0x02, 0x49, 0x6e, 0x74, 0x56, 0x61, 0x6c, 0x31, 0x20, 0x20, 0x20, 0x25, 0x66, 0x00, 0x00 };
+const unsigned char gTiWaterDebugLabelIntValOne[16] = { 0x0d, 0x02, 0x49, 0x6e, 0x74, 0x56, 0x61, 0x6c, 0x31, 0x20, 0x20, 0x20, 0x25, 0x66, 0x00, 0x00 };
 
-const unsigned char D_0053B780[16] = { 0x0d, 0x02, 0x44, 0x65, 0x63, 0x72, 0x65, 0x61, 0x73, 0x65, 0x20, 0x20, 0x25, 0x66, 0x00, 0x00 };
+const unsigned char gTiWaterDebugLabelDecrease[16] = { 0x0d, 0x02, 0x44, 0x65, 0x63, 0x72, 0x65, 0x61, 0x73, 0x65, 0x20, 0x20, 0x25, 0x66, 0x00, 0x00 };
 
-const unsigned char D_0053B790[16] = { 0x0d, 0x02, 0x42, 0x6c, 0x75, 0x72, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x25, 0x66, 0x00, 0x00 };
+const unsigned char gTiWaterDebugLabelBlur[16] = { 0x0d, 0x02, 0x42, 0x6c, 0x75, 0x72, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x25, 0x66, 0x00, 0x00 };
 
-const unsigned char D_0053B7A0[16] = { 0x0d, 0x02, 0x46, 0x42, 0x50, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x25, 0x66, 0x00, 0x00 };
+const unsigned char gTiWaterDebugLabelFbp[16] = { 0x0d, 0x02, 0x46, 0x42, 0x50, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x25, 0x66, 0x00, 0x00 };
 
-const unsigned char D_0053B7B0[16] = { 0x0d, 0x02, 0x41, 0x6c, 0x70, 0x68, 0x61, 0x20, 0x20, 0x20, 0x20, 0x20, 0x25, 0x66, 0x00, 0x00 };
+const unsigned char gTiWaterDebugLabelAlpha[16] = { 0x0d, 0x02, 0x41, 0x6c, 0x70, 0x68, 0x61, 0x20, 0x20, 0x20, 0x20, 0x20, 0x25, 0x66, 0x00, 0x00 };
 
-const unsigned char D_0053B7C0[16] = { 0x0d, 0x02, 0x41, 0x6c, 0x70, 0x68, 0x61, 0x54, 0x79, 0x70, 0x65, 0x20, 0x25, 0x66, 0x00, 0x00 };
+const unsigned char gTiWaterDebugLabelAlphaType[16] = { 0x0d, 0x02, 0x41, 0x6c, 0x70, 0x68, 0x61, 0x54, 0x79, 0x70, 0x65, 0x20, 0x25, 0x66, 0x00, 0x00 };
 
-const unsigned char D_0053B7D0[16] = { 0x0d, 0x02, 0x63, 0x79, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x25, 0x66, 0x00, 0x00 };
+const unsigned char gTiWaterDebugLabelCy[16] = { 0x0d, 0x02, 0x63, 0x79, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x25, 0x66, 0x00, 0x00 };
 
-const unsigned char D_0053B7E0[16] = { 0x0d, 0x02, 0x63, 0x78, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x25, 0x66, 0x00, 0x00 };
+const unsigned char gTiWaterDebugLabelCx[16] = { 0x0d, 0x02, 0x63, 0x78, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x25, 0x66, 0x00, 0x00 };
 
-const unsigned char D_0053B7F0[16] = { 0x0d, 0x02, 0x45, 0x66, 0x66, 0x65, 0x63, 0x74, 0x4e, 0x75, 0x6d, 0x20, 0x25, 0x66, 0x00, 0x00 };
+const unsigned char gTiWaterDebugLabelEffectNum[16] = { 0x0d, 0x02, 0x45, 0x66, 0x66, 0x65, 0x63, 0x74, 0x4e, 0x75, 0x6d, 0x20, 0x25, 0x66, 0x00, 0x00 };

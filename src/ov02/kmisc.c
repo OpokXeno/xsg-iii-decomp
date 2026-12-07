@@ -21,13 +21,13 @@ typedef unsigned int u32;
 
 struct XglCamera *xglStudioGetCamera2(s32);
 
-/* The part of the camera record xglCameraGetDefaultScale reads: the float at +0x5F4 (XglCamera.defaultScale in include/main/xgl_2.h). */
+/* The part of the camera record xglCameraGetFrameStep reads: the float at +0x5F4 (XglCamera.defaultScale in include/main/xgl_2.h), which move scripts and E.S. actors use as their frame step. */
 typedef struct CameraTail {
     unsigned char unmodeled_000[0x5F4];
     f32 defaultScale;                    /* +0x5F4 */
 } CameraTail;
 
-f32 xglCameraGetDefaultScale(void) {
+f32 xglCameraGetFrameStep(void) {
     return ((CameraTail *) xglStudioGetCamera2(0))->defaultScale;
 }
 
@@ -418,8 +418,8 @@ const char gKeysFindSegmentAssertIndex3[64] = "0 <= pResult->anIndex[3] && pResu
 
 const char gVectorRowsKeyAssert[120] = "pKey && (0 < nKeyNum)\x00" "\x00" "\x00" "\x00" "\x01" "\x00" "\x00" "\x00" "\x01" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x01" "\x00" "\x00" "\x00" "\x01" "\x00" "\x00" "\x01" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x01" "\x00" "\x00" "\x00" "\x01" "\x00" "\x00" "\x13" "\x00" "\x00" "\x00" "\x10" "\x00" "\x00" "\x00" "\x00" "\x01" "\x00" "\x00" "\x00" "\x01" "\x00" "\x00" "\x14" "\x00" "\x00" "\x00" "\x10" "\x00" "\x00" "\x00" "\x00" "\x01" "\x00" "\x00" "\x80" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x01" "\x00" "\x00" "\x80" "\x00" "\x00" "\x00" "\x01" "";
 
-/* Two texture descriptors read as words (width, height, psm, dbp), used by soundSlotsDrawFrame of ov02/kaogura. */
-const s32 gSoundSlotTextureDescriptors[8] = {
+/* The two texture descriptors of the face pictures (width, height, psm, dbp; 128 by 128 and 128 by 64), used by the face cut-in drawing (faceCutInsDraw of ov02/kaogura). */
+const s32 gFaceCutInTextureDescriptors[8] = {
     128, 128, 1, 0,
     128, 64, 0, 0,
 };

@@ -2,7 +2,7 @@
 #include "main/xgl_dma.h"
 #include "shared.h"
 #include "gs.h"
-#include "main/tu178.h"
+#include "main/mcSaveImage.h"
 /* The DMAC takes scratchpad addresses (0x7000xxxx) as an offset with the SPR flag in bit 31. */
 #define DMA_SPR_ADDRESS_HIGH 0x7000U
 #define DMA_SPR_OFFSET_MASK 0x3fffU
@@ -21,15 +21,16 @@ extern int EIntr(void);
 /* DMAC channel 4 feeds the IPU (memory to IPU input); its control register takes the transfer mode and start bit. */
 #define D4_CHCR ((volatile u32 *) 0x1000b400)
 
-extern void func_002F8C18(void);
+extern void xglMcSdkInit(void);
 extern void xglMcReset(void);
 void *memset(void *destination, int value, unsigned int count);
 
+/* Memory-card start-up (not part of the movie decoder in this file): the SDK init (sceMcInit), the request reset (xglMcReset), then the clear of gSaveImage. */
 void xglMcInitial(void)
 {
-    func_002F8C18();
+    xglMcSdkInit();
     xglMcReset();
-    memset(&gXglMcAgedEntries, 0, sizeof(gXglMcAgedEntries));
+    memset(&gSaveImage, 0, sizeof(gSaveImage));
 }
 
 /* Starts a DMA from the IPU output (DMAC channel 3) into memory; count is in quadwords. */
@@ -145,7 +146,7 @@ typedef struct XglMovieWork {
     unsigned char *decodeBuffer;        /* +0xcc: memory-mode decode buffer; 0 uses the scratchpad */
 } XglMovieWork;
 
-extern void func_002E7348(void *start, void *end);
+extern void cacheWritebackRange(void *start, void *end);
 
 /* Partial view of sRender (the render state): the frame and second page bases the movie strips upload to. */
 typedef struct XglRenderBases {
@@ -217,7 +218,7 @@ int xglMovieIpuReset(void);
 /*
  * Opens a movie whose source is in memory: sets the chain DMA when name is null, then checks the
  * "ipum" header and takes the size, frame count and strip sizes. A bad signature shuts the IPU down.
- * The stream branch of X2's xglMovieOpen is absent from this build.
+ * This build has no branch that opens a movie by stream name.
  */
 int xglMovieOpen(XglMovieWork *movie, const char *streamName)
 {
@@ -243,7 +244,7 @@ int xglMovieOpen(XglMovieWork *movie, const char *streamName)
     movie->frameCount = movieHeader->frameCount;
     movie->currentFrame = 0;
     movie->activeBuffer = 0;
-    func_002E7348(movie, movie + 1);
+    cacheWritebackRange(movie, movie + 1);
     return 0;
 }
 
@@ -293,7 +294,10 @@ int xglMovieRewind(XglMovieWork *movie);
 /* Printed when the IPU does not answer in time; 7 zero bytes pad the string to the next object. */
 const char gMovieIpuTimeoutFormat[24] = "ipu time out:%d\n";
 
-int xglMoviePlay(XglMovieWork *info)
+/* Decodes the next frame of the movie and uploads it to the GS (through the DMA chain, or from the
+ * scratchpad or decode buffer when transMode is MOVIE_TRANS_MEMORY). Returns 1 when the movie has ended, -1 on an
+ * IPU sync failure, else 0. */
+int xglMoviePlay(XglMovieWork *movie)
 {
     int strip;
     int retry;
@@ -303,9 +307,9 @@ int xglMoviePlay(XglMovieWork *info)
     int row;
     MovieQuadword *source;
     MovieQuadword *destination;
-    unsigned int work;
+    unsigned int decodeAddress;
 
-    if (info->loop == 0 && info->currentFrame >= info->frameCount) {
+    if (movie->loop == 0 && movie->currentFrame >= movie->frameCount) {
         return 1;
     }
     if ((*D4_CHCR & DMA_CHCR_STR) == 0) {
@@ -313,27 +317,27 @@ int xglMoviePlay(XglMovieWork *info)
         if (sceIpuSync(0, IPU_SYNC_TIMEOUT) < 0) {
             return -1;
         }
-        *IPU_CMD = IPU_CMD_SETTH | (info->ipuThresholdHigh << 16) | info->ipuThresholdLow;
+        *IPU_CMD = IPU_CMD_SETTH | (movie->ipuThresholdHigh << 16) | movie->ipuThresholdLow;
         if (sceIpuSync(0, IPU_SYNC_TIMEOUT) < 0) {
             return -1;
         }
-        *IPU_CMD = IPU_CMD_BCLR | info->bitPosition;
+        *IPU_CMD = IPU_CMD_BCLR | movie->bitPosition;
         if (sceIpuSync(0, IPU_SYNC_TIMEOUT) < 0) {
             return -1;
         }
-        *D4_MADR = info->dmaAddress;
-        if (info->dmaQwords > MOVIE_DMA_MAX_QWORDS) {
+        *D4_MADR = movie->dmaAddress;
+        if (movie->dmaQwords > MOVIE_DMA_MAX_QWORDS) {
             *D4_QWC = MOVIE_DMA_MAX_QWORDS;
         } else {
-            *D4_QWC = info->dmaQwords;
+            *D4_QWC = movie->dmaQwords;
         }
-        *D4_TADR = (unsigned int) info->dmaTag;
-        setD4_CHCR(info->dmaControl);
+        *D4_TADR = (unsigned int) movie->dmaTag;
+        setD4_CHCR(movie->dmaControl);
     }
-    if (info->transMode != MOVIE_TRANS_MEMORY) {
+    if (movie->transMode != MOVIE_TRANS_MEMORY) {
         sceGsSyncPath(0, 0);
-        for (strip = 0; strip < info->height; strip += MOVIE_MACROBLOCK) {
-            myDmaDirectFromIPU((u32) info->imageAddress[info->activeBuffer], info->stripQwords);
+        for (strip = 0; strip < movie->height; strip += MOVIE_MACROBLOCK) {
+            myDmaDirectFromIPU((u32) movie->imageAddress[movie->activeBuffer], movie->stripQwords);
             if (strip == 0) {
                 *IPU_CMD = IPU_CMD_FDEC;
                 if (sceIpuSync(0, IPU_SYNC_TIMEOUT) < 0) {
@@ -349,23 +353,23 @@ int xglMoviePlay(XglMovieWork *info)
                 *IPU_CTRL = (header & 0xfb) << 16;
                 *IPU_CMD = (((header & 4) >> 2) << IPU_IDEC_DTD_SHIFT) | (IPU_CMD_IDEC | IPU_IDEC_QSC_1);
             }
-            make_gstrans(info, strip);
+            make_gstrans(movie, strip);
             for (retry = 0; retry <= MOVIE_POLL_LIMIT; retry++) {
                 if ((*D3_CHCR & DMA_CHCR_STR) == 0) {
                     break;
                 }
             }
-            xglDmaDirectSrcChain(XGL_DMA_CHANNEL_GIF, (u32) info->packetAddress[info->activeBuffer]);
-            info->activeBuffer ^= 1;
+            xglDmaDirectSrcChain(XGL_DMA_CHANNEL_GIF, (u32) movie->packetAddress[movie->activeBuffer]);
+            movie->activeBuffer ^= 1;
         }
         sceGsSyncPath(0, 0);
     } else {
-        work = SCRATCHPAD_BASE;
-        if (info->decodeBuffer != 0) {
-            work = (unsigned int) info->decodeBuffer;
+        decodeAddress = SCRATCHPAD_BASE;
+        if (movie->decodeBuffer != 0) {
+            decodeAddress = (unsigned int) movie->decodeBuffer;
         }
-        for (strip = 0; strip < info->height; strip += MOVIE_MACROBLOCK) {
-            myDmaDirectFromIPU(work, info->stripQwords);
+        for (strip = 0; strip < movie->height; strip += MOVIE_MACROBLOCK) {
+            myDmaDirectFromIPU(decodeAddress, movie->stripQwords);
             if (strip == 0) {
                 *IPU_CMD = IPU_CMD_FDEC;
                 if (sceIpuSync(0, IPU_SYNC_TIMEOUT) < 0) {
@@ -389,10 +393,10 @@ int xglMoviePlay(XglMovieWork *info)
             if (retry > MOVIE_POLL_LIMIT) {
                 printf(gMovieIpuTimeoutFormat, strip);
             }
-            pitch = info->width / 4;
-            source = (MovieQuadword *) work;
-            destination = (MovieQuadword *) (info->imageAddress[info->activeBuffer] + info->width * strip * 4);
-            for (x = 0; x < info->width; x += MOVIE_MACROBLOCK) {
+            pitch = movie->width / 4;
+            source = (MovieQuadword *) decodeAddress;
+            destination = (MovieQuadword *) (movie->imageAddress[movie->activeBuffer] + movie->width * strip * 4);
+            for (x = 0; x < movie->width; x += MOVIE_MACROBLOCK) {
                 for (row = MOVIE_MACROBLOCK - 1; row >= 0; row--) {
                     destination[0] = source[0];
                     destination[1] = source[1];
@@ -404,7 +408,7 @@ int xglMoviePlay(XglMovieWork *info)
                 destination = destination - pitch * MOVIE_MACROBLOCK + 4;
             }
         }
-        info->activeBuffer ^= 1;
+        movie->activeBuffer ^= 1;
     }
     if (sceIpuSync(0, IPU_SYNC_TIMEOUT) < 0) {
         return -1;
@@ -413,37 +417,39 @@ int xglMoviePlay(XglMovieWork *info)
     if (sceIpuSync(0, IPU_SYNC_TIMEOUT) < 0) {
         return -1;
     }
-    info->currentFrame++;
-    if (info->currentFrame >= info->frameCount) {
-        if (info->loop == 0) {
-            info->currentFrame = info->frameCount;
+    movie->currentFrame++;
+    if (movie->currentFrame >= movie->frameCount) {
+        if (movie->loop == 0) {
+            movie->currentFrame = movie->frameCount;
             setD4_CHCR(MOVIE_D4_CHCR_CHAIN_STOP);
             setD3_CHCR(0);
         } else {
-            xglMovieRewind(info);
+            xglMovieRewind(movie);
         }
         return 1;
     }
-    if (info->streamOpen == 0) {
+    if (movie->streamOpen == 0) {
         unsigned int bitstream;
         unsigned int consumed;
 
-        info->dmaControl = *D4_CHCR;
+        movie->dmaControl = *D4_CHCR;
         setD4_CHCR(MOVIE_D4_CHCR_CHAIN_STOP);
         bitstream = *IPU_BP;
-        consumed = *D4_MADR - info->dmaAddress - IPU_BP_QWORDS(bitstream) * MOVIE_DMA_QWORD;
-        info->dmaAddress += consumed;
-        info->dmaQwords -= consumed / MOVIE_DMA_QWORD;
-        info->dmaTag = (XglDmaRefTag *) *D4_TADR;
-        info->bitPosition = IPU_BP_BITS(bitstream);
+        consumed = *D4_MADR - movie->dmaAddress - IPU_BP_QWORDS(bitstream) * MOVIE_DMA_QWORD;
+        movie->dmaAddress += consumed;
+        movie->dmaQwords -= consumed / MOVIE_DMA_QWORD;
+        movie->dmaTag = (XglDmaRefTag *) *D4_TADR;
+        movie->bitPosition = IPU_BP_BITS(bitstream);
     }
     return 0;
 }
 
 
-/* Path prefix of the movie files; movie_player_015.c points gMoviePathPrefix here. */
+/* Path prefix of the movie files; moviePlayer.c points gMoviePathPrefix here. */
 const char gMoviePathPrefixText[8] = "mov\\";
 
+/* Rewinds the movie to its first frame: stops the DMA channels and, when the chain DMA is in use (streamOpen 0),
+ * restarts it from the header; then syncs the cache of the work record. Returns 0. */
 int xglMovieRewind(XglMovieWork *movie)
 {
     movie->currentFrame = 0;
@@ -456,10 +462,12 @@ int xglMovieRewind(XglMovieWork *movie)
         movie->dmaTag = 0;
         movie->bitPosition = 0;
     }
-    func_002E7348(movie, movie + 1);
+    cacheWritebackRange(movie, movie + 1);
     return 0;
 }
 
+/* Resets the IPU: stops DMAC channel 4, pulses the IPU reset bit, then clears the command port. Returns -1 when
+ * sceIpuSync reports a failure before or after the write to IPU_CMD, else 0. */
 int xglMovieIpuReset(void)
 {
     setD4_CHCR(0);
@@ -471,7 +479,7 @@ int xglMovieIpuReset(void)
     return (sceIpuSync(0, IPU_SYNC_TIMEOUT) >= 0) ? 0 : -1;
 }
 
-/* Sets the default packet addresses and transfer thresholds of a movie work record (X2 xglMovieInfoInit). */
+/* Sets the default packet addresses and transfer thresholds of a movie work record. */
 void xglMovieInfoInit(XglMovieWork *movie)
 {
     movie->packetAddress[0] = (unsigned long *)MOVIE_PACKET_ADDRESS_0;

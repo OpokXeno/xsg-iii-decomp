@@ -4,8 +4,8 @@
 
 #include "shared.h"
 
-void battleResetEventFlags(void);
-void battleResetEventFlagsNow(void);
-void battleSetEventFlag(char *text);
+void sceneLayoutTextClear(void);
+void sceneLayoutTextClearNow(void);
+void sceneLayoutTextShow(char *text);
 
 #endif /* INCLUDE_OV02_SCENE_LAYOUT_TEXT_H */

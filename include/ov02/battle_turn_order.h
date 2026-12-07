@@ -2,11 +2,11 @@
 #ifndef INCLUDE_OV02_BATTLE_TURN_ORDER_H
 #define INCLUDE_OV02_BATTLE_TURN_ORDER_H
 
-/* Types owned by ov02/battle_turn_order and shared with other TUs (unified 2026-11-20 from the TU-local copies; offsets measured with the compiler). */
+/* The turn order, the Boost grid and the virtual pad helpers, with the step stack type shared with other files. */
 
 #include "shared.h"
 #include "ov02/robo.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 
 struct SaveStack;
 
@@ -30,7 +30,7 @@ struct SaveStack {
 void battleTablesReset(void);
 int battleStartModeGet(void);
 void battleTurnOrderInit(void);
-void battleCountersReset(void);
+void battleTurnOrderNewRound(void);
 void battleTurnOrderAddSide(s32 side);
 int battleTurnOrderIsDone(void);
 void battleTurnOrderInsert(BattleUnit *battleUnit);
@@ -44,14 +44,14 @@ unsigned short dataVPadReadButtons(int kind);
 unsigned short dataVPadReadTailWord(int kind);
 int battleStackGetSlot(struct SaveStack *stack, int cellInLevel);
 int battleStackSetSlot(struct SaveStack *stack, int cellInLevel, int cellValue);
-BattleUnit *battleTableCellGet(int row, int column);
-void battleTurnGridRemove(BattleUnit *battleUnit);
+BattleUnit *boostGridCellGet(int row, int column);
+void boostGridRemove(BattleUnit *battleUnit);
 BattleUnit *battleUnitGet(int unitNumber);
-int battleUnitTableStore(BattleUnit *battleUnit, int column);
-s32 calcBoostChk(BattleUnit *unit, s32 mode);
+int boostGridStore(BattleUnit *battleUnit, int boostColumn);
+s32 calcBoostChk(BattleUnit *unit, s32 boostColumn);
 BattleUnit *battleTurnOrderNext(s32 *cursor);
 
-/* Table grid of battleTableCellGet (tu030): cell = row * 2 + column. */
+/* Boost grid of boostGridCellGet: cell = row (side) * 2 + column (Boost column). */
 #define BATTLE_TABLE_COLUMN_COUNT 2
 
 #endif

@@ -54,14 +54,14 @@ typedef struct XenoActorEffectGroup {
     s32 effectHandles[16];
 } XenoActorEffectGroup;
 
-s32 sefEffectObjectIsFlagged(s32 effectHandle);
+s32 sefEffectIsAlive(s32 effectHandle);
 void sefEffectHandleRelease(s32 effectHandle);
-void sefLinkedObjectSetPosition(s32 effectHandle, void *group);
-void sefLinkedObjectSetRotation(s32 effectHandle, void *source);
-void func_001EAA98(s32 effectHandle, void *source);
-void func_001EAB00(s32 effectHandle, void *vector);
-void objectSetLinkedValue(s32 effectHandle, s32 value);
-void sefLinkedObjectSetLinkedFloat(s32 effectHandle, float value);
+void sefHandleSetPosition(s32 effectHandle, void *group);
+void sefHandleSetRotation(s32 effectHandle, void *source);
+void sefHandleSetScale(s32 effectHandle, void *source);
+void sefHandleSetColour(s32 effectHandle, void *vector);
+void sefHandleSetVisible(s32 effectHandle, s32 value);
+void sefHandleSetSpeed(s32 effectHandle, float value);
 
 /* Updates each live effect handle of the group: releases handles that no longer exist, then pushes the group's position, rotation, vectors and linked values to the rest. */
 void xenoActorEffectGroupUpdate(XenoActorEffectGroup *group) {
@@ -75,25 +75,25 @@ void xenoActorEffectGroupUpdate(XenoActorEffectGroup *group) {
         if (effectHandle == 0) {
             continue;
         }
-        if (sefEffectObjectIsFlagged(effectHandle) == 0) {
+        if (sefEffectIsAlive(effectHandle) == 0) {
             sefEffectHandleRelease(effectHandle);
             *handleSlot = 0;
             continue;
         }
-        sefLinkedObjectSetPosition(effectHandle, group);
-        sefLinkedObjectSetRotation(effectHandle, group->unk_10);
-        func_001EAA98(effectHandle, group->unk_20);
-        func_001EAB00(effectHandle, &group->unk_30);
+        sefHandleSetPosition(effectHandle, group);
+        sefHandleSetRotation(effectHandle, group->unk_10);
+        sefHandleSetScale(effectHandle, group->unk_20);
+        sefHandleSetColour(effectHandle, &group->unk_30);
         valueSum = group->unk_30 + group->unk_34 + group->unk_38;
         if (valueSum <= 0.0001f) {
-            objectSetLinkedValue(effectHandle, 0);
+            sefHandleSetVisible(effectHandle, 0);
         } else {
-            objectSetLinkedValue(effectHandle, 1);
+            sefHandleSetVisible(effectHandle, 1);
         }
-        if (xenoActorEventIsReadyFlagSet() != 0) {
-            sefLinkedObjectSetLinkedFloat(effectHandle, group->unk_40 + group->unk_40);
+        if (xevHalfRateMode() != 0) {
+            sefHandleSetSpeed(effectHandle, group->unk_40 + group->unk_40);
         } else {
-            sefLinkedObjectSetLinkedFloat(effectHandle, group->unk_40);
+            sefHandleSetSpeed(effectHandle, group->unk_40);
         }
     }
 }
@@ -113,7 +113,7 @@ void xenoActorEventEsdPath(char *destination, s32 index, s32 number, s32 partNum
         destination, "esd/%s%s%03d_%03d.esd", groupDirectory, gEsdFilePrefixes[index], number, partNumber);
 }
 
-typedef struct XglCdBlockStream_250A30 {
+typedef struct EventDescLoadFileView {
     u8 unk_0000[0x1850];
     u8 cachedFilePath[0x84];
     XenoActorTable *currentActorRecord;
@@ -121,7 +121,7 @@ typedef struct XglCdBlockStream_250A30 {
     s32 unk_3F0C;
     u8 unk_3F10[0x10];
     s32 unk_3F20;
-    s32 status224;
+    s32 globalFrame;
     u8 unk_3F28[0x8];
     s32 unk_3F30;
     u8 unk_3F34[0x4];
@@ -129,23 +129,23 @@ typedef struct XglCdBlockStream_250A30 {
     u8 unk_3F3C[0x8];
     s32 unk_3F44;
     u8 unk_3F48[0x4];
-    s32 cdDriveStatus;
-    s32 cdDriveReadyStatus;
+    s32 modeWord;
+    s32 frameStatus;
     u8 unk_3F54[0x204];
     s32 cachedFileSize;
-} XglCdBlockStream_250A30;
+} EventDescLoadFileView;
 
-#define gXglCdBlockStream_250A30 (*(XglCdBlockStream_250A30 *) gXglCdBlockStreamStorage)
+#define gEventDescLoadFile (*(EventDescLoadFileView *) gXevDesc)
 
-s32 func_0030C108(s32);
+s32 packetSlotWord(s32);
 s32 testLoadFile(s32 *loadedSize, void *buffer);
-s32 srsSetEffectHandleValueResult();
+s32 srsRegisterFileResult();
 
 typedef struct XenoActorTemplateBlock {
     u8 bytes[33];
 } XenoActorTemplateBlock;
 
-const char D_00539488[40] = "host0:/home/xeno/work/_particle/";
+const char gEffectHostParticlePathText[40] = "host0:/home/xeno/work/_particle/";
 
 /* Loads the effect file named by path into the scratchpad, links it to an effect handle keyed by the group and part numbers, and adds its size to unk_3F44; logs when the file is missing. */
 void xenoActorEventLoadEffectFile(const char *path, s32 *loadedSize) {
@@ -161,21 +161,21 @@ void xenoActorEventLoadEffectFile(const char *path, s32 *loadedSize) {
     strcpy(&SEF_SCRATCHPAD(char, 0x0), path);
     templateBlock = &SEF_SCRATCHPAD(XenoActorTemplateBlock, 0x0);
     ((char *) templateBlock)[5] = 0;
-    groupNumber = func_0030C108(0x70000002);
-    partNumber = func_0030C108(0x70000006);
-    *templateBlock = *(XenoActorTemplateBlock *) D_00539488;
+    groupNumber = packetSlotWord(0x70000002);
+    partNumber = packetSlotWord(0x70000006);
+    *templateBlock = *(XenoActorTemplateBlock *) gEffectHostParticlePathText;
     xenoActorEventEsdPath(&SEF_SCRATCHPAD(char, 0x20), 2, groupNumber, partNumber);
     loadResult = testLoadFile(loadedSize, &SEF_SCRATCHPAD(void, 0x0));
     if (loadResult != 0) {
         effectKey = (groupNumber << 12) | partNumber;
-        srsSetEffectHandleValueResult(loadResult, effectKey | 0x20000000, 0, (s32) templateBlock);
-        gXglCdBlockStream_250A30.unk_3F44 += *loadedSize - sizeBefore;
+        srsRegisterFileResult(loadResult, effectKey | 0x20000000, 0, (s32) templateBlock);
+        gEventDescLoadFile.unk_3F44 += *loadedSize - sizeBefore;
     } else {
         debugLogSourcePosition("XenoActorEvent_Effect.euc.c", 181, "effect no file %s\n");
     }
 }
 
-typedef struct XglCdBlockStream_250BB0 {
+typedef struct EventDescLoadCdView {
     u8 unk_0000[0x1850];
     u8 cachedFilePath[0x84];
     XenoActorTable *currentActorRecord;
@@ -183,7 +183,7 @@ typedef struct XglCdBlockStream_250BB0 {
     s32 unk_3F0C;
     u8 unk_3F10[0x10];
     s32 unk_3F20;
-    s32 status224;
+    s32 globalFrame;
     u8 unk_3F28[0x8];
     s32 unk_3F30;
     u8 unk_3F34[0x4];
@@ -191,13 +191,13 @@ typedef struct XglCdBlockStream_250BB0 {
     u8 unk_3F3C[0x8];
     s32 unk_3F44;
     u8 unk_3F48[0x4];
-    s32 cdDriveStatus;
-    s32 cdDriveReadyStatus;
+    s32 modeWord;
+    s32 frameStatus;
     u8 unk_3F54[0x204];
     s32 cachedFileSize;
-} XglCdBlockStream_250BB0;
+} EventDescLoadCdView;
 
-#define gXglCdBlockStream_250BB0 (*(XglCdBlockStream_250BB0 *) gXglCdBlockStreamStorage)
+#define gEventDescLoadCd (*(EventDescLoadCdView *) gXevDesc)
 
 s32 xglCdReadFile();
 
@@ -205,9 +205,9 @@ typedef struct XenoActorTemplateWord {
     u8 bytes[4];
 } XenoActorTemplateWord;
 
-extern const char D_00550CD8[];
+extern const char gEsdPrefixEf[];
 
-/* Reads the CD file named by path at the current end of loadedSize, registers it as an effect handle keyed by the group and part numbers and grows loadedSize by its padded size; logs when the file is missing. */
+/* Reads the effect file named by path from the disc at the current end of loadedSize, registers it as an effect handle keyed by the group and part numbers and grows loadedSize by its padded size; logs when the file is missing. */
 void xenoActorEventLoadEffectCd(const char *path, s32 *loadedSize) {
     s32 sizeBefore;
     s32 groupNumber;
@@ -222,9 +222,9 @@ void xenoActorEventLoadEffectCd(const char *path, s32 *loadedSize) {
     memset(templateWords, 0, 64);
     strcpy((char *) templateWords, path);
     ((char *) templateWords)[5] = 0;
-    groupNumber = func_0030C108(0x70000002);
-    partNumber = func_0030C108(0x70000006);
-    *templateWords = *(XenoActorTemplateWord *) D_00550CD8;
+    groupNumber = packetSlotWord(0x70000002);
+    partNumber = packetSlotWord(0x70000006);
+    *templateWords = *(XenoActorTemplateWord *) gEsdPrefixEf;
     xenoActorEventEsdPath(&SEF_SCRATCHPAD(char, 0x3), 2, groupNumber, partNumber);
     fileOffset = *loadedSize;
     fileSize = xglCdGetFileSize(templateWords);
@@ -233,11 +233,11 @@ void xenoActorEventLoadEffectCd(const char *path, s32 *loadedSize) {
         xglCdReadFile(templateWords, fileOffset, 0, 0);
         while (xglCdServiceIfPending() != 0) {
         }
-        registerResult = srsSetEffectHandleValueResult(fileOffset, (groupNumber << 12) | partNumber | 0x20000000, 0);
+        registerResult = srsRegisterFileResult(fileOffset, (groupNumber << 12) | partNumber | 0x20000000, 0);
         if (registerResult == 0) {
             debugLogSourcePosition("XenoActorEvent_Effect.euc.c", 241, "failed regist effect\n");
         }
-        gXglCdBlockStream_250BB0.unk_3F44 += *loadedSize - sizeBefore;
+        gEventDescLoadCd.unk_3F44 += *loadedSize - sizeBefore;
     } else {
         debugLogSourcePosition("XenoActorEvent_Effect.euc.c", 247, "effect no file %s\n", templateWords);
     }
@@ -264,9 +264,9 @@ void xenoActorEventRegisterEffect(s32 effectBase, XenoActorEffectRef *effectRef,
     memset(&SEF_SCRATCHPAD(void, 0x0), 0, 64);
     strcpy(&SEF_SCRATCHPAD(char, 0x0), name);
     (&SEF_SCRATCHPAD(u8, 0x0))[5] = 0;
-    groupNumber = func_0030C108(0x70000002);
-    partNumber = func_0030C108(0x70000006);
-    registerResult = srsSetEffectHandleValueResult(effectAddress, (groupNumber << 12) | partNumber | 0x20000000, 0);
+    groupNumber = packetSlotWord(0x70000002);
+    partNumber = packetSlotWord(0x70000006);
+    registerResult = srsRegisterFileResult(effectAddress, (groupNumber << 12) | partNumber | 0x20000000, 0);
     if (registerResult == 0) {
         debugLogSourcePosition("XenoActorEvent_Effect.euc.c", 288, "failed regist effect\n");
     }
@@ -286,13 +286,16 @@ typedef struct XenoActorEntry {
 
 #define BYTE_OFFSET(base, off) ((u8 *) (base) + (off))
 
-void *xenoActorEventTableGetEntry(void *actorListHead, u32 entriesToSkip)
-{
+/*
+ * Returns the entry that follows entriesToSkip entries of an actor list: the first entry sits at
+ * firstActorEntryOffset, and each entry is 0x60 bytes plus its actorPayloadSize. With entriesToSkip 0 it returns the first entry.
+ */
+void *xenoActorEventTableGetEntry(void *actorListHead, u32 entriesToSkip) {
   int fixedEntrySize;
   u32 walkedCount;
   void *firstActorEntry;
   void *currentActorEntry;
-  XenoActorEntry *steppedEntry;
+  XenoActorEntry *skippedEntry;
   XenoActorEntryList *actorList;
   actorList = actorListHead;
   walkedCount = 0;
@@ -304,8 +307,8 @@ void *xenoActorEventTableGetEntry(void *actorListHead, u32 entriesToSkip)
     do
     {
       walkedCount += 1;
-      steppedEntry = currentActorEntry;
-      currentActorEntry = BYTE_OFFSET(BYTE_OFFSET(currentActorEntry, fixedEntrySize), steppedEntry->actorPayloadSize);
+      skippedEntry = currentActorEntry;
+      currentActorEntry = BYTE_OFFSET(BYTE_OFFSET(currentActorEntry, fixedEntrySize), skippedEntry->actorPayloadSize);
     }
     while (walkedCount < entriesToSkip);
   }
@@ -371,10 +374,10 @@ typedef struct XenoActorEffectObject {
 } XenoActorEffectObject;
 
 XenoCdActorSlot *xenoCdActorSlotFind(s32 id);
-void sefEffectSetStop();
+void sefRequestInitPlacedStop();
 s32 sefSpawnEffectFromRequest();
 void sefRunEffectFrames(s32 effectHandle, float frames, float scale);
-s32 xenoActorEventIsReadyFlagSet(void);
+s32 xevHalfRateMode(void);
 void xenoActorSlotBlockAdd(XenoActorSlotBlock *block, s32 value);
 void xenoActorEffectGroupUpdate(XenoActorEffectGroup *group);
 
@@ -393,7 +396,7 @@ void xenoActorEventSpawnEffects(s32 mode) {
     s32 flag44Value;
 
     entryIndex = 0;
-    if (((XenoActorEffectTable *) gXglCdBlockStream.currentActorRecord)->entryCount == 0) {
+    if (((XenoActorEffectTable *) gEventDesc.currentActorRecord)->entryCount == 0) {
         return;
     }
     do {
@@ -403,13 +406,13 @@ void xenoActorEventSpawnEffects(s32 mode) {
             debugLogSourcePosition("XenoActorEvent_Effect.euc.c", 331, "not enough effect buffer !!\n");
         } else {
             effectEntry =
-                (XenoActorEffectEntry *) xenoActorEventTableGetEntry(gXglCdBlockStream.currentActorRecord, entryIndex);
+                (XenoActorEffectEntry *) xenoActorEventTableGetEntry(gEventDesc.currentActorRecord, entryIndex);
             if (effectEntry == 0) {
                 assertFailed("pElemEff", "XenoActorEvent_Effect.euc.c", 337);
             }
-            effectSlot = (XenoActorEffectSlot *) ((u8 *) &gXglCdBlockStream + 0x1B00 + entryIndex * 144);
+            effectSlot = (XenoActorEffectSlot *) ((u8 *) &gEventDesc + 0x1B00 + entryIndex * 144);
             payloadCursor = (u8 *) effectEntry + 0x60;
-            tiMotionReadAnimatedValues(spawnFrame.out, &payloadCursor, gXglCdBlockStream.unk_3F20, 15);
+            tiMotionReadAnimatedValues(spawnFrame.out, &payloadCursor, gEventDesc.unk_3F20, 15);
             flag44Value = 0.0f < spawnFrame.out[9];
             effectSlot->unk_46 = (s32) spawnFrame.out[10];
             effectSlot->flag44 = flag44Value;
@@ -430,7 +433,7 @@ void xenoActorEventSpawnEffects(s32 mode) {
             effectSlot->unk_00[13] = spawnFrame.out[13];
             effectSlot->unk_00[14] = spawnFrame.out[14];
             effectSlot->unk_00[15] = 1.0f;
-            sefEffectSetStop(&spawnFrame.req.request);
+            sefRequestInitPlacedStop(&spawnFrame.req.request);
             spawnFrame.req.request.indexWord = (effectEntry->unk_20 << 12) | effectEntry->unk_24 | 0x20000000;
             spawnFrame.req.request.unk_04 = 0;
             spawnFrame.req.request.unk_08 = 0;
@@ -494,9 +497,9 @@ void xenoActorEventSpawnEffects(s32 mode) {
                             if (effectSlot->unk_46 != 0) {
                                 sefRunEffectFrames(effectHandle, (float) effectSlot->unk_46, 4.0f);
                             }
-                            sefLinkedObjectSetLinkedFloat(effectHandle, effectSlot->unk_40);
-                            if (xenoActorEventIsReadyFlagSet() != 0) {
-                                sefLinkedObjectSetLinkedFloat(effectHandle, effectSlot->unk_40 + effectSlot->unk_40);
+                            sefHandleSetSpeed(effectHandle, effectSlot->unk_40);
+                            if (xevHalfRateMode() != 0) {
+                                sefHandleSetSpeed(effectHandle, effectSlot->unk_40 + effectSlot->unk_40);
                             }
                         } else {
                             debugLogSourcePosition("XenoActorEvent_Effect.euc.c", 469,
@@ -510,12 +513,12 @@ void xenoActorEventSpawnEffects(s32 mode) {
             }
         }
         entryIndex++;
-    } while (entryIndex < ((XenoActorEffectTable *) gXglCdBlockStream.currentActorRecord)->entryCount);
+    } while (entryIndex < ((XenoActorEffectTable *) gEventDesc.currentActorRecord)->entryCount);
 }
 
-const char D_00550CC0[8] = "ee";
-const char D_00550CC8[8] = "ce";
-const char D_00550CD0[8] = "pe";
-const char D_00550CD8[8] = "ef\\";
+const char gEsdPrefixEe[8] = "ee";
+const char gEsdPrefixCe[8] = "ce";
+const char gEsdPrefixPe[8] = "pe";
+const char gEsdPrefixEf[8] = "ef\\";
 
-char *gEsdFilePrefixes[] = { D_00550CD0, D_00550CC8, D_00550CC0, 0 };
+char *gEsdFilePrefixes[] = { gEsdPrefixPe, gEsdPrefixCe, gEsdPrefixEe, 0 };

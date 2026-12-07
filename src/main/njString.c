@@ -15,12 +15,12 @@
 #define NJ_STRING_GS_OFFSET_X 0x7018
 #define NJ_STRING_GS_OFFSET_Y 0x71F8
 
-/* Resets a string record: empty layout, zoom 16 x 16, style flag 1, channels at 127, no icons. */
+/* Resets a string record for the line API: no text, depth 0x00FFFFF0, line step 24, zoom 16 x 16, style flag 1, channels at 127, no icons. */
 void njStringReset(NjString *string) {
     f32 origin = 0.0f;
 
     string->layoutCount = 0;
-    string->layoutLimit = 0;
+    string->lineText = 0;
     string->y = origin;
     string->zoomY = 16;
     string->alpha = 127.0f;
@@ -28,36 +28,42 @@ void njStringReset(NjString *string) {
     string->green = 127.0f;
     string->iconCount = 0;
     string->zoomX = 16;
-    string->word20 = 24;
+    string->lineStep = 24;
     string->styleFlags = 1;
     string->red = 127.0f;
     string->text = (unsigned char *) 0x00FFFFF0;
     string->x = origin;
 }
 
-void njStringSetCounter(NjString *string, s32 limit) {
+/* Line API "set text" call: clears layoutCount and stores the markup text pointer in layoutLimit (the field name is historical; the parameter is the text). */
+void njStringSetLineText(NjString *string, s32 limit) {
     string->layoutCount = 0;
-    string->layoutLimit = limit;
+    string->lineText = limit;
 }
 
+/* Sets the pen position (x, y) of the string. */
 void njStringSetPosition(NjString *string, f32 x, f32 y) {
     string->x = x;
     string->y = y;
 }
 
+/* Sets the glyph zoom of the string on each axis (16 is 1.0). */
 void njStringSetZoom(NjString *string, s8 zoomX, s8 zoomY) {
     string->zoomX = zoomX;
     string->zoomY = zoomY;
 }
 
-void njStringSetTextNoLayout(NjString *string, unsigned char *text) {
+/* Line API: stores the depth (GS Z value) njStringDrawLine passes to xglFontPrint. In the window API the same field is the markup text pointer, set by njStringSetText. */
+void njStringSetDepth(NjString *string, unsigned char *text) {
     string->text = text;
 }
 
-void njStringSetWord20(NjString *string, s32 value) {
-    string->word20 = value;
+/* Sets word20, the line step in pixels that njStringDraw adds to y after each drawn line (line API). */
+void njStringSetWord20(NjString *string, s32 newWord20) {
+    string->lineStep = newWord20;
 }
 
+/* Sets the colour channels, each clamped to 0..255 and stored as a float. */
 void njStringSetColor(NjString *string, s32 red, s32 green, s32 blue) {
     s32 redByte;
     s32 greenByte;
@@ -89,6 +95,7 @@ void njStringSetColor(NjString *string, s32 red, s32 green, s32 blue) {
     string->blue = (f32) blueByte;
 }
 
+/* Sets the alpha, clamped to 0..127 and stored as a float. */
 void njStringSetAlpha(NjString *string, s32 alpha) {
     s32 alphaValue;
 
@@ -119,11 +126,11 @@ void njStringSetTint(NjString *string, u64 rgba) {
     njPlaneTintVectorSetRgba(&string->red, red, green, blue, alpha);
 }
 
+/* Sets styleFlags, the NJ_STRING_STYLE_* bits the layout and draw code test. */
 void njStringSetFlags(NjString *string, s32 styleFlags) {
     string->styleFlags = styleFlags;
 }
 
-/* Counts the lines of a markup text: a literal backslash-n, a CR LF pair or an LF each end one. */
 /* Counts the lines of a markup text: a literal backslash-n, a CR LF pair or an LF each end one. */
 s32 njStringCountLines(unsigned char *text) {
     s32 lines;
@@ -161,9 +168,9 @@ s32 njStringLayoutAll(NjString *string) {
     unsigned char *lineText;
     unsigned char *nextLine;
 
-    if (string->layoutLimit != 0) {
-        string->lineCount = njStringCountLines((unsigned char *) string->layoutLimit);
-        lineText = (unsigned char *) string->layoutLimit;
+    if (string->lineText != 0) {
+        string->lineCount = njStringCountLines((unsigned char *) string->lineText);
+        lineText = (unsigned char *) string->lineText;
         while (line < string->lineCount) {
             line++;
             /* kept: the line layout is called as void (its s32 result is not used). */
@@ -252,9 +259,9 @@ extern NjStringScaleCode gNjStringDefaultScale[];
     ((string)->firstVisibleLine <= (string)->currentLine &&                                              \
      (string)->firstVisibleLine + (string)->visibleLineSpan >= (string)->currentLine)
 /* Byte writers for the command macros below: to the display text, to the measured line, or to both. */
-#define PUT_DISPLAY(k, value) out[k] = (value)
+#define PUT_DISPLAY(k, value) displayOut[k] = (value)
 #define PUT_LINE(k, value) lineText[lineLength + (k)] = (value)
-#define PUT_BOTH(k, value) out[k] = lineText[lineLength + (k)] = (value)
+#define PUT_BOTH(k, value) displayOut[k] = lineText[lineLength + (k)] = (value)
 #define PUT_COLOR_SPAN(k, value) colorSpanTag[k] = (value)
 /* "$zoomXX,YY;": the glyph zoom, two decimal digits per axis. */
 #define NJ_ZOOM_COMMAND(PUT, x1, x0, y1, y0)                                                             \
@@ -288,7 +295,7 @@ extern NjStringScaleCode gNjStringDefaultScale[];
         if (NJ_STRING_LINE_VISIBLE(string)) {                                                            \
             displayLength += NJ_ICON_BLANK_LENGTH;                                                       \
             NJ_ICON_BLANK(PUT_DISPLAY, blankWidth);                                                      \
-            out += NJ_ICON_BLANK_LENGTH;                                                                 \
+            displayOut += NJ_ICON_BLANK_LENGTH;                                                                 \
         }                                                                                                \
         NJ_ICON_BLANK(PUT_LINE, blankWidth);                                                             \
         lineLength += NJ_ICON_BLANK_LENGTH;                                                              \
@@ -653,16 +660,16 @@ void njStringDraw(NjString *string) {
     unsigned char *lineText;
     unsigned char *nextLine;
 
-    if (string->layoutLimit == 0) {
+    if (string->lineText == 0) {
         return;
     }
     x = (s32) string->x;
     y = (s32) string->y;
-    string->lineCount = njStringCountLines((unsigned char *) string->layoutLimit);
+    string->lineCount = njStringCountLines((unsigned char *) string->lineText);
     if (string->styleFlags & NJ_STRING_STYLE_CENTER) {
-        y = (s32) ((f32) y - 0.5f * (f32) (string->word20 * string->lineCount));
+        y = (s32) ((f32) y - 0.5f * (f32) (string->lineStep * string->lineCount));
     }
-    lineText = (unsigned char *) string->layoutLimit;
+    lineText = (unsigned char *) string->lineText;
     for (lineIndex = 0; lineIndex < string->lineCount; lineIndex++) {
         njStringDrawLine(string, lineText, x, y);
         nextLine = string->nextText;
@@ -670,7 +677,7 @@ void njStringDraw(NjString *string) {
         if (nextLine == 0) {
             break;
         }
-        y += string->word20;
+        y += string->lineStep;
     }
 }
 
@@ -679,17 +686,17 @@ typedef struct NjStringFontCode {
 } NjStringFontCode;
 
 extern const char gNjStringResetCode[8];
-extern const unsigned int D_0053DCC0[4];
-extern const unsigned int D_0053DCD0[4];
+extern const unsigned int gNjStringEffectModeOneCode[4];
+extern const unsigned int gNjStringEffectModeTwoCode[4];
 extern const unsigned int gNjStringFixedColorCode[2];
 extern const unsigned int gNjStringRgbColorCode[2];
 extern const unsigned int gNjStringBlendCodeA[2];
 extern const unsigned int gNjStringBlendCodeB[2];
 extern const unsigned int gNjStringAlphaBlendCode[2];
-extern const char D_0053DD08[16];
-extern const unsigned int D_0053DD18[2];
-extern char D_00550F50[];
-extern char D_00550F58[];
+extern const char gNjStringXxSevenDisableCode[16];
+extern const unsigned int gNjStringLineHeightTwentyFourCode[2];
+extern char gNjStringFontResetOp[];
+extern char gNjStringEffectModeOffCode[];
 void xglFontPrintDirect(const void *text);
 s32 xglFontScaleAlpha(s32 alpha);
 
@@ -703,16 +710,16 @@ void njStringDrawStyle(NjString *string) {
     u32 alphaValue;
     s32 scaledAlpha;
 
-    xglFontPrintDirect(D_00550F50);
+    xglFontPrintDirect(gNjStringFontResetOp);
     xglFontPrintDirect(gNjStringResetCode);
     if (string->styleFlags & 0x1) {
-        xglFontPrintDirect(D_00550F58);
+        xglFontPrintDirect(gNjStringEffectModeOffCode);
     }
     if (string->styleFlags & NJ_STRING_STYLE_EFFECT_MODE_1) {
-        xglFontPrintDirect(D_0053DCC0);
+        xglFontPrintDirect(gNjStringEffectModeOneCode);
     }
     if (string->styleFlags & NJ_STRING_STYLE_EFFECT_MODE_2) {
-        xglFontPrintDirect(D_0053DCD0);
+        xglFontPrintDirect(gNjStringEffectModeTwoCode);
     }
     if (string->styleFlags & NJ_STRING_STYLE_PROPORTIONAL) {
         xglFontPrintDirect(gNjStringProportionalStyle);
@@ -745,14 +752,14 @@ void njStringDrawStyle(NjString *string) {
         xglFontPrintDirect(&alphaCode);
     }
     if (string->styleFlags & 0x400) {
-        xglFontPrintDirect(D_0053DD08);
+        xglFontPrintDirect(gNjStringXxSevenDisableCode);
     }
-    xglFontPrintDirect(D_0053DD18);
+    xglFontPrintDirect(gNjStringLineHeightTwentyFourCode);
 }
 
 extern char gNjStringEmptyText[];
-extern char D_00550F68[];
-extern char D_00550F70[];
+extern char gNjStringProportionalStyleText[];
+extern char gNjStringFixedStyleText[];
 extern const char gNjStringAssertModule[8];
 extern const char gNjStringAssertFile[16];
 extern const char gNjStringAssertMsgDraw[40];
@@ -776,8 +783,8 @@ void njStringDrawLine(NjString *string, unsigned char *text, s32 x, s32 y) {
         /* assert(string != 0): reported through assertFailedWithFormat with the file and line. */
         assertFailedWithFormat(gNjStringAssertModule, gNjStringAssertFile, 1409, gNjStringAssertMsgDraw);
     }
-    if (string->layoutLimit == 0) {
-        string->layoutLimit = (s32) gNjStringEmptyText;
+    if (string->lineText == 0) {
+        string->lineText = (s32) gNjStringEmptyText;
         return;
     }
     memset(laidOutLine, 0, sizeof(laidOutLine));
@@ -787,30 +794,30 @@ void njStringDrawLine(NjString *string, unsigned char *text, s32 x, s32 y) {
     styleFlags = string->styleFlags;
     if (styleFlags & NJ_STRING_STYLE_CENTER_X) {
         if (styleFlags & NJ_STRING_STYLE_PROPORTIONAL) {
-            strcat(measuredText, D_00550F68);
+            strcat(measuredText, gNjStringProportionalStyleText);
             strcat(measuredText, laidOutLine);
         } else {
-            strcat(measuredText, D_00550F70);
+            strcat(measuredText, gNjStringFixedStyleText);
             strcat(measuredText, laidOutLine);
         }
         measuredWidth = xglFontGetStringWidth(measuredText);
         x -= measuredWidth / 2;
     } else if (styleFlags & NJ_STRING_STYLE_CENTER) {
         if (styleFlags & NJ_STRING_STYLE_PROPORTIONAL) {
-            strcat(measuredText, D_00550F68);
+            strcat(measuredText, gNjStringProportionalStyleText);
             strcat(measuredText, laidOutLine);
         } else {
-            strcat(measuredText, D_00550F70);
+            strcat(measuredText, gNjStringFixedStyleText);
             strcat(measuredText, laidOutLine);
         }
         measuredWidth = xglFontGetStringWidth(measuredText);
         x -= measuredWidth / 2;
     } else if (styleFlags & NJ_STRING_STYLE_ALIGN_RIGHT) {
         if (styleFlags & NJ_STRING_STYLE_PROPORTIONAL) {
-            strcat(measuredText, D_00550F68);
+            strcat(measuredText, gNjStringProportionalStyleText);
             strcat(measuredText, laidOutLine);
         } else {
-            strcat(measuredText, D_00550F70);
+            strcat(measuredText, gNjStringFixedStyleText);
             strcat(measuredText, laidOutLine);
         }
         measuredWidth = xglFontGetStringWidth(measuredText);
@@ -825,8 +832,8 @@ void njStringDrawLine(NjString *string, unsigned char *text, s32 x, s32 y) {
 void njStringDraw(NjString *string);
 extern const char gNjStringAssertMsgDrawNum[40];
 
-/* Sets the string's text to a decimal number: the digits go into a local buffer that becomes the layout limit, then the text is drawn. */
-void njStringDrawNumber(NjString *string, s32 value) {
+/* Sets the string's text to a decimal number: the digits go into a local buffer whose pointer is stored in layoutLimit (the line API text), then the text is drawn. */
+void njStringDrawNumber(NjString *string, s32 drawValue) {
     unsigned char digits[12];
     s32 digitCount = 0;
     s32 divisor;
@@ -838,9 +845,9 @@ void njStringDrawNumber(NjString *string, s32 value) {
         /* assert(string != 0): reported through assertFailedWithFormat with the file and line. */
         assertFailedWithFormat(gNjStringAssertModule, gNjStringAssertFile, 1510, gNjStringAssertMsgDrawNum);
     }
-    remainder = value;
+    remainder = drawValue;
     divisor = 1;
-    if (value > 0) {
+    if (drawValue > 0) {
         do {
             divisor *= 10;
             digitCount++;
@@ -848,7 +855,7 @@ void njStringDrawNumber(NjString *string, s32 value) {
         } while (remainder > 0);
     }
     divisor /= 10;
-    remainder = value;
+    remainder = drawValue;
     for (digitIndex = 0; digitIndex < digitCount; digitIndex++) {
         s32 digit = remainder / divisor;
 
@@ -856,23 +863,23 @@ void njStringDrawNumber(NjString *string, s32 value) {
         divisor /= 10;
         digits[digitIndex] = (unsigned char) (digit + '0');
     }
-    if (value == 0) {
+    if (drawValue == 0) {
         digits[0] = '0';
     }
-    njStringSetCounter(string, (s32) digits);
+    njStringSetLineText(string, (s32) digits);
     njStringDraw(string);
 }
 
-s32 xglFontGetColorIndex(void);
+s32 xglFontGetDepthIndex(void);
 s32 xglFontGetStateMask(void);
-void xglFontSetColorIndex(s32 index);
-void xglFontFreeBuffer(void);
+void xglFontSetDepthIndex(s32 index);
+void xglFontBindAtlas(void);
 void fontQueueColorState(s32 value);
 void xglFontQueueFlaggedRow(s32 x, s32 y, s32 image);
 
 /* Draws every button icon of the string as a flagged row at its position, then restores the colour state. */
 void njStringDrawIcons(NjString *string) {
-    s32 colorIndex = xglFontGetColorIndex();
+    s32 colorIndex = xglFontGetDepthIndex();
     s32 stateMask = xglFontGetStateMask();
     s32 iconIndex;
 
@@ -883,15 +890,15 @@ void njStringDrawIcons(NjString *string) {
 
             iconY = (iconY << 4) + NJ_STRING_GS_OFFSET_Y;
             iconX = (iconX << 4) + NJ_STRING_GS_OFFSET_X;
-            /* kept: the colour index is taken from the text pointer, as the original does. */
-            xglFontSetColorIndex((s32) string->text);
-            xglFontFreeBuffer();
+            /* kept: the colour index is taken from the text field, which holds the depth in the line API, as the original does. */
+            xglFontSetDepthIndex((s32) string->text);
+            xglFontBindAtlas();
             fontQueueColorState(0x80808080);
             xglFontQueueFlaggedRow(iconX & 0xFFF8, iconY & 0xFFF8, string->icons[iconIndex].button);
         }
     }
     fontQueueColorState(stateMask);
-    xglFontSetColorIndex(colorIndex);
+    xglFontSetDepthIndex(colorIndex);
 }
 
 /* Resets a string record for a one-line window: no text, layout never built (255), one visible line, zoom 16 x 16, style flag 1. */
@@ -916,6 +923,7 @@ void njStringResetWindow(NjString *string) {
     string->zoomX = 16;
 }
 
+/* Sets the text and resets currentLine to 1; lays the text out when NJ_STRING_STYLE_LAYOUT_ON_SET is set and text is not null. */
 void njStringSetText(NjString *string, unsigned char *text) {
     char display[0x800];
 
@@ -926,16 +934,19 @@ void njStringSetText(NjString *string, unsigned char *text) {
     }
 }
 
+/* Same body as njStringSetPosition. */
 void njStringSetPositionB(NjString *string, f32 x, f32 y) {
     string->x = x;
     string->y = y;
 }
 
+/* Same body as njStringSetZoom. */
 void njStringSetZoomB(NjString *string, s8 zoomX, s8 zoomY) {
     string->zoomX = zoomX;
     string->zoomY = zoomY;
 }
 
+/* Same body as njStringSetColor. */
 void njStringSetColorB(NjString *string, s32 red, s32 green, s32 blue) {
     s32 redByte;
     s32 greenByte;
@@ -967,6 +978,7 @@ void njStringSetColorB(NjString *string, s32 red, s32 green, s32 blue) {
     string->blue = (f32) blueByte;
 }
 
+/* Same body as njStringSetAlpha. */
 void njStringSetAlphaB(NjString *string, s32 alpha) {
     s32 alphaValue;
 
@@ -997,20 +1009,24 @@ void njStringSetTintB(NjString *string, u64 color) {
     njPlaneTintVectorSetRgba(&string->red, red, green, blue, alpha);
 }
 
+/* Same body as njStringSetFlags. */
 void njStringSetFlagsB(NjString *string, s32 styleFlags) {
     string->styleFlags = styleFlags;
 }
 
+/* Sets the first line of the visible window (low byte). */
 void njStringSetFirstVisibleLine(NjString *string, s32 line) {
     string->firstVisibleLine = line & 0xFF;
 }
 
-void njStringSetVisibleLineSpan(NjString *string, s32 span) {
-    string->visibleLineSpan = span & 0xFF;
+/* Sets the number of lines in the visible window (low byte). */
+void njStringSetVisibleLineSpan(NjString *string, s32 visibleSpanValue) {
+    string->visibleLineSpan = visibleSpanValue & 0xFF;
 }
 
-void njStringSetWordFC(NjString *string, s32 value) {
-    string->wordFC = value;
+/* Stores wordFCValue in the wordFC field. */
+void njStringSetWordFC(NjString *string, s32 wordFCValue) {
+    string->wordFC = wordFCValue;
 }
 
 /*
@@ -1040,7 +1056,7 @@ void njStringLayoutText(NjString *string, char *display) {
     char textUnit[16];
     int unitLength;
     unsigned char *text;
-    char *out;
+    char *displayOut;
     int displayLength;
     int lineLength;
     s8 lineIndex;
@@ -1084,7 +1100,7 @@ void njStringLayoutText(NjString *string, char *display) {
     lineText[4] = defaultScale.bytes[2];
     lineLength = 5;
     if (*text != 0) {
-        out = display + NJ_STYLE_CODE_LENGTH;
+        displayOut = display + NJ_STYLE_CODE_LENGTH;
         do {
             xglFontCopyTextUnit(textUnit, (const char *) text, &unitLength);
             switch (unitLength) {
@@ -1092,9 +1108,9 @@ void njStringLayoutText(NjString *string, char *display) {
                 if (proportional) {
                     if (NJ_STRING_LINE_VISIBLE(string)) {
                         displayLength += NJ_STYLE_CODE_LENGTH;
-                        out[0] = fixedStyle.bytes[0];
-                        out[1] = fixedStyle.bytes[1];
-                        out += NJ_STYLE_CODE_LENGTH;
+                        displayOut[0] = fixedStyle.bytes[0];
+                        displayOut[1] = fixedStyle.bytes[1];
+                        displayOut += NJ_STYLE_CODE_LENGTH;
                     }
                     lineText[lineLength] = fixedStyle.bytes[0];
                     lineText[lineLength + 1] = fixedStyle.bytes[1];
@@ -1108,7 +1124,7 @@ void njStringLayoutText(NjString *string, char *display) {
                     PUT_BOTH(0, proportionalStyle.bytes[0]);
                     PUT_BOTH(1, proportionalStyle.bytes[1]);
                     lineLength += NJ_STYLE_CODE_LENGTH;
-                    out += NJ_STYLE_CODE_LENGTH;
+                    displayOut += NJ_STYLE_CODE_LENGTH;
                     widthCode.bytes[3] = 2;
                     PUT_BOTH(0, widthCode.bytes[0]);
                     PUT_BOTH(1, widthCode.bytes[1]);
@@ -1116,17 +1132,17 @@ void njStringLayoutText(NjString *string, char *display) {
                     PUT_BOTH(3, widthCode.bytes[3]);
                     PUT_BOTH(4, ' ');
                     lineLength += NJ_TEXT_WIDTH + 1;
-                    out += NJ_TEXT_WIDTH + 1;
+                    displayOut += NJ_TEXT_WIDTH + 1;
                     NJ_ZOOM_COMMAND(PUT_BOTH, '2', '6', '1', '5');
                     PUT_BOTH(11, text[0]);
                     PUT_BOTH(12, text[1]);
                     lineLength += NJ_ZOOM_COMMAND_LENGTH + 2;
-                    out += NJ_ZOOM_COMMAND_LENGTH + 2;
+                    displayOut += NJ_ZOOM_COMMAND_LENGTH + 2;
                     text += 4;
                     NJ_ZOOM_COMMAND(PUT_BOTH, defaultZoomDigits[0], defaultZoomDigits[1],
                                     defaultZoomDigits[2], defaultZoomDigits[3]);
                     lineLength += NJ_ZOOM_COMMAND_LENGTH;
-                    out += NJ_ZOOM_COMMAND_LENGTH;
+                    displayOut += NJ_ZOOM_COMMAND_LENGTH;
                     PUT_BOTH(0, ' ');
                     widthCode.bytes[3] = NJ_TEXT_WIDTH;
                     PUT_BOTH(1, widthCode.bytes[0]);
@@ -1134,20 +1150,20 @@ void njStringLayoutText(NjString *string, char *display) {
                     PUT_BOTH(3, widthCode.bytes[2]);
                     PUT_BOTH(4, widthCode.bytes[3]);
                     lineLength += 1 + NJ_TEXT_WIDTH;
-                    out += 1 + NJ_TEXT_WIDTH;
+                    displayOut += 1 + NJ_TEXT_WIDTH;
                     PUT_BOTH(0, fixedStyle.bytes[0]);
                     PUT_BOTH(1, fixedStyle.bytes[1]);
                     lineLength += NJ_STYLE_CODE_LENGTH;
-                    out += NJ_STYLE_CODE_LENGTH;
+                    displayOut += NJ_STYLE_CODE_LENGTH;
                     displayLength += NJ_STYLE_CODE_LENGTH + (NJ_TEXT_WIDTH + 1) +
                                      (NJ_ZOOM_COMMAND_LENGTH + 2) + NJ_ZOOM_COMMAND_LENGTH +
                                      (1 + NJ_TEXT_WIDTH) + NJ_STYLE_CODE_LENGTH;
                 } else {
                     if (NJ_STRING_LINE_VISIBLE(string)) {
-                        out[0] = text[0];
+                        displayOut[0] = text[0];
                         displayLength += 2;
-                        out[1] = text[1];
-                        out += 2;
+                        displayOut[1] = text[1];
+                        displayOut += 2;
                     }
                     lineText[lineLength] = text[0];
                     lineText[lineLength + 1] = text[1];
@@ -1157,39 +1173,39 @@ void njStringLayoutText(NjString *string, char *display) {
                 break;
             case 1:
                 if (!proportional) {
-                    out[0] = proportionalStyle.bytes[0];
-                    out[1] = proportionalStyle.bytes[1];
+                    displayOut[0] = proportionalStyle.bytes[0];
+                    displayOut[1] = proportionalStyle.bytes[1];
                     lineText[lineLength] = proportionalStyle.bytes[0];
                     lineText[lineLength + 1] = proportionalStyle.bytes[1];
                     lineLength += NJ_STYLE_CODE_LENGTH;
                     displayLength += NJ_STYLE_CODE_LENGTH;
-                    out += NJ_STYLE_CODE_LENGTH;
+                    displayOut += NJ_STYLE_CODE_LENGTH;
                     proportional = 1;
                 }
                 if (text[0] == '\\' && text[1] == 'n') {
                     displayLength++;
                     text += TAG_LENGTH("\\n");
-                    *out++ = '\n';
+                    *displayOut++ = '\n';
                     if (colorSpanOpen) {
                         displayLength += NJ_ZOOM_COMMAND_LENGTH;
-                        out[0] = colorSpanTag[0];
-                        out[1] = colorSpanTag[1];
-                        out[2] = colorSpanTag[2];
-                        out[3] = colorSpanTag[3];
-                        out[4] = colorSpanTag[4];
-                        out[5] = colorSpanTag[5];
-                        out[6] = colorSpanTag[6];
-                        out[7] = colorSpanTag[7];
-                        out[8] = colorSpanTag[8];
-                        out[9] = colorSpanTag[9];
-                        out[10] = colorSpanTag[10];
-                        out += NJ_ZOOM_COMMAND_LENGTH;
+                        displayOut[0] = colorSpanTag[0];
+                        displayOut[1] = colorSpanTag[1];
+                        displayOut[2] = colorSpanTag[2];
+                        displayOut[3] = colorSpanTag[3];
+                        displayOut[4] = colorSpanTag[4];
+                        displayOut[5] = colorSpanTag[5];
+                        displayOut[6] = colorSpanTag[6];
+                        displayOut[7] = colorSpanTag[7];
+                        displayOut[8] = colorSpanTag[8];
+                        displayOut[9] = colorSpanTag[9];
+                        displayOut[10] = colorSpanTag[10];
+                        displayOut += NJ_ZOOM_COMMAND_LENGTH;
                     }
                     if (zoomSpanOpen) {
                         displayLength += NJ_ZOOM_COMMAND_LENGTH;
                         NJ_ZOOM_COMMAND(PUT_DISPLAY, zoomSpanDigits[0], zoomSpanDigits[1], zoomSpanDigits[2],
                                         zoomSpanDigits[3]);
-                        out += NJ_ZOOM_COMMAND_LENGTH;
+                        displayOut += NJ_ZOOM_COMMAND_LENGTH;
                     }
                     penOffsetX = 0;
                     string->currentLine++;
@@ -1198,17 +1214,17 @@ void njStringLayoutText(NjString *string, char *display) {
                     lineIndex++;
                     if (NJ_STRING_LINE_VISIBLE(string)) {
                         displayLength += NJ_STYLE_CODE_LENGTH;
-                        out[0] = proportionalStyle.bytes[0];
-                        out[1] = proportionalStyle.bytes[1];
-                        out += NJ_STYLE_CODE_LENGTH;
+                        displayOut[0] = proportionalStyle.bytes[0];
+                        displayOut[1] = proportionalStyle.bytes[1];
+                        displayOut += NJ_STYLE_CODE_LENGTH;
                     }
                     lineText[lineLength] = proportionalStyle.bytes[0];
                     lineText[lineLength + 1] = proportionalStyle.bytes[1];
                     if (NJ_STRING_LINE_VISIBLE(string)) {
                         displayLength += 2;
-                        out[0] = lineStartX.bytes[0];
-                        out[1] = lineStartX.bytes[1];
-                        out += 2;
+                        displayOut[0] = lineStartX.bytes[0];
+                        displayOut[1] = lineStartX.bytes[1];
+                        displayOut += 2;
                     }
                     lineText[lineLength + 2] = lineStartX.bytes[0];
                     lineText[lineLength + 3] = lineStartX.bytes[1];
@@ -1221,7 +1237,7 @@ void njStringLayoutText(NjString *string, char *display) {
                         text[5] == '>') {
                         /* <cole>: back to the text color, gray c0c0c0. */
                         NJ_COLOR_COMMAND(PUT_DISPLAY, 'c', '0', 'c', '0', 'c', '0');
-                        out += NJ_ZOOM_COMMAND_LENGTH;
+                        displayOut += NJ_ZOOM_COMMAND_LENGTH;
                         displayLength += NJ_ZOOM_COMMAND_LENGTH;
                         text += TAG_LENGTH("<cole>");
                         colorSpanOpen = 0;
@@ -1230,7 +1246,7 @@ void njStringLayoutText(NjString *string, char *display) {
                         displayLength += NJ_ZOOM_COMMAND_LENGTH;
                         colorSpanOpen = 1;
                         NJ_COLOR_COMMAND(PUT_DISPLAY, text[4], text[5], text[6], text[7], text[8], text[9]);
-                        out += NJ_ZOOM_COMMAND_LENGTH;
+                        displayOut += NJ_ZOOM_COMMAND_LENGTH;
                         NJ_COLOR_COMMAND(PUT_COLOR_SPAN, text[4], text[5], text[6], text[7], text[8],
                                          text[9]);
                         text += TAG_LENGTH("<colBBGGRR>");
@@ -1242,11 +1258,11 @@ void njStringLayoutText(NjString *string, char *display) {
                         unsigned char *scan;
 
                         if (NJ_STRING_LINE_VISIBLE(string)) {
-                            out[0] = '$';
-                            out[1] = 'a';
-                            out[2] = 'x';
+                            displayOut[0] = '$';
+                            displayOut[1] = 'a';
+                            displayOut[2] = 'x';
                             displayLength += 3;
-                            out += 3;
+                            displayOut += 3;
                         }
                         lineText[lineLength] = '$';
                         lineText[lineLength + 1] = 'a';
@@ -1256,7 +1272,7 @@ void njStringLayoutText(NjString *string, char *display) {
                         if (*text == '-' || *text == '+') {
                             negative = *text == '-';
                             if (NJ_STRING_LINE_VISIBLE(string)) {
-                                *out++ = *text;
+                                *displayOut++ = *text;
                                 displayLength++;
                             }
                             lineText[lineLength++] = *text++;
@@ -1267,7 +1283,7 @@ void njStringLayoutText(NjString *string, char *display) {
                                 penX = penX * 10 + digit - '0';
                                 if (NJ_STRING_LINE_VISIBLE(string)) {
                                     displayLength++;
-                                    *out++ = *text;
+                                    *displayOut++ = *text;
                                 }
                                 lineText[lineLength++] = *text++;
                                 if ((digit = *scan++) == '>' || (unsigned char) (digit - '0') >= 10) {
@@ -1279,7 +1295,7 @@ void njStringLayoutText(NjString *string, char *display) {
                             penX = -penX;
                         }
                         if (NJ_STRING_LINE_VISIBLE(string)) {
-                            *out++ = ';';
+                            *displayOut++ = ';';
                             displayLength++;
                         }
                         lineText[lineLength] = ';';
@@ -1292,11 +1308,11 @@ void njStringLayoutText(NjString *string, char *display) {
                         if (NJ_STRING_LINE_VISIBLE(string)) {
                             displayLength += NJ_RUBY_COMMAND_LENGTH + 3;
                             NJ_RUBY_COMMAND(PUT_DISPLAY, 's');
-                            out += NJ_RUBY_COMMAND_LENGTH;
-                            out[0] = defaultScale.bytes[0];
-                            out[1] = defaultScale.bytes[1];
-                            out[2] = defaultScale.bytes[2];
-                            out += 3;
+                            displayOut += NJ_RUBY_COMMAND_LENGTH;
+                            displayOut[0] = defaultScale.bytes[0];
+                            displayOut[1] = defaultScale.bytes[1];
+                            displayOut[2] = defaultScale.bytes[2];
+                            displayOut += 3;
                         }
                         text += TAG_LENGTH("<rubys>");
                     } else if (text[1] == 'r' && text[2] == 'u' && text[3] == 'b' && text[4] == 'y' &&
@@ -1304,11 +1320,11 @@ void njStringLayoutText(NjString *string, char *display) {
                         if (NJ_STRING_LINE_VISIBLE(string)) {
                             displayLength += NJ_RUBY_COMMAND_LENGTH + 3;
                             NJ_RUBY_COMMAND(PUT_DISPLAY, 'e');
-                            out += NJ_RUBY_COMMAND_LENGTH;
-                            out[0] = defaultScale.bytes[0];
-                            out[1] = defaultScale.bytes[1];
-                            out[2] = defaultScale.bytes[2];
-                            out += 3;
+                            displayOut += NJ_RUBY_COMMAND_LENGTH;
+                            displayOut[0] = defaultScale.bytes[0];
+                            displayOut[1] = defaultScale.bytes[1];
+                            displayOut[2] = defaultScale.bytes[2];
+                            displayOut += 3;
                         }
                         text += TAG_LENGTH("<rubye>");
                     } else if (text[1] == 'r' && text[2] == 'u' && text[3] == 'b' && text[4] == 'y' &&
@@ -1316,11 +1332,11 @@ void njStringLayoutText(NjString *string, char *display) {
                         if (NJ_STRING_LINE_VISIBLE(string)) {
                             displayLength += NJ_RUBY_COMMAND_LENGTH + 3;
                             NJ_RUBY_COMMAND(PUT_DISPLAY, 'b');
-                            out += NJ_RUBY_COMMAND_LENGTH;
-                            out[0] = defaultScale.bytes[0];
-                            out[1] = defaultScale.bytes[1];
-                            out[2] = defaultScale.bytes[2];
-                            out += 3;
+                            displayOut += NJ_RUBY_COMMAND_LENGTH;
+                            displayOut[0] = defaultScale.bytes[0];
+                            displayOut[1] = defaultScale.bytes[1];
+                            displayOut[2] = defaultScale.bytes[2];
+                            displayOut += 3;
                         }
                         text += TAG_LENGTH("<rubyb>");
                     } else if (text[1] == 's' && text[2] == 'i' && text[3] == 'z' && text[4] == 'e' &&
@@ -1330,7 +1346,7 @@ void njStringLayoutText(NjString *string, char *display) {
                             displayLength += NJ_ZOOM_COMMAND_LENGTH;
                             NJ_ZOOM_COMMAND(PUT_DISPLAY, defaultZoomDigits[0], defaultZoomDigits[1],
                                             defaultZoomDigits[2], defaultZoomDigits[3]);
-                            out += NJ_ZOOM_COMMAND_LENGTH;
+                            displayOut += NJ_ZOOM_COMMAND_LENGTH;
                         }
                         text += TAG_LENGTH("<sizee>");
                         zoomSpanOpen = 0;
@@ -1339,7 +1355,7 @@ void njStringLayoutText(NjString *string, char *display) {
                         if (NJ_STRING_LINE_VISIBLE(string)) {
                             displayLength += NJ_ZOOM_COMMAND_LENGTH;
                             NJ_ZOOM_COMMAND(PUT_DISPLAY, text[5], text[6], text[5], text[6]);
-                            out += NJ_ZOOM_COMMAND_LENGTH;
+                            displayOut += NJ_ZOOM_COMMAND_LENGTH;
                         }
                         NJ_ZOOM_COMMAND(PUT_LINE, text[5], text[6], text[5], text[6]);
                         lineLength += NJ_ZOOM_COMMAND_LENGTH;
@@ -1392,7 +1408,7 @@ void njStringLayoutText(NjString *string, char *display) {
                         }
                         displayLength += NJ_ICON_BLANK_LENGTH;
                         NJ_ICON_BLANK(PUT_DISPLAY, 16);
-                        out += NJ_ICON_BLANK_LENGTH;
+                        displayOut += NJ_ICON_BLANK_LENGTH;
                         NJ_ICON_BLANK(PUT_LINE, 16);
                         lineLength += NJ_ICON_BLANK_LENGTH;
                         text += TAG_LENGTH("<ATR0>");
@@ -1403,7 +1419,7 @@ void njStringLayoutText(NjString *string, char *display) {
                         NJ_COLOR_COMMAND(PUT_DISPLAY, gNjStringHighlightRgb[4], gNjStringHighlightRgb[5],
                                          gNjStringHighlightRgb[2], gNjStringHighlightRgb[3],
                                          gNjStringHighlightRgb[0], gNjStringHighlightRgb[1]);
-                        out += NJ_ZOOM_COMMAND_LENGTH;
+                        displayOut += NJ_ZOOM_COMMAND_LENGTH;
                         colorSpanOpen = 1;
                         NJ_COLOR_COMMAND(PUT_COLOR_SPAN, gNjStringHighlightRgb[4], gNjStringHighlightRgb[5],
                                          gNjStringHighlightRgb[2], gNjStringHighlightRgb[3],
@@ -1415,10 +1431,10 @@ void njStringLayoutText(NjString *string, char *display) {
                     NJ_COLOR_COMMAND(PUT_DISPLAY, 'c', '0', 'c', '0', 'c', '0');
                     text++;
                     colorSpanOpen = 0;
-                    out += NJ_ZOOM_COMMAND_LENGTH;
+                    displayOut += NJ_ZOOM_COMMAND_LENGTH;
                 } else {
                     if (NJ_STRING_LINE_VISIBLE(string)) {
-                        *out++ = text[0];
+                        *displayOut++ = text[0];
                         displayLength++;
                     }
                     lineText[lineLength++] = *text++;
@@ -1432,9 +1448,9 @@ void njStringLayoutText(NjString *string, char *display) {
 }
 
 extern unsigned char gNjStringWindowBuffer[];
-extern const unsigned int D_0053DD90[];
-extern const unsigned int D_0053DDA0[];
-extern const unsigned int D_0053DDA8[];
+extern const unsigned int gNjStringEffectModeThreeCode[];
+extern const unsigned int gNjStringLineHeightTwentyTwoCode[];
+extern const unsigned int gNjStringLineHeightTwentySevenCode[];
 extern const char gNjStringPropStyleCode[];
 extern const char gNjStringRubyResetCode[];
 void njStringDrawWindowIcons(NjString *string);
@@ -1506,16 +1522,16 @@ void njStringDrawWindow(NjString *string) {
             *lineEnd = '0';
         }
     }
-    xglFontPrintDirect(D_00550F50);
+    xglFontPrintDirect(gNjStringFontResetOp);
     xglFontPrintDirect(gNjStringResetCode);
     if (string->styleFlags & 1) {
-        xglFontPrintDirect(D_00550F58);
+        xglFontPrintDirect(gNjStringEffectModeOffCode);
     }
     if (string->styleFlags & 2) {
-        xglFontPrintDirect(D_0053DCC0);
+        xglFontPrintDirect(gNjStringEffectModeOneCode);
     }
     if (string->styleFlags & 4) {
-        xglFontPrintDirect(D_0053DD90);
+        xglFontPrintDirect(gNjStringEffectModeThreeCode);
     }
     {
         NjStringScaleCode zoomCode = gNjStringMeasureScale[0];
@@ -1540,14 +1556,14 @@ void njStringDrawWindow(NjString *string) {
         xglFontPrintDirect(alphaCode.bytes);
     }
     if (string->styleFlags & NJ_STRING_STYLE_COMPACT_LINES) {
-        xglFontPrintDirect(D_0053DDA0);
+        xglFontPrintDirect(gNjStringLineHeightTwentyTwoCode);
     } else {
-        xglFontPrintDirect(D_0053DDA8);
+        xglFontPrintDirect(gNjStringLineHeightTwentySevenCode);
     }
     xglFontPrintDirect(gNjStringProportionalStyle);
     if (string->styleFlags & 0x400) {
         xglFontPrintDirect(gNjStringPropStyleCode);
-        xglFontPrintDirect(D_0053DD08);
+        xglFontPrintDirect(gNjStringXxSevenDisableCode);
     }
     xglFontPrintDirect(gNjStringRubyResetCode);
     {
@@ -1578,7 +1594,7 @@ void njStringDrawWindowIcons(NjString *string) {
     s32 iconX;
     s32 iconY;
 
-    colorIndex = xglFontGetColorIndex();
+    colorIndex = xglFontGetDepthIndex();
     stateMask = xglFontGetStateMask();
     if (string->iconCount != 0) {
         for (iconIndex = 0; iconIndex < string->iconCount; iconIndex++) {
@@ -1593,7 +1609,7 @@ void njStringDrawWindowIcons(NjString *string) {
             iconY = (s32) ((f32) (relativeLine * 27) + string->originY + 3.0f);
             iconX = (iconX << 4) + NJ_STRING_GS_OFFSET_X;
             iconY = (iconY << 4) + NJ_STRING_GS_OFFSET_Y;
-            xglFontFreeBuffer();
+            xglFontBindAtlas();
             fontQueueColorState(0x80808080);
             if (string->icons[iconIndex].button <= 0xFFFF) {
                 xglFontQueueFlaggedRow(iconX & 0xFFF8, iconY & 0xFFF8, string->icons[iconIndex].button);
@@ -1606,7 +1622,7 @@ void njStringDrawWindowIcons(NjString *string) {
         }
     }
     fontQueueColorState(stateMask);
-    xglFontSetColorIndex(colorIndex);
+    xglFontSetDepthIndex(colorIndex);
 }
 
 /* .rodata: the highlight color, the font code templates and the labels the layout and the asm read. */
@@ -1615,11 +1631,11 @@ const char gNjStringHighlightRgb[8] = "f24040";
 /* highlight color, RRGGBB hex */
 const char gNjStringResetCode[8] = "$init;";
 
-const unsigned int D_0053DCC0[4] = {
+const unsigned int gNjStringEffectModeOneCode[4] = {
     0x10E030Du, 1, 0, 0
 };
 
-const unsigned int D_0053DCD0[4] = {
+const unsigned int gNjStringEffectModeTwoCode[4] = {
     0x20E020Du, 2, 0, 0
 };
 
@@ -1643,9 +1659,9 @@ const unsigned int gNjStringAlphaBlendCode[2] = {
     0x8000440Fu, 0
 };
 
-const char D_0053DD08[16] = "$xx7,-1;";
+const char gNjStringXxSevenDisableCode[16] = "$xx7,-1;";
 
-const unsigned int D_0053DD18[2] = {
+const unsigned int gNjStringLineHeightTwentyFourCode[2] = {
     0x18010215u, 0
 };
 
@@ -1663,15 +1679,15 @@ const char gNjStringAssertMsgDrawNum[40] = ">> StrPrintNum \xca" "\xb8" "\xbb" "
 
 const NjStringWidthCode gNjStringWidthCode = { { 0x15, 0x02, 0x02, 0x04, 0x00 } };
 
-const unsigned int D_0053DD90[4] = {
+const unsigned int gNjStringEffectModeThreeCode[4] = {
     0x20E020Du, 3, 0, 0
 };
 
-const unsigned int D_0053DDA0[2] = {
+const unsigned int gNjStringLineHeightTwentyTwoCode[2] = {
     0x16010215u, 0
 };
 
-const unsigned int D_0053DDA8[2] = {
+const unsigned int gNjStringLineHeightTwentySevenCode[2] = {
     0x1B010215u, 0
 };
 
@@ -1679,8 +1695,8 @@ const char gNjStringPropStyleCode[8] = "$prop1;";
 
 const char gNjStringRubyResetCode[16] = "$rubyy-5;";
 
-/* Lays out a scratch string at (x, y) with zoom 15,15 and returns its layoutCount. */
-s32 njStringLayoutCount(s32 limit, s32 x, s32 y) {
+/* Lays out the markup `text` in a scratch line-API string at (x, y) with zoom 15,15 and style 8, and returns its layoutCount (the width of the widest line). */
+s32 njStringLayoutCount(s32 text, s32 x, s32 y) {
     char display[0x800];
     s32 layoutStringWords[0x40];
 
@@ -1688,9 +1704,9 @@ s32 njStringLayoutCount(s32 limit, s32 x, s32 y) {
 
     njStringSetZoom(layoutString, 0xF, 0xF);
     njStringSetFlags(layoutString, 8);
-    njStringSetCounter(layoutString, limit);
+    njStringSetLineText(layoutString, text);
     njStringSetPosition(layoutString, x, y);
-    njStringLayoutLine(layoutString, (char *) limit, display);
+    njStringLayoutLine(layoutString, (char *) text, display);
     return layoutString->layoutCount;
 }
 
@@ -1708,15 +1724,15 @@ NjStringScaleCode gNjStringDefaultScale[1] = { { { 0x12, 0x0F, 0x0F, 0x00 } } };
 
 /* FONT_OP_SCALE 15 15 */
 /* .sdata: four-byte words the asm reads. A string initializer keeps each one in .sdata; a brace list would go to .data. */
-char D_00550F50[] = "\x0b\x00\x00";
+char gNjStringFontResetOp[] = "\x0b\x00\x00";
 
-char D_00550F58[] = "\x0d\x00\x00";
+char gNjStringEffectModeOffCode[] = "\x0d\x00\x00";
 
 char gNjStringEmptyText[] = "\x00\x00\x00";
 
-char D_00550F68[] = "\x19\x03\x00";
+char gNjStringProportionalStyleText[] = "\x19\x03\x00";
 
-char D_00550F70[] = "\x19\x02\x00";
+char gNjStringFixedStyleText[] = "\x19\x02\x00";
 
 /* .bss: the buffer the asm reads, zero at start. */
 unsigned char gNjStringWindowBuffer[0x800];

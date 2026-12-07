@@ -1,20 +1,19 @@
 #include "common.h"
 
 #include "shared.h"
-extern f32 gTiVu0Vec3Matrix[];
+extern f32 gTiVu0ShearMatrix[];
 void xglCurMatrixMul(f32 *matrix);
 
-/* Copies the vector (x, y, z) into the current matrix's translation column and the vector-rows
-   entries at 0x20 and 0x24, then multiplies the current matrix. */
-void tiVu0CurMatrixLoadVec3Mul(f32 *vector)
+/* Copies the vector (x, y, z) into cells 4, 8 and 9 of gTiVu0ShearMatrix, the shear cells [1][0], [2][0] and
+   [2][1] below the diagonal, then multiplies the current matrix by it. */
+void tiVu0CurMatrixMulShear(f32 *vector)
 {
-    gTiVu0Vec3Matrix[4] = vector[0];
-    gTiVu0Vec3Matrix[8] = vector[1];
-    gTiVu0Vec3Matrix[9] = vector[2];
-    xglCurMatrixMul(gTiVu0Vec3Matrix);
+    gTiVu0ShearMatrix[4] = vector[0];
+    gTiVu0ShearMatrix[8] = vector[1];
+    gTiVu0ShearMatrix[9] = vector[2];
+    xglCurMatrixMul(gTiVu0ShearMatrix);
 }
 
-#include "shared.h"
 
 void assertFailed(const char *message, const char *file, int line);
 
@@ -30,8 +29,8 @@ void tiVu0AssertLine821(void)
     assertFailed("0", "TiVu0.euc.c", 821);
 }
 
-/* The identity matrix with the vector rows used by tiVu0CurMatrixLoadVec3Mul. */
-f32 gTiVu0Vec3Matrix[16] = {
+/* The identity matrix whose shear cells (4, 8 and 9) tiVu0CurMatrixMulShear overwrites. */
+f32 gTiVu0ShearMatrix[16] = {
     1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
     0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f
 };

@@ -4,7 +4,7 @@
 
 #include "shared.h"
 #include "ov02/robo.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 
 void unitApplyPoolItem(BattleUnit *unit, s32 item);
 void unitApplyEquippedItems(BattleUnit *unit);

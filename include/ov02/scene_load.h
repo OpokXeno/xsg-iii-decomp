@@ -1,8 +1,32 @@
-/* header_harvest: hand-maintained (the functions of ov02/scene_load). */
+/* header_harvest: hand-maintained (X3 express integration; tools/header_harvest.py leaves it alone). */
 #ifndef INCLUDE_OV02_SCENE_LOAD_H
 #define INCLUDE_OV02_SCENE_LOAD_H
 
+/* The battle setup and teardown, the lookup block (command queue) types and the scene script block. */
+
 #include "shared.h"
+
+#define DATA_LOOKUP_CAPACITY 12 /* items in a DataLookup block */
+
+/* One 0x18-byte item of a lookup block. dataLookupAppend clears the word at +4 with an int store, which is why it is
+ * a union there. */
+struct DataLookupItem {
+    int command;                            /* +0x00 */
+    union {
+        void (*nextStep)(int context);
+        int word;
+    } next;                                 /* +0x04 */
+    int unmodeled_08[4];
+};
+
+/* Lookup block (reached through DataTarget.lookup in battle_init.c, and as the command queue at +0x10 of an BattleUnit in unit_cmd.c):
+ * up to DATA_LOOKUP_CAPACITY 0x18-byte items, the read cursor and the index of the last item (-1 when empty). */
+struct DataLookup {
+    struct DataLookupItem items[DATA_LOOKUP_CAPACITY]; /* +0x00 */
+    int cursor;                             /* +0x120 */
+    int lastIndex;                          /* +0x124 */
+    int flag;                               /* +0x128 */
+};
 
 void battleInit(void);
 void battleStepChainStart(void);
@@ -10,10 +34,10 @@ s32 battleSceneIsDone(void);
 void battleSceneInit(void);
 void sceneStartSubsystem(void);
 void battleSceneTeardown(void);
-void sceneStateSpinWait(void);
+void battleSpoilsSpinWait(void);
 
-/* The script block at gSceneScriptHandlerBlock: battleStepSceneScript stores the script handler, battleSceneMain the
- * clear colour. */
+/* The script block at gSceneScriptHandlerBlock: battleStepSceneScript stores the script handler, battleTestLoop (the
+ * test loop) the clear colour. */
 typedef struct SceneScriptBlock {
     unsigned char unmodeled_00[0x40];
     unsigned char color_b;              /* +0x40 */
@@ -26,4 +50,4 @@ typedef struct SceneScriptBlock {
 
 extern SceneScriptBlock gSceneScriptHandlerBlock[];
 
-#endif /* INCLUDE_OV02_SCENE_LOAD_H */
+#endif

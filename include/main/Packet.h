@@ -6,15 +6,15 @@
 
 #include "shared.h"
 
-/* The VIF1 packet builder of the xgl renderer, owned by xgl_packet.c (xglPacketInit sets up the two
- * halves of the packet buffer, packetSourceFirst and packetSourceSecond). */
+/* The VIF1 packet builder of the xgl renderer, owned by Packet.c (xglPacketInitDoubleBuffer sets up the two
+ * halves of the packet buffer). */
 typedef struct XglPacket XglPacket;
 
 /*
- * The VIF1 direct-mode packet builder object. xglPacketInit constructs two
- * of them back to back inside asPacketSource, 0x28 bytes apart (main
+ * The VIF1 direct-mode packet builder object. xglPacketInitDoubleBuffer constructs two
+ * of them back to back (sPacketHalves in Packet.c), 0x30 bytes apart (main
  * 0x0022c458-0x0022c4b4 writes both entries' +0x20 and +0x24 at that
- * stride), so sizeof(XglPacket) is 0x28. Only the members the functions of
+ * stride), so sizeof(XglPacket) is 0x30 (buffer and bufferSize sit at +0x28 and +0x2C). Only the members the functions of
  * this TU touch are named; everything the sceVif1Pk* library alone reads or
  * writes stays unmodeled.
  */
@@ -25,9 +25,9 @@ struct XglPacket {
      * +0x04: the address xglPacketSend hands to xglDmaDirectSrcChain as the
      * DMA source-chain start whenever a packet is pending (main
      * 0x0022c520-0x0022c548). No function of this TU writes it -- neither
-     * xglPacketInit nor xglPacketMove touches +0x04 -- so it is set by the
-     * sceVif1Pk* library: sceVif1PkInit (main 0x0020ac68) stores its base
-     * argument at +0x00 and +0x04, and xglPacketInit passes it each entry's
+     * xglPacketInitDoubleBuffer nor xglPacketMove touches +0x04 -- so it is set by the
+     * sceVif1Pk* library: sceVif1PkInit (main 0x0020ac68, xglPacketHalfInit in Packet.c) stores its base
+     * argument at +0x00 and +0x04, and xglPacketInitDoubleBuffer passes it each entry's
      * buffer base (0x00c00000 and 0x00e00000).
      */
     u32 start;
@@ -45,14 +45,14 @@ struct XglPacket {
     u32 *directState;
     unsigned char unmodeled_10[0x10];
     /*
-     * +0x20: the packet's fixed top-of-buffer address. xglPacketInit sets it
+     * +0x20: the packet's fixed top-of-buffer address. xglPacketInitDoubleBuffer sets it
      * once per entry after both sceVif1PkInit calls (main 0x0022c49c for the
      * first entry, value 0x00e00000; main 0x0022c4a0 for the second, value
      * 0x01000000): the end of the buffer whose base went to sceVif1PkInit.
      */
     u32 limit;
     /*
-     * +0x24: the write cursor. xglPacketInit seeds it equal to `limit` (main
+     * +0x24: the write cursor. xglPacketInitDoubleBuffer seeds it equal to `limit` (main
      * 0x0022c48c/0x0022c490) and xglPacketMove reloads `limit` into it at
      * the start of every frame (main 0x0022c4e4/0x0022c4f0), so writers that
      * fill the packet backward from the top always restart from the same
@@ -64,7 +64,7 @@ struct XglPacket {
      * which is why the member is byte-addressed instead of scaled.
      */
     u8 *cursor;
-    /* +0x28, +0x2C: the packet's half of the buffer, set by xglPacketInit. */
+    /* +0x28, +0x2C: the packet's half of the buffer, set by xglPacketInitDoubleBuffer. */
     u32 buffer;
     u32 bufferSize;
 };

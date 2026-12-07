@@ -18,11 +18,10 @@ extern const char errorBanner[16];
 #define IOP_SUB_BIND_WAIT 0xFFFF
 
 extern sceSifClientData gIoRpcCallBlock;
-/* "iopsub bind err\n" */
 
 /* Binds the IOP sub module's RPC server, retrying until it answers; a failed bind reports
  * "iopsub bind err\n" and traps. */
-int func_00193600(void)
+int iopSubBindRpcServer(void)
 {
     int waitEnd;
     int wait;
@@ -45,35 +44,38 @@ int func_00193600(void)
     return 0;
 }
 
-/* Assertion failure report: the original body only tail-calls assertExit. */
+/* Failed assertion: ignores the text, file and line and exits through assertExit (nothing is printed about the cause). */
 void assertFailed(const char *message, const char *file, int line) {
     assertExit();
 }
 
-/* Assertion with a printf-style message (condition, file, line, format, ...): like assertFailed, the original only
- * exits through assertExit. */
+/* Failed assertion with a printf-style message (condition, file, line, format, ...): like assertFailed, it ignores
+ * every argument and exits through assertExit. */
 void assertFailedWithFormat(const char *condition, const char *file, int line, const char *format, ...)
 {
     assertExit();
 }
 
-/* Debug log with a source position (file, line, format, ...); empty in the retail build. */
+/* Debug log with a source position (file, line, format, ...); does nothing in the retail program. */
 void debugLogSourcePosition(const char *file, int line, const char *format, ...)
 {
 }
 
-/* Checked report with a printf-style message (condition, file, line, format, ...); empty in the retail build. */
+/* Warning when a condition fails, with a printf-style message (condition, file, line, format, ...); does nothing in the
+ * retail program. */
 void assertWarnFormatted(const char *condition, const char *file, int line, const char *format, ...)
 {
 }
 
-/* Exit path shared by the assertion and error reporters: prints "> Exit Program", then traps (break). */
+/* Exit path of assertFailed, assertFailedWithFormat and errorFatal: prints "> Exit Program ====", then stops the
+ * processor with a break instruction. */
 void assertExit(void) {
     printf("> Exit Program ==========================================\n");
     DEBUG_BREAK();
 }
 
-/* Fatal error with a printf-style message: prints "> Error!!", the formatted message, then exits. */
+/* Fatal error with a printf-style message (no caller in the tree): prints "> Error!!", the formatted message, then the
+ * format string once more as plain text, then exits through assertExit. */
 void errorFatal(const char *format, ...) {
     va_list formatArgs;
 
@@ -84,6 +86,7 @@ void errorFatal(const char *format, ...) {
     assertExit();
 }
 
+/* From here on: zlib inflate tables and messages (library data, unrelated to the reporters above). */
 typedef struct {
     unsigned char op;
     unsigned char bits;
@@ -92,31 +95,31 @@ typedef struct {
 
 const char errorBanner[16] = "> Error!!\n";
 const char inflateCopyright[48] = " inflate 1.2.1 Copyright 1995-2003 Mark Adler ";
-const unsigned short D_005406A0[32] = {
+const unsigned short gInflateLengthBase[32] = {
     3, 4, 5, 6, 7, 8, 9, 10,
     11, 13, 15, 17, 19, 23, 27, 31,
     35, 43, 51, 59, 67, 83, 99, 115,
     131, 163, 195, 227, 258, 0, 0, 0
 };
-const unsigned short D_005406E0[32] = {
+const unsigned short gInflateLengthExtra[32] = {
     16, 16, 16, 16, 16, 16, 16, 16,
     17, 17, 17, 17, 18, 18, 18, 18,
     19, 19, 19, 19, 20, 20, 20, 20,
     21, 21, 21, 21, 16, 76, 66, 0
 };
-const unsigned short D_00540720[32] = {
+const unsigned short gInflateDistBase[32] = {
     1, 2, 3, 4, 5, 7, 9, 13,
     17, 25, 33, 49, 65, 97, 129, 193,
     257, 385, 513, 769, 1025, 1537, 2049, 3073,
     4097, 6145, 8193, 12289, 16385, 24577, 0, 0
 };
-const unsigned short D_00540760[32] = {
+const unsigned short gInflateDistExtra[32] = {
     16, 16, 16, 16, 17, 17, 18, 18,
     19, 19, 20, 20, 21, 21, 22, 22,
     23, 23, 24, 24, 25, 25, 26, 26,
     27, 27, 28, 28, 29, 29, 64, 64
 };
-const InflateCode D_005407A0[512] = {
+const InflateCode gInflateFixedLengthCodes[512] = {
     { 96, 7, 0 }, { 0, 8, 80 }, { 0, 8, 16 }, { 20, 8, 115 },
     { 18, 7, 31 }, { 0, 8, 112 }, { 0, 8, 48 }, { 0, 9, 192 },
     { 16, 7, 10 }, { 0, 8, 96 }, { 0, 8, 32 }, { 0, 9, 160 },
@@ -246,7 +249,7 @@ const InflateCode D_005407A0[512] = {
     { 18, 7, 27 }, { 0, 8, 111 }, { 0, 8, 47 }, { 0, 9, 191 },
     { 0, 8, 15 }, { 0, 8, 143 }, { 0, 8, 79 }, { 0, 9, 255 }
 };
-const InflateCode D_00540FA0[32] = {
+const InflateCode gInflateFixedDistCodes[32] = {
     { 16, 5, 1 }, { 23, 5, 257 }, { 19, 5, 17 }, { 27, 5, 4097 },
     { 17, 5, 5 }, { 25, 5, 1025 }, { 21, 5, 65 }, { 29, 5, 16385 },
     { 16, 5, 3 }, { 24, 5, 513 }, { 20, 5, 33 }, { 28, 5, 8193 },
@@ -256,23 +259,23 @@ const InflateCode D_00540FA0[32] = {
     { 16, 5, 4 }, { 24, 5, 769 }, { 20, 5, 49 }, { 28, 5, 12289 },
     { 18, 5, 13 }, { 26, 5, 3073 }, { 22, 5, 193 }, { 64, 5, 0 }
 };
-const char D_00541020[32] = "invalid distance too far back\n";
-const char D_00541040[24] = "invalid distance code\n";
-const char D_00541058[32] = "invalid literal/length code\n";
-const unsigned short D_00541078[20] = {
+const char gInflateTooFarDistanceText[32] = "invalid distance too far back\n";
+const char gInflateInvalidDistanceCodeText[24] = "invalid distance code\n";
+const char gInflateInvalidLiteralLengthCodeText[32] = "invalid literal/length code\n";
+const unsigned short gInflateCodeLengthOrder[20] = {
     16, 17, 18, 0, 8, 7, 9, 6,
     10, 5, 11, 4, 12, 3, 13, 2,
     14, 1, 15, 0
 };
-const char D_005410A0[24] = "incorrect header check\n";
-const char D_005410B8[32] = "unknown compression meth\n";
-const char D_005410D8[24] = "invalid window size\n";
-const char D_005410F0[32] = "unknown compression method\n";
-const char D_00541110[32] = "unknown header flags set\n";
-const char D_00541130[24] = "invalid block type\n";
-const char D_00541148[32] = "invalid stored block lengths\n";
-const char D_00541168[32] = "invalid code lengths set\n";
-const char D_00541188[32] = "invalid bit length repeat\n";
-const char D_005411A8[32] = "invalid literal/lengths set\n";
-const char D_005411C8[24] = "invalid distances set\n";
-const char D_005411E0[32] = "incorrect length check\n";
+const char gInflateIncorrectHeaderText[24] = "incorrect header check\n";
+const char gInflateUnknownCompressionMethShortText[32] = "unknown compression meth\n";
+const char gInflateInvalidWindowSizeText[24] = "invalid window size\n";
+const char gInflateUnknownCompressionMethodText[32] = "unknown compression method\n";
+const char gInflateUnknownHeaderFlagsText[32] = "unknown header flags set\n";
+const char gInflateInvalidBlockTypeText[24] = "invalid block type\n";
+const char gInflateInvalidStoredLengthsText[32] = "invalid stored block lengths\n";
+const char gInflateInvalidCodeLengthsSetText[32] = "invalid code lengths set\n";
+const char gInflateInvalidBitLengthRepeatText[32] = "invalid bit length repeat\n";
+const char gInflateInvalidLiteralLengthsSetText[32] = "invalid literal/lengths set\n";
+const char gInflateInvalidDistancesSetText[24] = "invalid distances set\n";
+const char gInflateIncorrectLengthText[32] = "incorrect length check\n";

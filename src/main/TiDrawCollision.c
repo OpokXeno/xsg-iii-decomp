@@ -102,8 +102,8 @@ void tiDrawCollisionBuildRing(float scale)
 /* Assert strings of tiDrawCollisionDrawRing: the scaffold data at 0x542770 ("pCol"), 0x542778 (the file name)
  * and 0x542790 ("pTransMat"). */
 /* Scaffold data after tiDrawCollisionRing (0x4C9220: the transform buffer, 0x4C9520: the screen buffer). */
-extern Vector4 D_004C9220[48];
-extern ScreenVector4 D_004C9520[48];
+extern Vector4 tiDrawCollisionRingTransformBuffer[48];
+extern ScreenVector4 tiDrawCollisionRingScreenBuffer[48];
 
 /* Draws the ring through the object transform: transforms the ring points, projects them to screen and packs the
  * transformed points into pCol. */
@@ -115,9 +115,9 @@ void tiDrawCollisionDrawRing(Matrix4 pTransMat, const unsigned int *pCol)
     if (pTransMat == 0) {
         assertFailed("pTransMat", "TiDrawCollision.euc.c", 52);
     }
-    tiDrawJointTransformPoints(TI_COLLISION_RING_POINTS, pTransMat, tiDrawCollisionRing, D_004C9220);
-    tiDrawJointScreenPoints(TI_COLLISION_RING_POINTS, D_004C9220, D_004C9520);
-    tiDrawJointPackPoints(TI_COLLISION_RING_POINTS, D_004C9220, pCol, 0);
+    tiDrawJointTransformPoints(TI_COLLISION_RING_POINTS, pTransMat, tiDrawCollisionRing, tiDrawCollisionRingTransformBuffer);
+    tiDrawJointScreenPoints(TI_COLLISION_RING_POINTS, tiDrawCollisionRingTransformBuffer, tiDrawCollisionRingScreenBuffer);
+    tiDrawJointPackPoints(TI_COLLISION_RING_POINTS, tiDrawCollisionRingTransformBuffer, pCol, 0);
 }
 
 /* Per-frame collision draw of one object: builds the ring at scale, takes the object transform and fills pCol. */
@@ -133,5 +133,5 @@ void tiDrawCollisionDrawObjectRing(const Vector4 *position, const unsigned int *
 }
 
 Vector4 tiDrawCollisionRing[TI_COLLISION_RING_POINTS] = { 0 };
-Vector4 D_004C9220[48] = { 0 };
-ScreenVector4 D_004C9520[48] = { 0 };
+Vector4 tiDrawCollisionRingTransformBuffer[48] = { 0 };
+ScreenVector4 tiDrawCollisionRingScreenBuffer[48] = { 0 };

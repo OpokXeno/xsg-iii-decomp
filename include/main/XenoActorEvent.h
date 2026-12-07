@@ -4,10 +4,10 @@
 
 #include "main/xenoActor.h"
 
-/* Actor table of the current event record (actorCount at +0x50). */
+/* Cluster header of the current event record (the count at +0x50, named actorCount, counts the wind records). */
 typedef struct XenoActorTable {
     u8 unk_00[0x50];
-    u32 actorCount;
+    u32 windCount;
 } XenoActorTable;
 
 typedef struct XenoActorRefA {
@@ -27,10 +27,11 @@ typedef struct XenoCdActorSlot {
     XenoActorRefB *refB;
 } XenoCdActorSlot;
 
-/* Global block gXglCdBlockStreamStorage (gXglCdBlockStream: CD block-stream loader; path buffers at +0x1810 are D_003E8B10/50/90). */
-extern unsigned char gXglCdBlockStreamStorage[];
+/* The event descriptor (sXevDesc in the asserts of the event player), held in gXevDesc.
+ * The path buffers at +0x1810 are gXenoActorBufferA/B/C; +0x3F4C is the mode word and +0x3F50 the frame status word. */
+extern unsigned char gXevDesc[];
 
-typedef struct XglCdBlockStream {
+typedef struct XevDesc {
     u8 unk_0000[0x1850];
     u8 cachedFilePath[0x84];
     XenoActorTable *currentActorRecord;
@@ -42,8 +43,9 @@ typedef struct XglCdBlockStream {
     s32 unk_3F38;
     u8 unk_3F3C[0x21C];
     s32 cachedFileSize;
-} XglCdBlockStream;
+} XevDesc;
 
-#define gXglCdBlockStream (*(XglCdBlockStream *) gXglCdBlockStreamStorage)
+/* A view of gXevDesc as the event descriptor XevDesc. */
+#define gEventDesc (*(XevDesc *) gXevDesc)
 
 #endif

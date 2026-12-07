@@ -1,8 +1,6 @@
 #include "common.h"
 #include "shared.h"
 
-/* Row-major 4x4 float matrix. */
-
 void XrgMatrixToQuaternion(float quat[4], Matrix4 matrix);
 
 #include "vu0_macro.h"
@@ -60,12 +58,12 @@ void XrgMatrixToQuaternion(float quat[4], Matrix4 matrix) {
     float *diagMaxAxis;
     float *diagNextAxis;
     float *diagThirdAxis;
-    float *ji;
-    float *ij;
-    float *ki;
-    float *ik;
-    float *jk;
-    float *kj;
+    float *nextMaxTerm;
+    float *maxNextTerm;
+    float *thirdMaxTerm;
+    float *maxThirdTerm;
+    float *nextThirdTerm;
+    float *thirdNextTerm;
 
     matrixFloats = &matrix[0][0];
     trace = matrix[0][0] + matrix[1][1] + matrix[2][2] + matrix[3][3];
@@ -95,23 +93,25 @@ void XrgMatrixToQuaternion(float quat[4], Matrix4 matrix) {
         twiceDiagRoot = diagRoot + diagRoot;
         quatMaxAxis = &quat[maxAxis];
         *quatMaxAxis = twiceDiagRoot * 0.25f;
-        ji = &matrixFloats[4 * nextAxis + maxAxis];
-        ij = &matrixFloats[4 * maxAxis + nextAxis];
+        nextMaxTerm = &matrixFloats[4 * nextAxis + maxAxis];
+        maxNextTerm = &matrixFloats[4 * maxAxis + nextAxis];
         quatNextAxis = &quat[nextAxis];
-        *quatNextAxis = (*ji + *ij) / twiceDiagRoot;
-        ki = &matrixFloats[4 * thirdAxis + maxAxis];
-        ik = &matrixFloats[4 * maxAxis + thirdAxis];
+        *quatNextAxis = (*nextMaxTerm + *maxNextTerm) / twiceDiagRoot;
+        thirdMaxTerm = &matrixFloats[4 * thirdAxis + maxAxis];
+        maxThirdTerm = &matrixFloats[4 * maxAxis + thirdAxis];
         quatThirdAxis = &quat[thirdAxis];
-        *quatThirdAxis = (*ki + *ik) / twiceDiagRoot;
-        jk = &matrixFloats[4 * nextAxis + thirdAxis];
-        kj = &matrixFloats[4 * thirdAxis + nextAxis];
-        quat[3] = (*jk - *kj) / twiceDiagRoot;
+        *quatThirdAxis = (*thirdMaxTerm + *maxThirdTerm) / twiceDiagRoot;
+        nextThirdTerm = &matrixFloats[4 * nextAxis + thirdAxis];
+        thirdNextTerm = &matrixFloats[4 * thirdAxis + nextAxis];
+        quat[3] = (*nextThirdTerm - *thirdNextTerm) / twiceDiagRoot;
     }
 }
 
 void xglVectorOuter(Vector4 *destination, const Vector4 *left, const Vector4 *right);
 void xglVectorInner(float *result, const Vector4 *left, const Vector4 *right);
 
+/* Quaternion that turns the direction left onto right: the normalized cross product is the axis and w is half the length term.
+   A pair nearly opposite (length below 0.01) gives (0, 1, 0, 0) and returns 0; otherwise the result is a unit quaternion and it returns 1. */
 int XrgQuaternionFromVectors(Vector4 *quaternion, const Vector4 *left, const Vector4 *right) {
     Vector4 cross;
     float dot;
@@ -171,7 +171,8 @@ void xglVectorMul(Vector4 *outVector, const Vector4 *left, const Vector4 *right)
     __asm__ __volatile__("sqc2 vf4, 0(%0)" : : "r"(outVector) : "memory");
 }
 
-void xglVectorNormal_002A1010(Vector4 *outVector, const Vector4 *inVector) {
+/* Same body as xglVectorNormal (the address suffix is a label). Normalizes the xyz part of inVector into outVector: 1 / sqrt(x*x + y*y + z*z) through vrsqrt; outVector.w is copied from inVector.w. */
+void xglVectorNormalXyz(Vector4 *outVector, const Vector4 *inVector) {
     __asm__ __volatile__("lqc2 vf2, 0(%0)" : : "r"(inVector) : "memory");
     __asm__ __volatile__("vmul.xyz vf3, vf2, vf2" : : : "memory");
     __asm__ __volatile__("vaddy.x vf3, vf3, vf3y" : : : "memory");
@@ -257,6 +258,7 @@ void xglCurApplyVector(Vector4 *outVector, const Vector4 *vector) {
     );
 }
 
+/* outVector.xyz = current matrix times inVector (its w is the homogeneous term); outVector.w is copied from inVector.w. */
 void xglCurApplyVectorXYZ(Vector4 *outVector, const Vector4 *inVector) {
     __asm__ __volatile__("lqc2 vf2, 0(%0)" : : "r"(inVector) : "memory");
     __asm__ __volatile__("vmulax.xyz ACC, vf27, vf2x" : : : "memory");
@@ -266,7 +268,7 @@ void xglCurApplyVectorXYZ(Vector4 *outVector, const Vector4 *inVector) {
     __asm__ __volatile__("sqc2 vf2, 0(%0)" : : "r"(outVector) : "memory");
 }
 
-/* Empty body: no statements, no role shown. */
+/* Empty function: no statements and no caller in src. */
 void xglCurDummy(void) {
 }
 
@@ -332,13 +334,15 @@ void xglCurSetScaleXYZ(const Vector4 *scale) {
 
 extern Matrix4 xglLowerLeftMatrix;
 
+/* Sets the lower-left terms [1][0], [2][0] and [2][1] of xglLowerLeftMatrix from lowerLeft[0..2] and makes it the current matrix. */
 void xglCurMatrixSetLowerLeft(const f32 *lowerLeft)
 {
-  Matrix4 *matrix = &xglLowerLeftMatrix;
-  (*matrix)[1][0] = lowerLeft[0];
-  (*matrix)[2][0] = lowerLeft[1];
-  (*matrix)[2][1] = lowerLeft[2];
-  xglCurMatrixSet(*matrix);
+    Matrix4 *matrix = &xglLowerLeftMatrix;
+
+    (*matrix)[1][0] = lowerLeft[0];
+    (*matrix)[2][0] = lowerLeft[1];
+    (*matrix)[2][1] = lowerLeft[2];
+    xglCurMatrixSet(*matrix);
 }
 
 /* Rotation about X: cosine on the [1][1] and [2][2] diagonal, sine at [1][2], -sine at [2][1]. */

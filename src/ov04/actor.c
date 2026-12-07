@@ -12,7 +12,7 @@
 #include "ov04/transform_pool.h"
 #include "ov04/hud.h"
 #include "ov04/voice.h"
-#include "ov04/edge_lights.h"
+#include "ov04/lights.h"
 #include "ov04/text_util.h"
 #include "ov04/minigame_main.h"
 #include "ov04/pad.h"
@@ -115,7 +115,8 @@ void actorTableReset(void)
     }
 }
 
-extern unsigned char gEmitterModelTable[];
+/* Data table installed as the face (second channel) table, rsrc[9], of every character model. */
+extern unsigned char gCharacterFaceTable[];
 
 /* Removing an actor bursts this many effects from its transform. */
 #define ACTOR_BURST_EFFECT_COUNT 3
@@ -199,9 +200,9 @@ void actorTableCreateEntry(s16 actorIndex, s16 character)
     present = fileSet->headerBCopy.words[1];
     model->rsrc[11] = resource;
     model->rsrc[4] = present ? ((unsigned char *) fileSet->headerB + fileSet->headerBCopy.words[0]) : 0;
-    model->rsrc[9] = gEmitterModelTable;
+    model->rsrc[9] = gCharacterFaceTable;
     XenoActorRebuildBuffers(model);
-    XenoActorSetChannelValue(model, 0.0f);
+    XenoActorSetBlendFrames(model, 0.0f);
     XenoActorSetMode(model, 0);
     XenoActorPushMatrix(model);
     model->drawFlags = (model->drawFlags | 0x80020008) & ~1;
@@ -241,7 +242,7 @@ void actorTableCreateEntry(s16 actorIndex, s16 character)
     actor->timer = 0;
     actor->direction = 0;
     actor->frameCount = 0;
-    actorTableStartChannelValue(actorIndex, 1, 1.0f);
+    actorTableStartBodyMotion(actorIndex, 1, 1.0f);
     transformSlotSetup(actorIndex + MOVING_ACTOR_TRANSFORM_FIRST, character + 39, &actor->position.vector, 0.0f);
     (&gTransformPool->slots[actorIndex + MOVING_ACTOR_TRANSFORM_FIRST])->flags |= TRANSFORM_FLAG_SPINNING;
 }
@@ -540,7 +541,7 @@ void boardCameraUpdate(void)
     gScreenModeControlStorage.cameraSmoothedFocus.vector.z = floatApproach(
         gScreenModeControlStorage.cameraSmoothedFocus.vector.z, gScreenModeControlStorage.cameraFocus.vector.z,
         11.5f / (gOptionWords.cameraSpeed + 1));
-    cameraSetLookAt(&gScreenModeControlStorage.cameraPosition);
+    cameraSetPosition(&gScreenModeControlStorage.cameraPosition);
     cameraComputeAngles(&gScreenModeControlStorage.cameraSmoothedFocus.vector);
     lightSetTargetDirection(0, gScreenModeControlStorage.cameraPosition.x
         - gScreenModeControlStorage.cameraSmoothedFocus.vector.x,
@@ -783,7 +784,7 @@ void actorTableStepSlope(s16 actorIndex)
     ((TransformPosition *) &actor->velocity)->vector.y = 0.0f;
     ((TransformPosition *) &actor->velocity)->vector.x = 0.0f;
     actor->targetHeading = angle;
-    actorTableStartChannelValue(actorIndex, gWalkChannelByLevel[gScreenModeControlStorage.speedLevel],
+    actorTableStartBodyMotion(actorIndex, gWalkChannelByLevel[gScreenModeControlStorage.speedLevel],
                                gWalkChannelValueByLevel[gScreenModeControlStorage.speedLevel]);
 }
 
@@ -934,7 +935,7 @@ s32 actorTableStepMotion(s16 actorIndex)
     }
     if (actor->position.vector.y <= 1.5f && !(actor->eventFlags & ACTOR_EVENT_BELOW_SURFACE)) {
         actorTableQueryPosition(actorIndex, &cell, 0.0f, 0.0f, 0.0f);
-        backgroundGridImpulse(cell.cellGroupIndex + 1, cell.columnIndex + 1, 1.0f);
+        backgroundNetImpulse(cell.cellGroupIndex + 1, cell.columnIndex + 1, 1.0f);
         soundPlay(actorIndex, 3, 5);
         actor->eventFlags |= ACTOR_EVENT_BELOW_SURFACE;
         actor->targetPitch = 3.1415927f;
@@ -969,7 +970,7 @@ s32 actorTableStepMotion(s16 actorIndex)
         }
         if (actor->fallFrames == ACTOR_LONG_FALL_FRAMES) {
             soundPlay(actorIndex, 0, 6);
-            actorTableStartChannelSelector(actorIndex, 10);
+            actorTableStartFaceEntry(actorIndex, 10);
         }
     } else {
         if (actor->velocity.y < 0.0f) {
@@ -991,7 +992,7 @@ s32 actorTableStepMotion(s16 actorIndex)
                               Get_Rnd(-ACTOR_PARTICLE_SPREAD, ACTOR_PARTICLE_SPREAD) / 1000.0f, 0.3f);
             }
         }
-        actorTableStartChannelSelector(actorIndex, 0);
+        actorTableStartFaceEntry(actorIndex, 0);
     }
     if (ceilingHeight != -1000.0f && ceilingHeight <= actor->position.vector.y + actor->extent.vector.y) {
         actor->velocity.y = 0.0f;
@@ -1003,11 +1004,11 @@ s32 actorTableStepMotion(s16 actorIndex)
         }
         if (actor->velocity.y < 0.0f) {
             actor->targetPitch = -0.19634955f;
-            actorTableStartChannelValue(actorIndex, 2, 0.25f);
+            actorTableStartBodyMotion(actorIndex, 2, 0.25f);
         }
         if (0.0f < actor->velocity.y) {
             actor->targetPitch = -0.3926991f;
-            actorTableStartChannelValue(actorIndex, 2, 0.25f);
+            actorTableStartBodyMotion(actorIndex, 2, 0.25f);
         }
     }
     actorTableMoveEntry(actorIndex, actor->velocity.x, 0.0f, actor->velocity.z);
@@ -1110,7 +1111,7 @@ s32 actorTableStepMotion(s16 actorIndex)
     } else {
         actor->motionState = ACTOR_STATE_IDLE;
     }
-    actorTableNoopTick(&actor->position, &actor->walkTarget, 4);
+    debugDrawLine(&actor->position, &actor->walkTarget, 4);
     if (actor->motionState == ACTOR_STATE_WALKING) {
         angle = Get_Angle(&actor->position.vector, &actor->walkTarget.vector);
         if (grounded == 1) {
@@ -1168,7 +1169,7 @@ s32 actorTableStepMotion(s16 actorIndex)
         }
     }
     if (grounded == 1) {
-        actorTableStartChannelValue(actorIndex, gWalkChannelByLevel[gScreenModeControlStorage.speedLevel],
+        actorTableStartBodyMotion(actorIndex, gWalkChannelByLevel[gScreenModeControlStorage.speedLevel],
                                     gWalkChannelValueByLevel[gScreenModeControlStorage.speedLevel]);
     }
     return 1;
@@ -1209,12 +1210,12 @@ void actorTableStartCharacterSwap(s16 actorIndex)
     ((TransformPosition *) &actor->velocity)->vector.y = 0.0f;
     actor->motionState = ACTOR_STATE_SWAPPING;
     actor->timer = 0;
-    /* Two words (8 bytes) per character, although the CharacterFiles records are 12 bytes; not sure why. */
+    /* Stride of two words per character, although the gCharacterFiles records are three words; the copied words are never read afterwards. */
     characterWordOffset = gOptionWords.characterIndex[actor->id] * 2;
     actor->characterWords[0] = gCharacterFiles[characterWordOffset];
     actor->characterWords[1] = gCharacterFiles[characterWordOffset + 1];
-    actorTableStartChannelValue(actorIndex, 2, 2.0f);
-    actorTableStartChannelSelector(actorIndex, 8);
+    actorTableStartBodyMotion(actorIndex, 2, 2.0f);
+    actorTableStartFaceEntry(actorIndex, 8);
 }
 
 /* Removes the actors in slots firstIndex..lastIndex (-1 means the first or last slot). Each one that is not spawning
@@ -1254,7 +1255,7 @@ int actorTableSpawn(s16 character, signed char playSound)
     ScreenModeControl *screenControl;
     EntryCoord *spawnPoint;
 
-    if (gScreenModeControlStorage.remainingCharacters <= 0) {
+    if (gScreenModeControlStorage.characterStock <= 0) {
         return 0;
     }
     for (i = 0; i < MOVING_ACTOR_SLOT_COUNT; i++) {
@@ -1293,7 +1294,7 @@ int actorTableSpawn(s16 character, signed char playSound)
         model->drawFlags |= 4;
         if (!(screenControl->modeBits & 0x100)) {
             screenControl->spawnedCount++;
-            hudChangeRemainingCount(-1);
+            hudChangeCharacterStock(-1);
         }
         if (playSound == 1) {
             soundPlay(-1, 0, 9);
@@ -1354,8 +1355,8 @@ void actorTableStartAppear(s16 actorIndex)
     }
     actor->rotation.vector.y = actor->targetHeading = gDirectionFacingYaw[actor->direction];
     soundPlay(actorIndex, 0, 2);
-    actorTableStartChannelValue(actorIndex, 0, 1.0f);
-    actorTableStartChannelSelector(actorIndex, 0);
+    actorTableStartBodyMotion(actorIndex, 0, 1.0f);
+    actorTableStartFaceEntry(actorIndex, 0);
     for (i = 0; i < ACTOR_APPEAR_PARTICLE_COUNT; i++) {
         x = Get_Rnd(-ACTOR_APPEAR_PARTICLE_SPREAD, ACTOR_APPEAR_PARTICLE_SPREAD) / 1000.0f;
         z = Get_Rnd(-ACTOR_APPEAR_PARTICLE_SPREAD, ACTOR_APPEAR_PARTICLE_SPREAD) / 1000.0f;
@@ -1392,15 +1393,15 @@ void actorTableEnterGoal(s16 actorIndex, EntryCoord *cell)
     actor->walkTarget.vector.x = cell->cellGroupIndex + 0.5f;
     actor->walkTarget.vector.y = actor->position.vector.y;
     actor->walkTarget.vector.z = cell->columnIndex + 0.5f;
-    actorTableStartChannelValue(actorIndex, 0, 1.0f);
-    actorTableStartChannelSelector(actorIndex, 7);
+    actorTableStartBodyMotion(actorIndex, 0, 1.0f);
+    actorTableStartFaceEntry(actorIndex, 7);
     gScreenModeControlStorage.comboCount++;
     if (gScreenModeControlStorage.screenMode != SCREEN_PLAY && gScreenModeControlStorage.screenMode != SCREEN_STAGE_CLEAR) {
         gScreenModeControlStorage.comboCount = 0;
     }
     gScreenModeControlStorage.comboTimer = 30;
     if (gScreenModeControlStorage.screenMode == SCREEN_PLAY) {
-        hudChangeRemainingCount(gScreenModeControlStorage.comboCount - 1);
+        hudChangeCharacterStock(gScreenModeControlStorage.comboCount - 1);
     }
     if (gScreenModeControlStorage.comboCount >= 2) {
         text[0] = gScreenModeControlStorage.comboCount + '0';
@@ -1452,7 +1453,7 @@ s32 stageCheckGameOver(void)
 
     /* kept: the do/while (0) is not part of the logic; it gives the original code layout. */
     do {
-        if (gScreenModeControlStorage.remainingCharacters <= 0) {
+        if (gScreenModeControlStorage.characterStock <= 0) {
             gameOver = actorTableCountActive() < 1;
         }
         if (gameOver == 0) {
@@ -1767,7 +1768,7 @@ f32 actorTableFloorHeight(s16 actorIndex, EntryCoord *floorCell)
         tickWalkTo.vector.x = floorCell->cellGroupIndex + 0.5f;
         tickWalkTo.vector.z = floorCell->columnIndex + 0.5f;
         tickWalkTo.vector.y = highest;
-        actorTableNoopTick(&tickWalkFrom, &tickWalkTo, 3);
+        debugDrawLine(&tickWalkFrom, &tickWalkTo, 3);
     }
     if (highest != 0.0f) {
         return highest;
@@ -2084,48 +2085,48 @@ f32 liftBottomAtPoint(Vector4 *point, s16 liftIndex)
     return -1000.0f;
 }
 
-/* Empty in the retail build; tu020.c still calls it. */
-void actorTableNoopReset(void)
+/* Empty debug-drawing hook (resets the debug lines); the OV04 main loop in minigame_main.c still calls it. */
+void debugDrawReset(void)
 {
 }
 
-/* Empty in the retail build; kept: its 16-byte local keeps the original frame size. */
-void actorTableNoopFrame16(void)
+/* Empty debug-drawing hook (debug lines); kept: its 16-byte local keeps the original frame size. */
+void debugDrawFrame16(void)
 {
     unsigned char unused[16];
 }
 
-/* Empty in the retail build; kept: its 64-byte local keeps the original frame size. */
-void actorTableNoopFrame64(void)
+/* Empty debug-drawing hook (debug points); kept: its 64-byte local keeps the original frame size. */
+void debugDrawFrame64(void)
 {
     unsigned char unused[64];
 }
 
-/* Empty in the retail build; called with a tick interval of 3 (actorTableFloorHeight) and 4 (actorTableStepMotion). */
-void actorTableNoopTick(TransformPosition *startPosition, TransformPosition *endPosition, s32 tickInterval)
+/* Empty debug-drawing hook (a debug line from startPosition to endPosition); called with a tick interval of 3 (actorTableFloorHeight) and 4 (actorTableStepMotion). */
+void debugDrawLine(TransformPosition *startPosition, TransformPosition *endPosition, s32 tickInterval)
 {
 }
 
-/* Empty in the retail build; tu004.c still calls it with kind 5 and scale 0.2f (not sure what they were for). */
-void actorTableNoopEnd(TransformPosition *point, s32 probeKind, f32 scale)
+/* Empty debug-drawing hook (a debug marker, e.g. a hit marker); called from board_play.c with probe kind 5 and scale 0.2f. */
+void debugDrawMarker(TransformPosition *point, s32 probeKind, f32 scale)
 {
 }
 
-/* Empty in the retail build; kept: its 128-byte local keeps the original frame size. */
-void actorTableNoopFrame128(TransformPosition *points, TransformPosition *endPoint, s32 pointCount)
+/* Empty debug-drawing hook (debug points joined to an end point); kept: its 128-byte local keeps the original frame size. */
+void debugDrawPoints(TransformPosition *points, TransformPosition *endPoint, s32 pointCount)
 {
     unsigned char unused[128];
 }
 
-/* Empty in the retail build; kept: its 96-byte local keeps the original frame size. */
-void actorTableNoopFrame96(void)
+/* Empty debug-drawing hook (debug markers); kept: its 96-byte local keeps the original frame size. */
+void debugDrawFrame96(void)
 {
     unsigned char unused[96];
 }
 
 /* Projects query with the active camera into position: two screen coordinates, scaled by 16 before they are halved.
    A point that _CurRotTransPersClipScreen rejects (nonzero result) gets 0x1000 for both. */
-void uwamonoProjectToScreen(const Vector4 *query, ScreenVector4 *position)
+void boardProjectToScreen(const Vector4 *query, ScreenVector4 *position)
 {
     XglCamera *camera;
 
@@ -2142,6 +2143,7 @@ void uwamonoProjectToScreen(const Vector4 *query, ScreenVector4 *position)
 }
 
 /* OV04 data of this TU, in address order. */
+/* Unused spare word at the start of the data of this TU. */
 s32 gActorSpareWord = 0;
 s16 gDirectionCellStepX[6] = {
     0, 1, 0, -1, 0, 0
@@ -2155,7 +2157,7 @@ s16 gDirectionCellStepZ[6] = {
 f32 gDirectionFacingYaw[4] = {
     3.14159274f, 1.57079637f, 0.0f, -1.57079637f
 };
-/* Direction index of the opposite direction (0 <-> 2, 1 <-> 3, 4 <-> 5); the last two entries are unused. */
+/* Direction index of the opposite direction (0 <-> 2, 1 <-> 3, 4 <-> 5); the last two entries are padding, and nothing in the minigame reads the table. */
 s16 gDirectionOppositeTable[8] = {
     2, 3, 0, 1, 5, 4, 0, 0
 };
@@ -2168,6 +2170,7 @@ f32 gWalkChannelByLevel[6] = {
 f32 gWalkChannelValueByLevel[6] = {
     1.0f, 2.0f, 1.0f, 1.5f, 2.0f, 0.0f
 };
+/* Pairs of signed halfwords (column, row steps of the four directions, repeated); nothing reads the table. */
 u32 gActorStepPairs[8] = {
     0x00010000, 0x00010001, 0xFFFF0000, 0xFFFFFFFF, 0xFFFFFFFF, 0x00010000, 0x00010001, 0xFFFF0000
 };

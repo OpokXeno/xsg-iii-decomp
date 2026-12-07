@@ -1,16 +1,16 @@
 /*
- * OV02 original TU 3: 0x00a81920..0x00a837c0 (34 functions)
- * Its first part was split off as TU 2, but calcHitDmg only matches with unitAddSkillPoints defined before it in the same
- * file.
+ * Battle hit calculation: Break gauge, command costs, the combat session block, evade, chain and counter checks, hit rate,
+ * attack and defence, damage, critical rolls, drains and the Boost gauge gain.
+ * kept: calcHitDmg only matches with unitKillCountAdd defined before it in the same file.
  */
 #include "common.h"
 #include "main/battle_shared.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 #include "ov02/battle_data_records.h"
 #include "ov02/battle_stat_flags.h"
 #include "ov02/item_pool_bonus.h"
 #include "ov02/exp_record.h"
-#include "ov02/mons_slot.h"
+#include "ov02/battleMapRecord.h"
 #include "ov02/boost_gauge.h"
 #include "ov02/calc_hit.h"
 #include "shared.h"
@@ -28,7 +28,8 @@
 #define COMBAT_KIND_BREAK_GAIN 9
 #define COMBAT_KIND_BREAK_LOSS 10
 
-/* X2's unitPercentAdd: the gauge is X2's counterGauge, with maxBreak in place of 100. */
+/* Adds amount to the Break gauge of the unit, clamped to 0..maxBreak (nothing while motion flag 0x800 or status 0x2000 of
+ * row 1 is set); a full gauge sets the broken status (bit 1 of row 0). */
 void calcBreak(BattleUnit *unit, s32 amount)
 {
     s32 breakValue;
@@ -86,17 +87,17 @@ s32 entryCostGet(BattleUnit *unit, CombatCommand *costEntry) {
     return entryCost;
 }
 
-/* Adds to the unit's skill points, clamped to 0..999. */
-void unitAddSkillPoints(BattleUnit *unit, s32 amount)
+/* Adds to the unit's kill counter (BattleStats.killCount, used for special attack levels), clamped to 0..999. */
+void unitKillCountAdd(BattleUnit *unit, s32 amount)
 {
-    s32 value = unit->stats->skillPoints + amount;
+    s32 value = unit->stats->killCount + amount;
 
     if (value < 0) {
         value = 0;
     } else if (value >= 1000) {
         value = 999;
     }
-    unit->stats->skillPoints = value;
+    unit->stats->killCount = value;
 }
 
 void battleEntryClearFlag2000(BattleUnit *unit) {
@@ -150,7 +151,7 @@ s32 combatSessionTargetEvades(CombatSession *session)
         return 0;
     }
     if (!(target->unit->stats->motionFlags & 0x800)) {
-        if (battleChunkedEntryGet(roboKeyTableGet(target->unit->stats->lookupKey)[1])->flags & BATTLE_SLOT_SINGLE_REACTION) {
+        if (battleCommandEntryGet(unitCommandListGet(target->unit->stats->lookupKey)[1])->flags & BATTLE_SLOT_SINGLE_REACTION) {
             if (!(attacker->unit->stats->motionFlags & 0x10) || (attacker->unit->targetingFlags & BATTLE_UNIT_FACING_AWAY)) {
                 return 0;
             }
@@ -205,8 +206,8 @@ s32 combatSessionCanChain(CombatSession *session)
     }
     reactionSlot = (attacker->command->unk_1E & 0xF) - 1;
     if (!(attacker->unit->stats->motionFlags & 0x800)) {
-        slotKeys = roboKeyTableGet(attacker->unit->stats->lookupKey) + reactionSlot;
-        if (battleChunkedEntryGet(*slotKeys)->flags & BATTLE_SLOT_SINGLE_REACTION) {
+        slotKeys = unitCommandListGet(attacker->unit->stats->lookupKey) + reactionSlot;
+        if (battleCommandEntryGet(*slotKeys)->flags & BATTLE_SLOT_SINGLE_REACTION) {
             if (!(target->unit->stats->motionFlags & 0x10) || (target->unit->targetingFlags & BATTLE_UNIT_FACING_AWAY)) {
                 return 0;
             }
@@ -254,7 +255,7 @@ s32 combatSessionCanCounter(CombatSession *session)
         return 0;
     }
     if (!(target->unit->stats->motionFlags & 0x800)) {
-        if (battleChunkedEntryGet(roboKeyTableGet(target->unit->stats->lookupKey)[2])->flags & BATTLE_SLOT_SINGLE_REACTION) {
+        if (battleCommandEntryGet(unitCommandListGet(target->unit->stats->lookupKey)[2])->flags & BATTLE_SLOT_SINGLE_REACTION) {
             if (!(attacker->unit->stats->motionFlags & 0x10) || (attacker->unit->targetingFlags & BATTLE_UNIT_FACING_AWAY)) {
                 return 0;
             }
@@ -537,11 +538,11 @@ void calcHitDmg(Combatant *attacker, CombatTarget *target)
     if (target->unit->stats->hp == 0 && !(target->unit->targetingFlags & 0x40)) {
         motionState = target->unit->stats->motionFlags & 3;
         if ((attacker->command->moveFlags & 0x10) && motionState == 0) {
-            unitAddSkillPoints(attacker->unit, 1);
+            unitKillCountAdd(attacker->unit, 1);
             target->unit->targetingFlags |= 0x40;
         }
         if ((attacker->command->moveFlags & 0x20) && motionState == 1) {
-            unitAddSkillPoints(attacker->unit, 1);
+            unitKillCountAdd(attacker->unit, 1);
             target->unit->targetingFlags |= 0x40;
         }
     }
@@ -553,7 +554,7 @@ void calcHitDmgItem(Combatant *attacker, CombatTarget *target)
 {
     s32 slotAmount;
 
-    slotAmount = battleSlotAmountGet(attacker->unit, target->unit, attacker->commandId, battleSlotGet(attacker->commandId)->actionKind);
+    slotAmount = battleSlotAmountGet(attacker->unit, target->unit, attacker->commandId, battleItemRecordGet(attacker->commandId)->actionKind);
     target->result = slotAmount;
     target->accumulated += slotAmount;
     target->stepCount++;
@@ -596,7 +597,8 @@ void calcHitStateStep(Combatant *attacker, CombatTarget *target)
     }
 }
 
-/* X2's calcAtkPhy and calcAtkMag in one. */
+/* The attack value of the command: the physical or magic attack stat (by handlerKind), plus the special attack level bonus
+ * of party units for kind 4; times 4. */
 s32 calcAtk(Combatant *attacker)
 {
     CombatCommand *command;
@@ -614,14 +616,14 @@ s32 calcAtk(Combatant *attacker)
                 value += slotLevelGet(attacker->unit->stats->lookupKey) * 10;
             } else {
                 /* The call passes a third argument that the function does not take: without it command is not kept in a2. */
-                value += ((s32 (*)(s32, s32, CombatCommand *)) battleGetClampedLevel)(attacker->unit->stats->lookupKey, attacker->commandId, command) * 5;
+                value += ((s32 (*)(s32, s32, CombatCommand *)) specialAttackLevelGet)(attacker->unit->stats->lookupKey, attacker->commandId, command) * 5;
             }
         }
     }
     return value * 4;
 }
 
-/* X2's calcDefPhy and calcDefMag in one. */
+/* The defence value against the command: the target's physical or magic defence (by handlerKind), times 3. */
 s32 calcDef(Combatant *attacker, CombatTarget *target)
 {
     s32 bonusBase;
@@ -1019,8 +1021,7 @@ void calcBoostGain(Combatant *attacker, CombatTarget *target)
     }
 }
 
-/* Copies the two caps of each unit's stats into the current amounts of its key slot, whose head is read as BattleStats
- * (as in ov02/calc). */
+/* Refills HP and EP of every character slot (keys 1 to BATTLE_UNIT_COUNT - 1) to their maximums. */
 void battleEntriesResetToMax(s32 reserved0, s32 reserved1) {
     s32 copiedStatValue;
     s32 hasMoreSlots;

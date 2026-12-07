@@ -13,7 +13,7 @@
 #define ROBO_ATTACK_SEQ_STATE_COUNT 7
 
 /* RoboAttackSeq.attackFlags. */
-#define ROBO_ATTACK_FLAG_REFRESH_ON_DONE 0x01 /* the slot record asks for BATTLE_SLOT_REFRESH_ON_DONE */
+#define ROBO_ATTACK_FLAG_SHOT 0x01 /* marks a shot (ranged) technique, like BATTLE_SLOT_SHOT of the slot record */
 #define ROBO_ATTACK_FLAG_NEAR 0x04          /* the actors are within range of each other (roboActorsAreNear) */
 #define ROBO_ATTACK_FLAG_TARGET_ABOVE 0x08  /* the second actor is higher */
 #define ROBO_ATTACK_FLAG_TARGET_BELOW 0x10  /* the second actor is lower */
@@ -39,15 +39,15 @@ typedef struct RoboAttackSeq {
      * battle slot records here. */
     CombatCommand *tech;
     const char *attackName;             /* 0x14: the %s of roboAttackSeqStartMoveScript's failure message */
-    int bonusState;                     /* 0x18: 0 undecided, 1 no bonus (set when a record state is posted), 2 bonus granted */
-    unsigned int unk_1C;                /* 0x1C: 0..2, selects the result of roboAttackSeqOutcomeCode */
+    int combinationState;                     /* 0x18: 0 undecided, 1 no combination attack (set when a record state is posted), 2 granted */
+    unsigned int unk_1C;                /* 0x1C: 0..2, selects the result of roboAttackSeqKindGet */
     int unk_20;                         /* 0x20: roboAttackSeqStartSwappedFlagsOne and roboAttackSeqStartSwappedFlagsTwo clear it with the role exchange */
     int startRequested;                 /* 0x24 */
-    /* 0x28: roboAttackSeqUpdateBonus sets 10 and roboCommandSubmit clears it; roboAttackSeqUpdateTargets decrements it while positive,
+    /* 0x28: roboAttackSeqUpdateCombination sets 10 and roboCommandSubmit clears it; roboAttackSeqUpdateTargets decrements it while positive,
      * then calls roboAttackSeqIsStartReady, which requires it to be <= 0. */
     int startDelayFrames;
-    int targetScriptPending;            /* 0x2C: set by roboAttackSeqBeginTargetScript; the hit state restarts the target's script */
-    int attackStartPending;             /* 0x30: set by roboAttackSeqBeginAttackStart; the hit state returns to as_state_attack_start */
+    int targetScriptPending;            /* 0x2C: set by roboAttackSeqBeginEvasion; the hit state restarts the target's script */
+    int attackStartPending;             /* 0x30: set by roboAttackSeqBeginCounter; the hit state returns to as_state_attack_start */
     int keyRangeResetRequested;         /* 0x34: consumed by roboAttackSeqResetKeyRanges */
     /* 0x38: when nonzero, roboAttackSeqStartAttackerScript sets bit 3 of MoveScriptParam.selectFlags */
     int moveSelectBit3;
@@ -60,11 +60,11 @@ typedef struct RoboAttackSeq {
     int attackFlags;                    /* 0x50: ROBO_ATTACK_FLAG_*, set by roboAttackSeqSetupFlags */
     BattleActor *requestTarget;         /* 0x54: the actor whose move script roboAttackSeqApplyParams starts */
     int categoryBit;                    /* 0x58: moveScriptCategoryGet turns it into MoveScriptParam.category */
-    BattleActor *targetActor;           /* 0x5C */
+    BattleActor *leadAttacker;           /* 0x5C: the first attacker, the unit whose queue the sequence advances */
     unsigned char unmodeled_60[0x8];
-    int roundsDone;                     /* 0x68: roboAttackSeqUpdateBonus selects state 5 while it is below bonusRoundsGranted */
-    int bonusLevel;                     /* 0x6C: roboAttackSeqUpdateBonus needs 2 or more for a bonus roll, 3 for two rounds */
-    int bonusRoundsGranted;             /* 0x70: 1 or 2; roboAttackSeqOutcomeCode returns 2 for 1 and 3 for 2 */
+    int attackerCurrent;                     /* 0x68: nAttackerCurrent; roboAttackSeqUpdateCombination selects state 5 while it is below combinationAttackersGranted */
+    int attackerCount;                     /* 0x6C: the attacker count (nAttackerNum); roboAttackSeqUpdateCombination needs 2 or more for a bonus roll, 3 for two rounds */
+    int combinationAttackersGranted;             /* 0x70: 1 or 2; roboAttackSeqKindGet returns 2 for 1 and 3 for 2 */
     unsigned char unmodeled_74[0x4];
     float moveDistance;                 /* 0x78: MoveScriptParam.distance, 0 or 80 */
     int hasSavedStats;                  /* 0x7C: set by roboAttackSeqSaveStats, cleared by roboAttackSeqRestoreStats */

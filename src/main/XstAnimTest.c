@@ -1,7 +1,7 @@
 #include "common.h"
 #include "shared.h"
 #include "main/assert_fail.h"
-#include "main/tu007.h"
+#include "main/xgl_pad.h"
 #include "main/xenoActor.h"
 #include "main/xgl_2.h"
 
@@ -48,11 +48,11 @@ void xglRenderClearFrame(void);
 void xglSleep(void);
 void setCurrentStudio(int studio);
 void studioCameraAt(XglCamera **camera, int index);
-void pxySetHeaderScanEnabled(int enabled);
+void pxySetFieldMode(int enabled);
 int testLoadFile(int *loadAddr, const char *path);
 
 /* Test loop for the XstAnimTest scene: loads the map and two actors (gaignun, jr) from host0 paths,
-   then runs until SELECT and START are held together. Pad bits 0x10/0x80 step frame up/down,
+   then runs until SELECT and START are held together. Pad bits 0x10 / 0x80 held count the frame up / down every pass,
    0x1000 toggles hold mode, 0x4000 sets hold mode 2 (which ends as 1). */
 void XstAnimTestMain(void) {
     XstAnimTestPathTable actorPathTable = gXstAnimTestActorPaths;
@@ -115,7 +115,7 @@ void XstAnimTestMain(void) {
     if ((PadData[0].heldAndPressed & (PAD_SELECT | (PAD_START << 16))) != (PAD_SELECT | (PAD_START << 16))) {
         do {
             studioCameraAt(&camera, 0);
-            pxySetHeaderScanEnabled(1);
+            pxySetFieldMode(1);
             if (PadData[0].held & 0x80) {
                 frame--;
             }

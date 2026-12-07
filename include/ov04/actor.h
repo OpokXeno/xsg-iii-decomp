@@ -14,7 +14,7 @@ int actorTableSpawn(s16 character, signed char playSound);
 void actorTablePushOut(s16 actorIndex);
 void actorTableHurryLongestSpawn(void);
 s16 actorTableCountActive(void);
-void uwamonoProjectToScreen(const Vector4 *query, ScreenVector4 *position);
+void boardProjectToScreen(const Vector4 *query, ScreenVector4 *position);
 
 void actorTableStartAppear(s16 actorIndex);
 
@@ -26,12 +26,13 @@ s32 actorTableStepMotion(s16 actorIndex);
 void actorTableStartCharacterSwap(s16 actorIndex);
 void actorTablePushOutAll(void);
 void boardCellAtPosition(TransformPosition *position, EntryCoord *cell);
-void actorTableNoopFrame128(TransformPosition *points, TransformPosition *end, s32 count);
-void actorTableNoopEnd(TransformPosition *point, s32 kind, f32 scale);
-void actorTableNoopTick(TransformPosition *startPosition, TransformPosition *endPosition, s32 tickInterval);
+/* Empty debug-drawing hooks (lines, points, markers); the retail build draws nothing. */
+void debugDrawPoints(TransformPosition *points, TransformPosition *end, s32 count);
+void debugDrawMarker(TransformPosition *point, s32 kind, f32 scale);
+void debugDrawLine(TransformPosition *startPosition, TransformPosition *endPosition, s32 tickInterval);
 
 f32 actorTableStandHeight(s16 actorIndex, s16 standIndex);
-void actorTableNoopReset(void);
+void debugDrawReset(void);
 s32 stageCheckGameOver(void);
 void boardCameraUpdate(void);
 

@@ -2,7 +2,7 @@
 #ifndef INCLUDE_MAIN_PAD_DATA_H
 #define INCLUDE_MAIN_PAD_DATA_H
 
-#include "main/tu007.h"
+#include "main/xgl_pad.h"
 
 extern PadRecord PadData[2];
 

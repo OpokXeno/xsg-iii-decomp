@@ -7,7 +7,7 @@
 int roboOrderStart(int mode);
 int roboOrderGetCounter(void);
 int roboOrderGetCursor(void);
-int roboOrderGetCurrentUnit(void);
+int roboSpecialFlagsGet(void);
 void roboOrderAppend(int slot);
 
 #endif

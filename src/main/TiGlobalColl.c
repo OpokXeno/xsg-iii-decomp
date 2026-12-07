@@ -58,7 +58,7 @@ int tiMRPackageGetNodeMatrix(TiMRPackage *pMRPack, u32 key, Matrix4 nodeMatrix, 
     if (nodePointTable == 0) {
         return isNodeFound;
     }
-    if (nodePointTable->threshold < TI_NODE_INDEXED_THRESHOLD) {
+    if (nodePointTable->version < TI_NODE_INDEXED_THRESHOLD) {
         indexedEntries = nodePointTable->slots;
         if (key >= nodePointTable->count) {
             return isNodeFound;
@@ -131,7 +131,7 @@ int tiMRPackageGetNodePoint(TiMRPackage *pMRPack, u32 key, Vector4 *nodePoint, i
     if (nodePointTable == 0) {
         return 0;
     }
-    if (nodePointTable->threshold < TI_NODE_INDEXED_THRESHOLD) {
+    if (nodePointTable->version < TI_NODE_INDEXED_THRESHOLD) {
         indexedEntries = nodePointTable->slots;
         if (key >= nodePointTable->count) {
             return 0;
@@ -184,9 +184,9 @@ typedef struct TiGlobalCollPlane {
 
 typedef int s32;
 
-extern s32 D_004C9A00[];
+extern s32 gTiGlobalCollState[];
 
-/* The global collision state D_004C9A00 in words: the sphere, plane and cylinder counts at words 0, 1 and 2, the sphere
+/* The global collision state gTiGlobalCollState in words: the sphere, plane and cylinder counts at words 0, 1 and 2, the sphere
  * entries from word 4, the plane entries from word 84 and the cylinder records from word 404 (0x90 bytes each, the
  * transform cells of tiTransformCellBuild are the same records). */
 typedef struct TiGlobalCollState {
@@ -202,8 +202,9 @@ typedef struct TiGlobalCollState {
     } records;                           /* words 404..835 */
 } TiGlobalCollState;
 
-#define TI_GLOBAL_COLL_STATE ((TiGlobalCollState *) D_004C9A00)
+#define TI_GLOBAL_COLL_STATE ((TiGlobalCollState *) gTiGlobalCollState)
 
+/* Resets the sphere, plane and cylinder counts (words 0, 1 and 2) of the global collision state. */
 void tiGlobalCollClearCounters(void) {
     TI_GLOBAL_COLL_STATE->sphereCount = 0;
     TI_GLOBAL_COLL_STATE->planeCount = 0;
@@ -212,14 +213,8 @@ void tiGlobalCollClearCounters(void) {
 
 void assertFailed(const char *message, const char *file, int line);
 TiGlobalCollSet *tiGlobalCollGetHandle(void);
-/* Pushes the body out of every sphere of the collision set (its own sphere entries), then of the global
- * spheres in D_004C9A00: their count is word 0 and the entries start at word 4. */
 void tiGlobalCollPushOutSpheres(TiGlobalCollSet *collisionSet, TiHrcDynamics *dynamicsNode, TiSolverState *solverBody);
-/* Pushes the body out of every plane of the collision set (its own plane entries), then of the global planes:
- * their count is word 1 and the entries start at word 84. */
 void tiGlobalCollPushOutPlanes(TiGlobalCollSet *collisionSet, TiHrcDynamics *dynamicsNode, TiSolverState *solverBody);
-/* Pushes the body out of every cylinder of the collision set (its own cylinder entries), then of the global
- * cylinders: their count is word 2 and the entries start at word 404. */
 void tiGlobalCollPushOutCylinders(TiGlobalCollSet *collisionSet, TiHrcDynamics *dynamicsNode, TiSolverState *solverBody);
 
 /* Pushes the body out of one sphere: inside the sphere the body moves to its surface along the unit direction
@@ -259,6 +254,8 @@ void tiGlobalCollPushOutSphere(TiGlobalCollSphere *sphere, void *unused1, TiSolv
     }
 }
 
+/* Pushes the body out of every sphere of the collision set (its own sphere entries), then of the global
+ * spheres in gTiGlobalCollState: their count is word 0 and the entries start at word 4. */
 void tiGlobalCollPushOutSpheres(TiGlobalCollSet *collisionSet, TiHrcDynamics *dynamicsNode, TiSolverState *solverBody) {
     TiGlobalCollSphere *sphere;
     TiGlobalCollSphere *globalSphereEntries;
@@ -310,6 +307,8 @@ void tiGlobalCollPushOutPlane(TiGlobalCollPlane *plane, void *unused1, TiSolverS
     }
 }
 
+/* Pushes the body out of every plane of the collision set (its own plane entries), then of the global planes:
+ * their count is word 1 and the entries start at word 84. */
 void tiGlobalCollPushOutPlanes(TiGlobalCollSet *collisionSet, TiHrcDynamics *dynamicsNode, TiSolverState *solverBody) {
     TiGlobalCollPlane *plane;
     u32 planeIndex;
@@ -366,6 +365,8 @@ void tiGlobalCollPushOutCylinder(TiGlobalCollCylinder *cylinder, void *unused1, 
     }
 }
 
+/* Pushes the body out of every cylinder of the collision set (its own cylinder entries), then of the global
+ * cylinders: their count is word 2 and the entries start at word 404. */
 void tiGlobalCollPushOutCylinders(TiGlobalCollSet *collisionSet, TiHrcDynamics *dynamicsNode, TiSolverState *solverBody) {
     TiGlobalCollCylinder *cylinder;
     u32 cylinderIndex;
@@ -523,7 +524,7 @@ void tiGlobalCollBuildTables(unsigned char *collisionSet, int sampleMode) {
 
 /* Global collision state read by the asm of this TU: three entry counts at +0x00, +0x04 and +0x08, then the sphere,
  * the cylinder and the transform arrays that the asm walks. The layout is not modeled yet; it is zero at load. */
-s32 D_004C9A00[836] = { 0 };
+s32 gTiGlobalCollState[836] = { 0 };
 
 /* Handle of the global collision set, read by tiGlobalCollGetHandle in src/main/TiDynamicsColl.c. */
 TiGlobalCollSet *tiGlobalCollHandle = 0;

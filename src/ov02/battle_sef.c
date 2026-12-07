@@ -1,9 +1,9 @@
 /*
- * Battle sound-effect (SEF) requests of the battle units and the stat effects. Original TU 11,
+ * Battle effect (SEF, the visual effect system) requests of the battle units and the stat effects; no sound is played here. Original TU 11,
  * 0x00a852d8..0x00a859a0 (12 functions).
  */
 #include "common.h"
-#include "main/tu118.h"
+#include "main/sefEffectRuntime.h"
 #include "main/battle_shared.h"
 #include "ov02/robo.h"
 #include "ov02/item_pool_bonus.h"
@@ -73,7 +73,7 @@ s32 battleAttackCodeFromFlags(s32 attackFlags) {
     return attackCode;
 }
 
-void sefObjectSetStateIdle(SefSpawnRequest *sefRequest);
+void sefRequestInitAttached(SefSpawnRequest *sefRequest);
 
 s32 sefSpawnEffectFromRequest(SefSpawnRequest *sefRequest);
 
@@ -98,12 +98,12 @@ void combatSessionSpawnSef(CombatSession *session)
     if (eventId == 0) {
         return;
     }
-    sefObjectSetStateIdle(&sefRequest);
+    sefRequestInitAttached(&sefRequest);
     unit = attacker->unit;
-    REQUEST_ACTOR(actor) = unit->motionActor;
+    REQUEST_ACTOR(sourceActor) = unit->motionActor;
     sefRequest.unk_18 = unit->stats->motionFlags & 0x300;
     REQUEST_ACTOR(children[0]) = unit->children[0];
-    sefRequest.groupId = (category << SEF_GROUP_SHIFT) | eventId;
+    sefRequest.effectKey = (category << SEF_GROUP_SHIFT) | eventId;
     session->unk_428 = (category << SEF_GROUP_SHIFT) | eventId;
     REQUEST_ACTOR(children[1]) = unit->children[1];
     REQUEST_ACTOR(children[2]) = unit->children[3];
@@ -129,9 +129,9 @@ void combatSessionSpawnSef(CombatSession *session)
 void unitSpawnSef(BattleUnit *battleUnit, s32 category, s32 event) {
     SefSpawnRequest sefRequest;
 
-    sefObjectSetStateIdle(&sefRequest);
-    sefRequest.groupId = (category << SEF_GROUP_SHIFT) | event;
-    REQUEST_ACTOR(actor) = battleUnit->motionActor;
+    sefRequestInitAttached(&sefRequest);
+    sefRequest.effectKey = (category << SEF_GROUP_SHIFT) | event;
+    REQUEST_ACTOR(sourceActor) = battleUnit->motionActor;
     REQUEST_ACTOR(target) = battleUnit->motionActor;
     REQUEST_ACTOR(children[0]) = battleUnit->children[0];
     REQUEST_ACTOR(children[1]) = battleUnit->children[1];

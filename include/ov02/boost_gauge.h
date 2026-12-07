@@ -1,10 +1,10 @@
-/* header_harvest: hand-maintained (the boost gauges of boost_gauge.c, read by tu004, tu005, tu030, tu044, tu053 and data_vpad). */
+/* header_harvest: hand-maintained (the boost gauges of boost_gauge.c, read by the battle files and data_vpad). */
 #ifndef INCLUDE_OV02_BOOST_GAUGE_H
 #define INCLUDE_OV02_BOOST_GAUGE_H
 
 #include "shared.h"
 #include "ov02/robo.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 
 struct BoostGauge {
     signed char maxStock;               /* +0x00 */

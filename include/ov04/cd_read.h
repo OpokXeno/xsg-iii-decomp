@@ -3,7 +3,7 @@
 #define INCLUDE_OV04_CD_READ_H
 
 #include "shared.h"
-#include "main/tu054.h"
+#include "main/xglCdReadQueue.h"
 #include "main/xc_decode.h"
 
 /* One of the four slots of xglCdReadFileTable (cdReadSlotStart / cdReadSlotsUpdate). */
@@ -27,9 +27,7 @@ int xglCdReadQueuedCount(int mode);
 extern const char *gSoundFilePaths[];
 void xglCdReadFileTableClear(void);
 
-/* The state of a finished CD read (src/ov04/cd_read.c). */
-
-/* States of a CD read slot (cdReadSlotsUpdate). */
+/* States of a CD read slot (cdReadSlotsUpdate; the switch also accepts state 4 and does nothing for it). */
 #define CD_READ_STATE_FREE 0
 #define CD_READ_STATE_REQUESTED 1
 #define CD_READ_STATE_IN_PROGRESS 2

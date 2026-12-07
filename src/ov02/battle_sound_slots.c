@@ -5,16 +5,15 @@
 #include "main/sound_driver.h"
 #include "main/battle_shared.h"
 #include "main/xc_decode.h"
-#include "main/tu176.h"
+#include "main/partyRoster.h"
 #include "ov02/battle_unit_equip.h"
-#include "ov02/mons_slot.h"
+#include "ov02/battleMapRecord.h"
 #include "ov02/battle_sound_slots.h"
 #include "ov02/calc_hit.h"
-#include "ov02/tu060.h"
-#include "ov02/boost_gauge.h"
 #include "ov02/unit_tbl.h"
+#include "ov02/boost_gauge.h"
 
-/* Sound driver slots: the primary voice slot, the current sound slot and the event slot. */
+/* Sound driver slots of the battle: the primary stream slot, the current action slot and the map's event slot. */
 #define SOUND_SLOT_COUNT 8
 #define SOUND_SLOT_PRIMARY 1
 #define SOUND_SLOT_CURRENT 6
@@ -49,11 +48,11 @@ static s32 gSoundLoadState;
 extern SoundSlotEntry gSoundHandleSlots[];
 extern s32 gCurrentSoundId;
 static s32 gSoundAlternateToggle;
-int soundStopChannel(s32 soundId);
+int soundBankSlotRelease(s32 soundId);
 
 /* .rodata: the sound name strings of this file, in address order. */
 const char gSoundNameBatVoicePrefix[16] = "bat_voice\\";
-const char gSoundNameKindAllen[8] = "allen";
+const char gSoundNameKeyAllen[8] = "allen";
 const char gSoundNameKeyCanan[8] = "canan";
 const char gSoundNameKeyMiyuki[8] = "miyuki";
 const char gSoundNameKeyJr[8] = "jr";
@@ -88,7 +87,7 @@ void soundSlotTableClear(void) {
     memset(&gSoundSlotHandles, 0, sizeof(gSoundSlotHandles));
 }
 
-void soundSongSelect(int value);
+void soundLayoutModeSelect(int value);
 /* Resets the sound slots: handles 3 to 7 are cleared, handles 0 to 2 are kept while the roster entry still matches, then the driver is initialised and song 1 is selected. */
 void soundSlotSystemReset(void)
 {
@@ -103,7 +102,7 @@ void soundSlotSystemReset(void)
         }
     }
     soundSlotSystemInit();
-    soundSongSelect(1);
+    soundLayoutModeSelect(1);
 }
 
 /* Returns the slot already holding unitKey, or claims a free slot of its group (keys below BATTLE_UNIT_COUNT use slots 0 to 2, the others 3 to 5); -1 when none is free. */
@@ -187,8 +186,8 @@ s32 soundSlotLoadNext(void) {
 
 s32 seBankBusy();
 
-/* Nonzero when the bank of the last loaded slot has finished playing. */
-s32 soundSlotCurrentIdle(void) {
+/* Nonzero when the bank of the last loaded slot is no longer busy, that is when its load has ended. */
+s32 soundSlotCurrentBankReady(void) {
     return seBankBusy(gSoundDriverState.slots[gCurrentSoundSlot - 1].id) == 0;
 }
 
@@ -205,7 +204,7 @@ s32 soundSlotLoadUpdate(void) {
         }
         break;
     case SOUND_LOAD_WAIT:
-        if (soundSlotCurrentIdle() != 0) {
+        if (soundSlotCurrentBankReady() != 0) {
             gSoundLoadState = SOUND_LOAD_START;
         }
         break;
@@ -232,7 +231,7 @@ void unitSoundSlotRelease(BattleUnit *battleUnit) {
     s32 soundSlot;
 
     soundSlot = battleUnit->stats->soundSlot;
-    soundStopChannel(gSoundHandleSlots[soundSlot].id);
+    soundBankSlotRelease(gSoundHandleSlots[soundSlot].id);
     soundSlotHandleClear(soundSlot);
 }
 
@@ -247,7 +246,7 @@ void soundSlotStateSet(void *currentBank) {
 /* Stops the current voice and the current sound id. */
 void soundSlotReleaseCurrent(void) {
     soundSlotVoiceStop(SOUND_SLOT_CURRENT, 1);
-    soundStopChannel(gCurrentSoundId);
+    soundBankSlotRelease(gCurrentSoundId);
 }
 
 /* Stores a bank in the event slot and marks that slot as loaded. */
@@ -267,7 +266,7 @@ void soundSlotStopEvent(void) {
     eventHandle = handleTable + SOUND_SLOT_EVENT;
     if (*eventHandle != 0) {
         soundSlotVoiceStop(SOUND_SLOT_EVENT, 1);
-        soundStopChannel(gSoundHandleSlots[SOUND_SLOT_EVENT].id);
+        soundBankSlotRelease(gSoundHandleSlots[SOUND_SLOT_EVENT].id);
         *eventHandle = 0;
     }
 }
@@ -348,6 +347,8 @@ static char gSoundNameBuffer[64];
 char *strcpy(char *dst, const char *src);
 char *strcat(char *dst, const char *src);
 /* Builds the sound name of a unit and sound kind into gSoundNameBuffer; null for an out-of-range key or kind.
+ * The key table holds ten pointers (keys 0 to 9); key 10 ("allen") reads the next object in memory, which is the first entry of the
+ * kind table, so entry 0 of the kind table is the name of key 10 and is never used as a kind.
  * kept: the table sizes 10 and 14 and the roll thresholds 51 and 81 have no proven names. */
 char *unitSoundNameGet(BattleUnit *battleUnit, int soundKind)
 {
@@ -466,7 +467,7 @@ void unitSoundPlayNamed(BattleUnit *battleUnit, CombatCommand *command) {
     }
 }
 
-/* .data: the initialized data of this file, in address order. */
+/* .data: the initialized data of this file, in address order. The first entry of gSoundNameKindTable is the name of key 10 (allen), read through the key table. */
 SoundSlotEntry gSoundHandleSlots[] = {
     { 4, 96 },
     { 5, 120 },
@@ -492,7 +493,7 @@ const char *gSoundNameKeyTable[] = {
     gSoundNameKeyCanan,
 };
 const char *gSoundNameKindTable[] = {
-    gSoundNameKindAllen,
+    gSoundNameKeyAllen,
     gSoundNameKindBst,
     gSoundNameKindBed,
     gSoundNameKindEtl1,

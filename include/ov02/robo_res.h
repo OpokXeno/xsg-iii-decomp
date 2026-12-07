@@ -9,8 +9,8 @@
 /* The name string of the battle key, as batUnitNameGet returns it. */
 char *battleKeyNameGet(int battleKey);
 char *stringTableEntryGet(s32 stringIndex);
-/* Starts loading the result data (the payload section handed to battleActorFinishEntry). */
-void battleResultActivate(void *resultData);
+/* Starts loading the extended (special-move) effect resource (the payload section handed to battleActorFinishEntry). */
+void roboExtEffectLoad(void *resultData);
 int RgDispModelFindByName(const char *name);
 
 #endif

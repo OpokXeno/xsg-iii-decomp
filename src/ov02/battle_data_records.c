@@ -8,9 +8,9 @@
 #include "ov02/battle_data_records.h"
 #include "main/battle_shared.h"
 
-/* Section ids of battleDataSectionTable, one per table: the id names the record type the accessor returns. */
+/* Section ids of battleDataSectionTable, one per table; the accessors return the record type of that section. */
 #define SECTION_RECORD14 0x10
-#define SECTION_ROBO_KEYS 0x14          /* s16 keys of the E.S. units, 0xE bytes each */
+#define SECTION_UNIT_COMMANDS 0x14          /* s16 keys of the E.S. units, 0xE bytes each */
 #define SECTION_DROP 0x58
 #define SECTION_FORM 0x5C
 #define SECTION_WORD 0x60
@@ -20,12 +20,12 @@
 
 /* Record strides of the tables above (the struct sizes of ov02/battle_data_records.h where they match). */
 #define COMMAND_RECORD_SIZE 0x20
-#define ROBO_KEY_SIZE 0x0E
+#define UNIT_COMMAND_LIST_SIZE 0x0E
 #define POOL_ENTRY_SIZE 0x14
-#define TEMPLATE_ENTRY_SIZE 0x1C
-#define PROFILE_ENTRY_SIZE 0x18
+#define WEAPON_ENTRY_SIZE 0x1C
+#define ARMOR_ENTRY_SIZE 0x18
 #define EQUIP_ENTRY_SIZE 0x14
-#define MOTION_ENTRY_SIZE 0x18
+#define ES_DISK_ENTRY_SIZE 0x18
 #define FORM_ENTRY_SIZE 0x2C
 #define DROP_RECORD_SIZE 0x14
 #define GROUP_ENTRY_SIZE 0x14
@@ -37,14 +37,14 @@
 #define SMALL_BLOCK_ENTRY_COUNT 0x40
 
 /* Kinds of battleEntryByteByKind: the table each entryKind reads. */
-#define ENTRY_KIND_BATTLE_SLOT 1
-#define ENTRY_KIND_TEMPLATE 2
-#define ENTRY_KIND_PROFILE 3
-#define ENTRY_KIND_TARGET 4
-#define ENTRY_KIND_DEF 5
-#define ENTRY_KIND_SEQUENCE 6
-#define ENTRY_KIND_EFFECT 7
-#define ENTRY_KIND_MOTION 8
+#define ENTRY_KIND_ITEM 1
+#define ENTRY_KIND_WEAPON 2
+#define ENTRY_KIND_ARMOR 3
+#define ENTRY_KIND_ACCESSORY 4
+#define ENTRY_KIND_ES_FRAME 5
+#define ENTRY_KIND_ES_GENERATOR 6
+#define ENTRY_KIND_ES_CPU 7
+#define ENTRY_KIND_ES_DISK 8
 #define ENTRY_KIND_SMALL_BLOCK 9
 
 /* The section table of the overlay: the offset of each section is stored at 0x4CC8C0 (data, not a symbol). */
@@ -92,24 +92,24 @@ BattleStats *batUnitRecordGet(s32 entryNumber)
     return (BattleStats *) (battleDataSectionGet(section) + index * UNIT_STATS_SIZE);
 }
 
-/* The 0x14-byte record of an entry of the record-14 table. */
-u8 *battleRecord14Get(s32 entryNumber) {
+/* The starting equipment record (0x14 bytes) of a party unit. */
+u8 *battleStartEquipmentGet(s32 entryNumber) {
     if (entryNumber >= BATTLE_UNIT_COUNT) {
         return 0;
     }
     return battleDataSectionGet(SECTION_RECORD14) + ((entryNumber - 1) * 0x14);
 }
 
-/* The robo key of an E.S. unit (s16 array of 7 keys per entry). */
-s16 *roboKeyTableGet(s32 entryNumber) {
+/* The command list of a unit of any kind: 7 s16 command numbers per entry (section 0x14). */
+s16 *unitCommandListGet(s32 entryNumber) {
     if (entryNumber == 0) {
         return 0;
     }
-    return (s16 *) (battleDataSectionGet(SECTION_ROBO_KEYS) + ((entryNumber - 1) * ROBO_KEY_SIZE));
+    return (s16 *) (battleDataSectionGet(SECTION_UNIT_COMMANDS) + ((entryNumber - 1) * UNIT_COMMAND_LIST_SIZE));
 }
 
 /* The command record of an entry: the low table holds entries 1..98, the high table the rest from 0x63 on. */
-CombatCommand *battleChunkedEntryGet(s32 entryNumber)
+CombatCommand *battleCommandEntryGet(s32 entryNumber)
 {
     s32 sectionOffset;
     s32 entryWithinSection;
@@ -131,36 +131,36 @@ CombatCommand *battleChunkedEntryGet(s32 entryNumber)
     return (CombatCommand *) (battleDataSectionGet(sectionOffset) + (entryWithinSection << 5));
 }
 
-/* The item record of an entry of the item table. */
-CombatCommand *battleItemEntryGet(s32 entryNumber) {
+/* The Arts record of an entry of the Arts table (section 0x24). */
+CombatCommand *battleArtsEntryGet(s32 entryNumber) {
     if (entryNumber == 0) {
         return 0;
     }
-    return (CombatCommand *) battleDataSectionGet(SECTION_ITEM) + (entryNumber - 1);
+    return (CombatCommand *) battleDataSectionGet(SECTION_ARTS) + (entryNumber - 1);
 }
 
-/* The slot record of an entry; the table is read one record back, as the original does. */
-CombatCommand *battleSlotEntryGet(s32 entryNumber) {
+/* The Ether record of an entry (section 0x20); the table is read one record back, as the original does. */
+CombatCommand *battleEtherEntryGet(s32 entryNumber) {
     if (entryNumber == 0) {
         return 0;
     }
-    return (CombatCommand *) ((battleDataSectionGet(SECTION_SLOT) + (entryNumber << 5)) - COMMAND_RECORD_SIZE);
+    return (CombatCommand *) ((battleDataSectionGet(SECTION_ETHER) + (entryNumber << 5)) - COMMAND_RECORD_SIZE);
 }
 
-/* The action record of an entry of the action table. */
-CombatCommand *battleActionEntryGet(s32 entryNumber) {
+/* The special move record of an entry (section 0x28). */
+CombatCommand *battleSpecialEntryGet(s32 entryNumber) {
     if (entryNumber == 0) {
         return 0;
     }
-    return (CombatCommand *) battleDataSectionGet(SECTION_ACTION) + (entryNumber - 1);
+    return (CombatCommand *) battleDataSectionGet(SECTION_SPECIAL) + (entryNumber - 1);
 }
 
-/* The battle slot record of an entry. */
-CombatCommand *battleSlotGet(s32 entryNumber) {
+/* The item record of an entry (section 0x2C). */
+CombatCommand *battleItemRecordGet(s32 entryNumber) {
     if (entryNumber == 0) {
         return 0;
     }
-    return (CombatCommand *) battleDataSectionGet(SECTION_BATTLE_SLOT) + (entryNumber - 1);
+    return (CombatCommand *) battleDataSectionGet(SECTION_BATTLE_ITEM) + (entryNumber - 1);
 }
 
 /* The StatRowRecord of an entry of pair pairSet 0 or 1 (pairSet 1 uses the second table). */
@@ -172,72 +172,72 @@ StatRowRecord *battlePairEntryGet(s32 pairSet, s32 entryNumber)
     return (StatRowRecord *) (battleDataSectionGet(pairSet == 1 ? SECTION_PAIR_B : SECTION_PAIR_A) + entryNumber * STAT_ROW_SIZE);
 }
 
-/* The pool entry of an entry number. */
-ItemPoolEntry *battlePoolEntryGet(s32 entryNumber) {
+/* The skill (passive ability) record of an entry number. */
+ItemPoolEntry *battleSkillEntryGet(s32 entryNumber) {
     if (entryNumber == 0) {
         return 0;
     }
     return (ItemPoolEntry *) (battleDataSectionGet(SECTION_POOL) + ((entryNumber - 1) * POOL_ENTRY_SIZE));
 }
 
-/* The target record of an entry of the target table. */
-EquipRecord *battleTargetEntryGet(s32 entryNumber) {
+/* The accessory record of an entry (section 0x3C). */
+EquipRecord *battleAccessoryEntryGet(s32 entryNumber) {
     if (entryNumber == 0) {
         return 0;
     }
-    return (EquipRecord *) (battleDataSectionGet(SECTION_TARGET) + ((entryNumber - 1) * EQUIP_ENTRY_SIZE));
+    return (EquipRecord *) (battleDataSectionGet(SECTION_ACCESSORY) + ((entryNumber - 1) * EQUIP_ENTRY_SIZE));
 }
 
-/* The template record of an entry (0x1C-byte records). */
-EquipRecord *battleTemplateEntryGet(s32 entryNumber) {
+/* The weapon record of an entry (section 0x40, 0x1C-byte records). */
+EquipRecord *battleWeaponEntryGet(s32 entryNumber) {
     if (entryNumber == 0) {
         return 0;
     }
-    return (EquipRecord *) (battleDataSectionGet(SECTION_TEMPLATE) + ((entryNumber - 1) * TEMPLATE_ENTRY_SIZE));
+    return (EquipRecord *) (battleDataSectionGet(SECTION_WEAPON) + ((entryNumber - 1) * WEAPON_ENTRY_SIZE));
 }
 
-/* The profile record of an entry (0x18-byte records). */
-EquipRecord *battleProfileEntryGet(s32 entryNumber) {
+/* The armor record of an entry (section 0x44, 0x18-byte records). */
+EquipRecord *battleArmorEntryGet(s32 entryNumber) {
     if (entryNumber == 0) {
         return 0;
     }
-    return (EquipRecord *) (battleDataSectionGet(SECTION_PROFILE) + ((entryNumber - 1) * PROFILE_ENTRY_SIZE));
+    return (EquipRecord *) (battleDataSectionGet(SECTION_ARMOR) + ((entryNumber - 1) * ARMOR_ENTRY_SIZE));
 }
 
-/* The def record of an entry. */
-EquipRecord *battleDefEntryGet(s32 entryNumber) {
+/* The E.S. frame record of an entry (section 0x48). */
+EquipRecord *battleEsFrameEntryGet(s32 entryNumber) {
     if (entryNumber == 0) {
         return 0;
     }
-    return (EquipRecord *) (battleDataSectionGet(SECTION_DEF) + ((entryNumber - 1) * EQUIP_ENTRY_SIZE));
+    return (EquipRecord *) (battleDataSectionGet(SECTION_ES_FRAME) + ((entryNumber - 1) * EQUIP_ENTRY_SIZE));
 }
 
-/* The sequence record of an entry. */
-EquipRecord *battleSequenceEntryGet(s32 entryNumber) {
+/* The E.S. generator record of an entry (section 0x4C). */
+EquipRecord *battleEsGeneratorEntryGet(s32 entryNumber) {
     if (entryNumber == 0) {
         return 0;
     }
-    return (EquipRecord *) (battleDataSectionGet(SECTION_SEQUENCE) + ((entryNumber - 1) * EQUIP_ENTRY_SIZE));
+    return (EquipRecord *) (battleDataSectionGet(SECTION_ES_GENERATOR) + ((entryNumber - 1) * EQUIP_ENTRY_SIZE));
 }
 
-/* The effect record of an entry. */
-EquipRecord *battleEffectEntryGet(s32 entryNumber) {
+/* The E.S. CPU record of an entry (section 0x50). */
+EquipRecord *battleEsCpuEntryGet(s32 entryNumber) {
     if (entryNumber == 0) {
         return 0;
     }
-    return (EquipRecord *) (battleDataSectionGet(SECTION_EFFECT) + ((entryNumber - 1) * EQUIP_ENTRY_SIZE));
+    return (EquipRecord *) (battleDataSectionGet(SECTION_ES_CPU) + ((entryNumber - 1) * EQUIP_ENTRY_SIZE));
 }
 
-/* The motion record of an entry (0x18-byte records). */
-EquipRecord *battleMotionEntryGet(s32 entryNumber) {
+/* The E.S. disk record of an entry (section 0x54, 0x18-byte records). */
+EquipRecord *battleEsDiskEntryGet(s32 entryNumber) {
     if (entryNumber == 0) {
         return 0;
     }
-    return (EquipRecord *) (battleDataSectionGet(SECTION_MOTION) + ((entryNumber - 1) * MOTION_ENTRY_SIZE));
+    return (EquipRecord *) (battleDataSectionGet(SECTION_ES_DISK) + ((entryNumber - 1) * ES_DISK_ENTRY_SIZE));
 }
 
-/* The word of an entry of the word table (4 bytes each). */
-u8 *battleWordEntryGet(s32 entryNumber) {
+/* The experience needed for a level (4-byte words, one per level). */
+u8 *battleExpNeededGet(s32 entryNumber) {
     if (entryNumber == 0) {
         return 0;
     }
@@ -245,7 +245,7 @@ u8 *battleWordEntryGet(s32 entryNumber) {
 }
 
 /* The growth record of a party form. */
-PartyGrowthEntry *battleFormEntryGet(s32 entryNumber) {
+PartyGrowthEntry *battleGrowthEntryGet(s32 entryNumber) {
     if (entryNumber == 0) {
         return 0;
     }
@@ -260,16 +260,16 @@ DropRecord *battleDropRecordGet(s32 entryNumber) {
     return (DropRecord *) battleDataSectionGet(SECTION_DROP) + (entryNumber - BATTLE_UNIT_COUNT);
 }
 
-/* The group of an entry: what a party member learns. */
-LearnGroup *battleGroupEntryGet(s32 entryNumber) {
+/* The record of a level: what each party member learns at it. */
+LearnGroup *battleLevelLearnEntryGet(s32 entryNumber) {
     if (entryNumber == 0) {
         return 0;
     }
     return (LearnGroup *) (battleDataSectionGet(SECTION_GROUP) + ((entryNumber - 1) * GROUP_ENTRY_SIZE));
 }
 
-/* The s16 of an entry; only unit entries from BATTLE_UNIT_COUNT on have one. */
-s16 *battleShortEntryGet(s32 entryNumber) {
+/* The behaviour flags (s16) of an enemy; only unit entries from BATTLE_UNIT_COUNT on have one. */
+s16 *battleEnemyFlagsGet(s32 entryNumber) {
     if (entryNumber < BATTLE_UNIT_COUNT) {
         return 0;
     }
@@ -277,7 +277,7 @@ s16 *battleShortEntryGet(s32 entryNumber) {
 }
 
 /* The enemy formation of an entry (1..BLOCK_ENTRY_COUNT). */
-BlockEntry *battleBlockEntryGet(s32 entryNumber) {
+BlockEntry *battleFormationEntryGet(s32 entryNumber) {
     u32 zeroBasedEntry;
 
     zeroBasedEntry = entryNumber - 1;
@@ -287,8 +287,8 @@ BlockEntry *battleBlockEntryGet(s32 entryNumber) {
     return (BlockEntry *) (battleDataSectionGet(SECTION_BLOCK) + ((entryNumber - 1) * BLOCK_ENTRY_SIZE));
 }
 
-/* The small formation of an entry (1..SMALL_BLOCK_ENTRY_COUNT). */
-u8 *battleSmallBlockEntryGet(s32 entryNumber) {
+/* The key item record of an entry (1..SMALL_BLOCK_ENTRY_COUNT). */
+u8 *battleKeyItemEntryGet(s32 entryNumber) {
     u32 zeroBasedEntry;
 
     zeroBasedEntry = entryNumber - 1;
@@ -304,32 +304,32 @@ s32 battleEntryByteByKind(s32 entryKind, s32 entryNumber)
     s32 entryByte;
 
     switch (entryKind) {
-    case ENTRY_KIND_BATTLE_SLOT:
-        entryByte = (s8) battleSlotGet(entryNumber)->templateId;
+    case ENTRY_KIND_ITEM:
+        entryByte = (s8) battleItemRecordGet(entryNumber)->templateId;
         break;
-    case ENTRY_KIND_TEMPLATE:
-        entryByte = battleTemplateEntryGet(entryNumber)->unk_0E;
+    case ENTRY_KIND_WEAPON:
+        entryByte = battleWeaponEntryGet(entryNumber)->unk_0E;
         break;
-    case ENTRY_KIND_PROFILE:
-        entryByte = battleProfileEntryGet(entryNumber)->unk_0E;
+    case ENTRY_KIND_ARMOR:
+        entryByte = battleArmorEntryGet(entryNumber)->unk_0E;
         break;
-    case ENTRY_KIND_TARGET:
-        entryByte = battleTargetEntryGet(entryNumber)->unk_0E;
+    case ENTRY_KIND_ACCESSORY:
+        entryByte = battleAccessoryEntryGet(entryNumber)->unk_0E;
         break;
-    case ENTRY_KIND_DEF:
-        entryByte = battleDefEntryGet(entryNumber)->unk_0E;
+    case ENTRY_KIND_ES_FRAME:
+        entryByte = battleEsFrameEntryGet(entryNumber)->unk_0E;
         break;
-    case ENTRY_KIND_SEQUENCE:
-        entryByte = battleSequenceEntryGet(entryNumber)->unk_0E;
+    case ENTRY_KIND_ES_GENERATOR:
+        entryByte = battleEsGeneratorEntryGet(entryNumber)->unk_0E;
         break;
-    case ENTRY_KIND_EFFECT:
-        entryByte = battleEffectEntryGet(entryNumber)->unk_0E;
+    case ENTRY_KIND_ES_CPU:
+        entryByte = battleEsCpuEntryGet(entryNumber)->unk_0E;
         break;
-    case ENTRY_KIND_MOTION:
-        entryByte = battleMotionEntryGet(entryNumber)->unk_0E;
+    case ENTRY_KIND_ES_DISK:
+        entryByte = battleEsDiskEntryGet(entryNumber)->unk_0E;
         break;
     case ENTRY_KIND_SMALL_BLOCK:
-        entryByte = *(s8 *) (battleSmallBlockEntryGet(entryNumber) + 4);
+        entryByte = *(s8 *) (battleKeyItemEntryGet(entryNumber) + 4);
         break;
     default:
         entryByte = 0;

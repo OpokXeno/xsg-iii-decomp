@@ -30,11 +30,11 @@ RoboBattleState *roboBattleStateBlockGet(void);
 int roboBattleUnitSlot(struct BattleActor *actor);
 int roboCurrentIsPlayer(struct BattleActor *actor);
 int roboCurrentIsEnemy(struct BattleActor *actor);
-void roboBattleRoundStart(void);
+void roboBattleStart(void);
 /* Brings the reserve actor into the battle if it is flagged for it. */
 void roboBattleReserveReplace(struct BattleActor *actor);
 
-s32 roboFlagGet(void);
+s32 roboBattleFrameCountGet(void);
 s32 roboSerialGet(void);
 
 #endif /* INCLUDE_OV02_ROBO_BATTLE_H */

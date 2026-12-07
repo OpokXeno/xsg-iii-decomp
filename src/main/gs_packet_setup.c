@@ -96,12 +96,12 @@ int rgDispModelHasFlag100(void) {
 
 typedef struct SRenderPages {
     unsigned char unmodeled_00[0x0e];
-    unsigned short flip_base;           /* +0x18 of sRender */
+    unsigned short workBufferBase;      /* sRender+0x18: the work page (gRenderStateBlock.work_buffer_base) */
     unsigned short unmodeled_10;
-    unsigned short secondFrameBase;         /* +0x1C */
+    unsigned short textureBase;         /* sRender+0x1C: the texture page (gRenderStateBlock.texture_base) */
     unsigned short unmodeled_14;
-    unsigned short display_buffer_base; /* +0x20 */
-    unsigned short draw_buffer_base;    /* +0x22 */
+    unsigned short display_buffer_base; /* sRender+0x20: the page the packet being built draws into */
+    unsigned short flipBase;            /* sRender+0x22: the page that holds the previous picture (gRenderStateBlock.flip_base) */
 } SRenderPages;
 
 typedef struct SRenderState {
@@ -109,34 +109,36 @@ typedef struct SRenderState {
     SRenderPages pages;                 /* +0x0A */
 } SRenderState;
 
-static unsigned char D_0055A850[8];
+static unsigned char sLetterboxFade[8];
 
-void gsFlagBlockAClear(void) {
-    memset(D_0055A850, 0, 8);
+/* Clears the 8-byte letterbox fade control (the block gLetterboxFade views). */
+void gsLetterboxFadeClear(void) {
+    memset(sLetterboxFade, 0, 8);
 }
 
-void gsFlagBlockASet(s32 enabled) {
-    D_0055A850[0] = enabled;
+/* Stores enabled as the fadeIn flag of the letterbox fade. */
+void gsLetterboxFadeSet(s32 enabled) {
+    sLetterboxFade[0] = enabled;
 }
 
-typedef struct FadeFlagBlock {
+typedef struct FadeControl {
     signed char fadeIn; /* +0 */
     float fade;       /* +4 */
-} FadeFlagBlock;
+} FadeControl;
 
 void xglPacketScratchBegin(void);
 void xglPacketScratchFlush(void);
 u64 gsMakeFrame(int framePage, int unusedFlag);
 float sinf(float angle);
 
-/* Fade block A (D_0055A850) as a typed view: the fadeIn flag and the fade amount that gsFadeBandDrawA steps. */
-#define gFadeBlockA (*(FadeFlagBlock *) D_0055A850)
+/* The letterbox fade control (sLetterboxFade) as a typed view: the fadeIn flag and the fade amount that gsLetterboxFadeDraw steps. */
+#define gLetterboxFade (*(FadeControl *) sLetterboxFade)
 
 /*
- * Steps the fade of block A (up by 0.1 per call while fadeIn is set, down otherwise, held in 0..1) and, while the
- * fade is not zero, adds the fade band to the scratchpad batch and flushes it.
+ * Steps the letterbox fade (up by 0.1 per call while fadeIn is set, down otherwise, held in 0..1) and, while the
+ * fade is not zero, adds the two black bands at the top and bottom of the screen to the scratchpad batch and flushes it.
  */
-void gsFadeBandDrawA(void) {
+void gsLetterboxFadeDraw(void) {
     int bandOffset;
     int topRowY;
     int bottomBandOffset;
@@ -145,22 +147,22 @@ void gsFadeBandDrawA(void) {
     long long rightVertexLow;
     long long bottomRowCoords;
 
-    if (gFadeBlockA.fadeIn != 0) {
-        if (gFadeBlockA.fade < 1.0f) {
-            gFadeBlockA.fade = gFadeBlockA.fade + 0.1f;
-            if (gFadeBlockA.fade >= 1.0f) {
-                gFadeBlockA.fade = 1.0f;
+    if (gLetterboxFade.fadeIn != 0) {
+        if (gLetterboxFade.fade < 1.0f) {
+            gLetterboxFade.fade = gLetterboxFade.fade + 0.1f;
+            if (gLetterboxFade.fade >= 1.0f) {
+                gLetterboxFade.fade = 1.0f;
             }
         }
     } else {
-        if (gFadeBlockA.fade > 0.0f) {
-            gFadeBlockA.fade = gFadeBlockA.fade - 0.1f;
-            if (gFadeBlockA.fade <= 0.0f) {
-                gFadeBlockA.fade = 0.0f;
+        if (gLetterboxFade.fade > 0.0f) {
+            gLetterboxFade.fade = gLetterboxFade.fade - 0.1f;
+            if (gLetterboxFade.fade <= 0.0f) {
+                gLetterboxFade.fade = 0.0f;
             }
         }
     }
-    if (gFadeBlockA.fade == 0.0f) {
+    if (gLetterboxFade.fade == 0.0f) {
         return;
     }
     xglPacketScratchBegin();
@@ -169,7 +171,7 @@ void gsFadeBandDrawA(void) {
     xglPacketScratchAddQuad(GS_PRIM, 76);
     xglPacketScratchAddQuad(GS_ALPHA_1, 68);
     xglPacketScratchAddQuad(GS_FRAME_1, ((u64 (*)(int framePage)) gsMakeFrame)(0));
-    bandOffset = (int) (sinf(gFadeBlockA.fade * 1.57f) * 30.0f);
+    bandOffset = (int) (sinf(gLetterboxFade.fade * 1.57f) * 30.0f);
     xglPacketScratchAddQuad(GS_RGBAQ, 0x80000000LL);
     xglPacketScratchAddQuad(GS_XYZ3, ((long long) -1 << 32) | ((long long) 0x7200 << 16) | 0x7000);
     topRowY = bandOffset - 5;
@@ -199,79 +201,81 @@ void gsFadeBandDrawA(void) {
     xglPacketScratchFlush();
 }
 
-static unsigned char D_0055A858[8];
+static unsigned char sMenuDimFade[8];
 
-void gsFlagBlockBClear(void) {
-    memset(D_0055A858, 0, 8);
+/* Clears the 8-byte menu dim fade control (the block gMenuDimFade views). */
+void gsMenuDimFadeClear(void) {
+    memset(sMenuDimFade, 0, 8);
 }
 
-void gsFlagBlockBSet(s32 enabled) {
-    D_0055A858[0] = enabled;
+/* Stores enabled as the fadeIn flag of the menu dim fade. */
+void gsMenuDimFadeSet(s32 enabled) {
+    sMenuDimFade[0] = enabled;
 }
 
 void xglPacketScratchGetBatch(GsAdPair **quadsOut, s32 **batchQuadCountOut);
-void movieFrameSetFade(s32 scratchQuads, s32 scratchQuadsUsed, float fadeAmount);
+void fadeLayerAppend(s32 scratchQuads, s32 scratchQuadsUsed, float fadeAmount);
 
-/* Fade block B (D_0055A858) as a typed view: the fadeIn flag and the fade amount that gsFadeOverlayDrawB steps. */
-#define gFadeBlockB (*(FadeFlagBlock *) D_0055A858)
+/* The menu dim fade control (sMenuDimFade) as a typed view: the fadeIn flag and the fade amount that gsMenuDimFadeDraw steps. */
+#define gMenuDimFade (*(FadeControl *) sMenuDimFade)
 
 /*
- * Steps the fade of block B the same way, and while it is not zero adds the frame page 0 and the fade to the
- * batch through movieFrameSetFade.
+ * Steps the menu dim fade the same way, and while it is not zero adds the frame page 0 and the fade to the
+ * batch through fadeLayerAppend (which only appends a fade template to the batch).
  */
-void gsFadeOverlayDrawB(void) {
+void gsMenuDimFadeDraw(void) {
     GsAdPair *scratchQuads;
     s32 *scratchQuadsUsed;
 
-    if (gFadeBlockB.fadeIn != 0) {
-        if (gFadeBlockB.fade < 1.0f) {
-            gFadeBlockB.fade = gFadeBlockB.fade + 0.1f;
-            if (gFadeBlockB.fade >= 1.0f) {
-                gFadeBlockB.fade = 1.0f;
+    if (gMenuDimFade.fadeIn != 0) {
+        if (gMenuDimFade.fade < 1.0f) {
+            gMenuDimFade.fade = gMenuDimFade.fade + 0.1f;
+            if (gMenuDimFade.fade >= 1.0f) {
+                gMenuDimFade.fade = 1.0f;
             }
         }
     } else {
-        if (gFadeBlockB.fade > 0.0f) {
-            gFadeBlockB.fade = gFadeBlockB.fade - 0.1f;
-            if (gFadeBlockB.fade <= 0.0f) {
-                gFadeBlockB.fade = 0.0f;
+        if (gMenuDimFade.fade > 0.0f) {
+            gMenuDimFade.fade = gMenuDimFade.fade - 0.1f;
+            if (gMenuDimFade.fade <= 0.0f) {
+                gMenuDimFade.fade = 0.0f;
             }
         }
     }
-    if (gFadeBlockB.fade == 0.0f) {
+    if (gMenuDimFade.fade == 0.0f) {
         return;
     }
     xglPacketScratchBegin();
     xglPacketScratchGetBatch(&scratchQuads, &scratchQuadsUsed);
     xglPacketScratchAddQuad(GS_FRAME_1, ((u64 (*)(int framePage)) gsMakeFrame)(0));
-    movieFrameSetFade((s32) scratchQuads, (s32) scratchQuadsUsed, gFadeBlockB.fade);
+    fadeLayerAppend((s32) scratchQuads, (s32) scratchQuadsUsed, gMenuDimFade.fade);
     xglPacketScratchFlush();
 }
 
 /* The render page bases of sRender (0x004C8386, owned outside this TU): only the halfwords this TU reads are modeled.
- * The layout is the X3 one (flip +0x18, second +0x1C), which the X2 copies of the struct do not use. */
+ * The layout is the X3 one (work page +0x18, texture page +0x1C, which the X2 copies of the struct do not use); sRender lies 10 bytes before gRenderStateBlock. */
 extern SRenderState sRender;
 
-/* GS TEX0 of a 512x512 PSMCT32 frame page (TBW 8, TW and TH 9): framePage 0 is the display page with CBP set to
- * secondFrameBase, framePage 1 the draw page, framePage 2 the flip page; tex_cc goes to TCC, TFX stays 0. */
+/* GS TEX0 of a 512x512 PSMCT32 frame page (TBW 8, TW and TH 9): framePage 0 is the page the packet draws into with CBP set to
+ * the texture page, framePage 1 the flip page (the previous picture), framePage 2 the work page; tex_cc goes to TCC, TFX stays 0. */
 u64 gsFramePageTexture(int framePage, int tex_cc)
 {
     switch (framePage) {
     case 0: {
         SRenderPages *pages = &sRender.pages;
 
-        return GS_SET_TEX0(pages->display_buffer_base << 5, 8, GS_PSMCT32, 9, 9, tex_cc, 0, pages->secondFrameBase, 0, 0, 0, 0);
+        return GS_SET_TEX0(pages->display_buffer_base << 5, 8, GS_PSMCT32, 9, 9, tex_cc, 0, pages->textureBase, 0, 0, 0, 0);
     }
     case 1:
-        return GS_SET_TEX0(sRender.pages.draw_buffer_base << 5, 8, GS_PSMCT32, 9, 9, tex_cc, 0, 0, 0, 0, 0, 0);
+        return GS_SET_TEX0(sRender.pages.flipBase << 5, 8, GS_PSMCT32, 9, 9, tex_cc, 0, 0, 0, 0, 0, 0);
     case 2:
-        return GS_SET_TEX0(sRender.pages.flip_base << 5, 8, GS_PSMCT32, 9, 9, tex_cc, 0, 0, 0, 0, 0, 0);
+        return GS_SET_TEX0(sRender.pages.workBufferBase << 5, 8, GS_PSMCT32, 9, 9, tex_cc, 0, 0, 0, 0, 0, 0);
     default:
         return 0;
     }
 }
 
-/* GS FRAME register value of a 512-pixel-wide (FBW 8) frame page: framePage 0 the display page, 1 the draw page, 2 the flip
+/* GS FRAME register value of a 512-pixel-wide (FBW 8) frame page: framePage 0 the page the packet draws into, 1 the flip page (the previous picture), 2 the work
  * page; unusedFlag is not read. */
 u64 gsMakeFrame(int framePage, int unusedFlag)
 {
@@ -279,9 +283,9 @@ u64 gsMakeFrame(int framePage, int unusedFlag)
     case 0:
         return sRender.pages.display_buffer_base | 0x80000;
     case 1:
-        return sRender.pages.draw_buffer_base | 0x80000;
+        return sRender.pages.flipBase | 0x80000;
     case 2:
-        return sRender.pages.flip_base | 0x80000;
+        return sRender.pages.workBufferBase | 0x80000;
     default:
         return 0;
     }
@@ -338,12 +342,13 @@ int xglPointOffsetAlongDirection(Vector4 *resultPoint, const Vector4 *originPoin
 
 const unsigned char xglFontDebugTextFormat[8] = { 0x0b, 0x0d, 0x02, 0x25, 0x73, 0x00, 0x00, 0x00 };
 
-char *func_0030C440();
-s32 func_0030C498();
+char *xglFontDebugTextAlloc();
+s32 xglFontDebugTextFree();
 s32 strlen();
 s32 vsprintf();
 s32 xglFontDebugPrintf();
 
+/* printf-style debug text at pixel (x, y) (halved for the font grid): formats into a temporary buffer, prints it through xglFontDebugPrintf with the control-code prefix xglFontDebugTextFormat, then frees the buffer. */
 void xglFontDebugPrintAt(s32 x, s32 y, const char *format, ...)
 {
   s32 formatLength;
@@ -353,10 +358,10 @@ void xglFontDebugPrintAt(s32 x, s32 y, const char *format, ...)
   pixelX = x;
   pixelY = y;
   formatLength = strlen(format);
-  text = func_0030C440(formatLength + 10);
+  text = xglFontDebugTextAlloc(formatLength + 10);
   vsprintf(text, format, ((va_list) __builtin_next_arg(format)) - ((8 - __builtin_args_info(2)) * 8));
   xglFontDebugPrintf(pixelX >> 1, pixelY >> 1, xglFontDebugTextFormat, text);
-  func_0030C498(text);
+  xglFontDebugTextFree(text);
 }
 
 /*
@@ -403,6 +408,7 @@ int xglStringCompareUntilEnd(signed char *leftName, signed char *rightName) {
     }
 }
 
+/* Returns how many words precede the first zero word of zeroTermWords (0 when the first word is zero). */
 s32 countWordsUntilZero(s32 *zeroTermWords) {
     s32 *cursor;
     s32 zeroTermWordCount;
@@ -419,14 +425,14 @@ s32 countWordsUntilZero(s32 *zeroTermWords) {
 }
 
 struct XglPacket *xglPacketGetCurrent(void);
-/* The scaffold word (splat name D_005513AC, gp-relative in .sbss): the packet the batch is added to. */
-static struct XglPacket * D_005513AC;
+/* The scaffold word (splat name sCurrentPacket, gp-relative in .sbss): the packet the batch is added to. */
+static struct XglPacket * sCurrentPacket;
 
 /* Starts a scratchpad batch: the current packet, the scratchpad base, a zero count, then the first quadword (the GIF tag,
  * A+D register 0x0E). */
 void xglPacketScratchBegin(void)
 {
-    D_005513AC = xglPacketGetCurrent();
+    sCurrentPacket = xglPacketGetCurrent();
     xglScratchQuads = &SEF_SCRATCHPAD(GsAdPair, 0x0);
     xglScratchBatchQuadCount = 0;
     xglPacketScratchAddQuad(0xE, 0x1000000000008000LL);
@@ -437,17 +443,19 @@ s32 sceVif1PkCloseDirectHLCode(XglPacket *);
 s32 sceVif1PkCnt(XglPacket *, s32, u64);
 s32 sceVif1PkOpenDirectHLCode(XglPacket *, s32);
 
+/* Closes the scratchpad batch: writes the quadword count minus one into the GIF tag (first quadword), then sends the batch to the current packet as one VIF1 direct-data block. */
 void xglPacketScratchFlush(void) {
     u64 gifTag;
 
     gifTag = xglScratchQuads->data + (xglScratchBatchQuadCount - 1);
     xglScratchQuads->data = gifTag;
-    sceVif1PkCnt(D_005513AC, 0, gifTag);
-    sceVif1PkOpenDirectHLCode(D_005513AC, 0);
-    sceVif1PkAddDirectDataN(D_005513AC, xglScratchQuads, xglScratchBatchQuadCount);
-    sceVif1PkCloseDirectHLCode(D_005513AC);
+    sceVif1PkCnt(sCurrentPacket, 0, gifTag);
+    sceVif1PkOpenDirectHLCode(sCurrentPacket, 0);
+    sceVif1PkAddDirectDataN(sCurrentPacket, xglScratchQuads, xglScratchBatchQuadCount);
+    sceVif1PkCloseDirectHLCode(sCurrentPacket);
 }
 
+/* Returns the scratchpad batch quadword array and the address of its quadword count through the two out pointers. */
 void xglPacketScratchGetBatch(GsAdPair **quadsOut, s32 **batchQuadCountOut) {
     GsAdPair *quads;
 
@@ -456,7 +464,7 @@ void xglPacketScratchGetBatch(GsAdPair **quadsOut, s32 **batchQuadCountOut) {
     *quadsOut = quads;
 }
 
-/* Appends one 128-bit quadword (quadwordHigh, quadwordLow) to the batch (proposed name xglPacketScratchAddQuad). */
+/* Appends one 128-bit quadword (quadwordHigh, quadwordLow) to the batch. */
 void xglPacketScratchAddQuad(long long quadwordHigh, long long quadwordLow)
 {
     int newBatchQuadCount;
@@ -469,9 +477,9 @@ void xglPacketScratchAddQuad(long long quadwordHigh, long long quadwordLow)
 
 /* The hook tables and flag words below are fields of gRenderStateBlock (xgl_render.c, 0x4C8390..0x4C8418):
    its final packet callbacks (+0x18..+0x6F). */
-extern s32 D_004C83A8[10];
+extern s32 gRenderStateHookTable[10];
 extern int gRoboSceneHookTable[];
 extern int gGameLoopCallbacks[];
 extern void *gifStateModeHook[];
 extern void (*gFrameUpdateHooks[])(void);
-extern unsigned char *D_004C83F0[];
+extern unsigned char *gStateFrameCallbacks[];

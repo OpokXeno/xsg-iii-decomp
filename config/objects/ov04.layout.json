@@ -29,11 +29,11 @@
    "0x00a98450",
    "0x00a9a2a0"
   ],
-  "ov04/background": [
+  "ov04/backgroundModel": [
    "0x00a9a2a0",
    "0x00a9a640"
   ],
-  "ov04/edge_lights": [
+  "ov04/lights": [
    "0x00a9a640",
    "0x00a9a8d8"
   ],

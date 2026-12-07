@@ -1,18 +1,18 @@
 /*
- * OV02 original TU 55: 0x00a964f0..0x00a96d38 (13 functions)
+ * Enemy target picks: a random target, the highest or lowest HP or Break gauge, the unit with the most usable slots, the
+ * last broken unit and the last unit at a quarter of its HP, alone or chosen by a roll.
  */
 #include "common.h"
 #include "main/battle_shared.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 #include "ov02/robo.h"
 #include "ov02/calc_hit.h"
 #include "ov02/battle_data_records.h"
 #include "ov02/exp_record.h"
-#include "ov02/mons_slot.h"
+#include "ov02/battleMapRecord.h"
 #include "shared.h"
 #include "ov02/battle_target_pick.h"
 #include "ov02/boost_gauge.h"
-#include "ov02/unit_tbl.h"
 
 /* 30% a random target, otherwise the unit with the highest hp (battleTargetPickHighestHp). */
 void battleTargetPickRandomOrHighestHp(BattleUnit *attacker, BattleCommand *targetChoice) {
@@ -226,10 +226,10 @@ s32 unitCountUsableSlots(BattleUnit *attacker)
     usableCount = 0;
     for (i = 1; i < 0xA; i++)
     {
-        if (slotFlagIsSet(attacker->stats->lookupKey, i) != 0)
+        if (etherIsLearned(attacker->stats->lookupKey, i) != 0)
         {
             currentEp = attacker->stats->ep;
-            if (currentEp >= entryCostGet(attacker, battleSlotEntryGet(i)))
+            if (currentEp >= entryCostGet(attacker, battleEtherEntryGet(i)))
             {
                 usableCount++;
             }

@@ -13,8 +13,8 @@ typedef unsigned int u32;
 extern const char gRoboPosListNumAssertMessage[16];
 extern const char gRoboPosSourceFile[16];
 void assertFailed(const char *, const char *, int);
-s32 roboOrderGetCurrentUnit(void);
-f32 roboPosActorDistance(BattleActor *actor);
+s32 roboSpecialFlagsGet(void);
+f32 roboPosActorHeight(BattleActor *actor);
 
 /* Places count (below 5) actors in a row centred on x = 0 at depth z: each one gets the x of its running place, the
  * height of the current order flags and rotation rotY, turned by PI when it faces away. spread and scale size the gaps. */
@@ -41,20 +41,20 @@ void roboPosPlaceRow(BattleActor **actors, s32 count, f32 z, f32 spread, f32 sca
     for (i = 0; i < count; i++) {
         actor = actors[i];
         {
-            DoublewordAlignedVector4 position = {0.0f, roboPosActorDistance(actor), z, 1.0f};
+            DoublewordAlignedVector4 position = {0.0f, roboPosActorHeight(actor), z, 1.0f};
             DoublewordAlignedVector4 rotation = {0.0f, rotY, 0.0f, 1.0f};
             xCursor += ((f32) ROBO_ACTOR_STATS(actor)->percent / 100.0f) * scale;
             position.x = xCursor;
-            if ((roboOrderGetCurrentUnit() & 0x8) != 0) {
+            if ((roboSpecialFlagsGet() & 0x8) != 0) {
                 position.y = 0.0f;
             }
-            if ((roboOrderGetCurrentUnit() & 0x10) != 0) {
+            if ((roboSpecialFlagsGet() & 0x10) != 0) {
                 position.y = 10.0f;
             }
-            if ((roboOrderGetCurrentUnit() & 0x20) != 0) {
+            if ((roboSpecialFlagsGet() & 0x20) != 0) {
                 position.y = 15.0f;
             }
-            if ((roboOrderGetCurrentUnit() & 0x2) != 0) {
+            if ((roboSpecialFlagsGet() & 0x2) != 0) {
                 position.y = 30.0f;
             }
             if ((actor->battleUnit->targetingFlags & BATTLE_UNIT_FACING_AWAY) != 0) {
@@ -68,14 +68,14 @@ void roboPosPlaceRow(BattleActor **actors, s32 count, f32 z, f32 spread, f32 sca
 }
 
 void roboPosPlaceRow(BattleActor **actors, s32 count, f32 z, f32 spread, f32 scale, f32 rotY);
-extern const float gRoboPosDistanceChoices[4];
+extern const float gRoboPosHeights[4];
 s32 xglSRand();
-s32 roboPosRollDistance(const s32 *weights);
+s32 roboPosRollHeight(const s32 *weights);
 
-/* Rolls one of the four distances with the weights (a cumulative table, one xglSRand roll) and returns its
- * gRoboPosDistanceChoices value.
+/* Rolls one of the four flying heights with the weights (a cumulative table, one xglSRand roll) and returns its
+ * gRoboPosHeights value (a height, written to the unit's y).
  * kept: the byte-offset accesses decide the emitted addressing; weights[i] and cumulative[i] differ. */
-s32 roboPosRollDistance(const s32 *weights) {
+s32 roboPosRollHeight(const s32 *weights) {
     s32 cumulative[4];
     s32 weightTotal;
     s32 randomWeight;
@@ -91,41 +91,41 @@ s32 roboPosRollDistance(const s32 *weights) {
     randomWeight = xglSRand() % weightTotal;
     for (i = 0; i < 4; i++) {
         if (randomWeight < cumulative[i]) {
-            return (s32) gRoboPosDistanceChoices[i];
+            return (s32) gRoboPosHeights[i];
         }
     }
     return 0;
 }
 
-extern const s32 gRoboPosWeightsDefault[4];
-extern const s32 gRoboPosWeightsForced[4];
-extern const s32 gRoboPosWeightsMode13[4];
-extern const s32 gRoboPosWeightsMode14[4];
-extern const s32 gRoboPosWeightsMode15[4];
-extern const s32 gRoboPosWeightsMode16[4];
+extern const s32 gRoboPosHeightWeightsDefault[4];
+extern const s32 gRoboPosHeightWeightsForced[4];
+extern const s32 gRoboPosHeightWeightsKey13[4];
+extern const s32 gRoboPosHeightWeightsKey14[4];
+extern const s32 gRoboPosHeightWeightsKey15[4];
+extern const s32 gRoboPosHeightWeightsKey16[4];
 
-/* The distance (as f32) rolled with the weight table of the actor: forced when motionFlags has 0x40, otherwise the
- * table of its battleKey (13..16) or the default table. */
-f32 roboPosActorDistance(BattleActor *actor) {
+/* The flying height (as f32) rolled with the weight table of the actor: forced when motionFlags has 0x40, otherwise
+ * the table of its battleKey (13..16) or the default table. */
+f32 roboPosActorHeight(BattleActor *actor) {
     s32 battleKey;
 
     if ((ROBO_ACTOR_STATS(actor)->motionFlags & 0x40) != 0) {
-        return roboPosRollDistance(gRoboPosWeightsForced);
+        return roboPosRollHeight(gRoboPosHeightWeightsForced);
     }
     battleKey = actor->battleKey;
     if (battleKey == 13) {
-        return roboPosRollDistance(gRoboPosWeightsMode13);
+        return roboPosRollHeight(gRoboPosHeightWeightsKey13);
     }
     if (battleKey == 14) {
-        return roboPosRollDistance(gRoboPosWeightsMode14);
+        return roboPosRollHeight(gRoboPosHeightWeightsKey14);
     }
     if (battleKey == 15) {
-        return roboPosRollDistance(gRoboPosWeightsMode15);
+        return roboPosRollHeight(gRoboPosHeightWeightsKey15);
     }
     if (battleKey == 16) {
-        return roboPosRollDistance(gRoboPosWeightsMode16);
+        return roboPosRollHeight(gRoboPosHeightWeightsKey16);
     }
-    return roboPosRollDistance(gRoboPosWeightsDefault);
+    return roboPosRollHeight(gRoboPosHeightWeightsDefault);
 }
 
 /* The enemy slot (4..12) whose x is nearest 0, ties broken by z; 4 when no enemy slot has a unit. */
@@ -186,24 +186,24 @@ const RoboPosRecord *roboPosRecordFor(s32 unitCount) {
         return &gRoboPosRecordKindOne;
     }
     if (unitCount == 2) {
-        if ((roboOrderGetCurrentUnit() & 0x40) == 0) {
+        if ((roboSpecialFlagsGet() & 0x40) == 0) {
             xglSRand();
         }
         return &gRoboPosRecordKindTwo;
     }
     if (unitCount == 3) {
-        if ((roboOrderGetCurrentUnit() & 0x40) == 0) {
+        if ((roboSpecialFlagsGet() & 0x40) == 0) {
             recordIndex = xglSRand() % 3U;
         }
         return &gRoboPosRecordSetA[recordIndex];
     }
     if (unitCount == 4) {
-        if ((roboOrderGetCurrentUnit() & 0x40) == 0) {
+        if ((roboSpecialFlagsGet() & 0x40) == 0) {
             recordIndex = xglSRand() % 3U;
         }
         return &gRoboPosRecordSetB[recordIndex];
     }
-    if ((roboOrderGetCurrentUnit() & 0x40) == 0) {
+    if ((roboSpecialFlagsGet() & 0x40) == 0) {
         recordIndex = xglSRand() % 3U;
     }
     return &gRoboPosRecordSetC[recordIndex];
@@ -212,7 +212,7 @@ const RoboPosRecord *roboPosRecordFor(s32 unitCount) {
 extern const float gRoboPosBaseDistance[6];
 extern const char gRoboPosBaseDistanceAssertMessage[56];
 
-/* Base distance of the unit count nNum (0..4) from gRoboPosBaseDistance, as s32. */
+/* Base gap between the units of a row of nNum (0..4) units, from gRoboPosBaseDistance, as s32. */
 s32 roboPosBaseDistance(s32 unitCount) {
     if ((u32) unitCount >= 5U) {
         assertFailed(gRoboPosBaseDistanceAssertMessage, gRoboPosSourceFile, 247);
@@ -281,7 +281,7 @@ void roboPosLayoutBattle(void) {
     }
     if (roboPosCollectUnits(4, 13, (void **) unitList, 9, &unitListCount) != 0) {
         distanceRecord = roboPosRecordFor(unitListCount);
-        if ((roboOrderGetCurrentUnit() & 0x40) == 0) {
+        if ((roboSpecialFlagsGet() & 0x40) == 0) {
             shuffleWordTable((s32 *) unitList, unitListCount);
         }
         roboPosPlaceRow(unitList, distanceRecord->firstCount, -40.0f, roboPosBaseDistance(distanceRecord->firstCount),
@@ -296,38 +296,38 @@ void roboPosLayoutBattle(void) {
             if (battleSlot < 4) {
                 unitIndexValue = 4;
             }
-            battleActor->unitIndex = unitIndexValue;
+            battleActor->targetSlot = unitIndexValue;
             QuadwordCopy(&battleActor->homePosition, &battleActor->targetPosition);
             QuadwordCopy(&battleActor->homeRotation, &battleActor->targetRotation);
         }
     }
 }
 
-const float gRoboPosDistanceChoices[4] = {
+const float gRoboPosHeights[4] = {
     0.0f, 8.0f, 16.0f, 24.0f
 };
 
-const s32 gRoboPosWeightsDefault[4] = {
+const s32 gRoboPosHeightWeightsDefault[4] = {
     30, 30, 25, 15
 };
 
-const s32 gRoboPosWeightsForced[4] = {
+const s32 gRoboPosHeightWeightsForced[4] = {
     100, 0, 0, 0
 };
 
-const s32 gRoboPosWeightsMode13[4] = {
+const s32 gRoboPosHeightWeightsKey13[4] = {
     80, 20, 0, 0
 };
 
-const s32 gRoboPosWeightsMode14[4] = {
+const s32 gRoboPosHeightWeightsKey14[4] = {
     20, 40, 30, 10
 };
 
-const s32 gRoboPosWeightsMode15[4] = {
+const s32 gRoboPosHeightWeightsKey15[4] = {
     20, 30, 40, 10
 };
 
-const s32 gRoboPosWeightsMode16[4] = {
+const s32 gRoboPosHeightWeightsKey16[4] = {
     80, 20, 0, 0
 };
 

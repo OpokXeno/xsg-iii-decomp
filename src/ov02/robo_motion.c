@@ -150,10 +150,10 @@ s32 battleActorStartMotion(BattleActor *actor, s32 mode, float channelValue, s32
     /* JP: 緊急事態＞XHRが無い!! %d bic:%d name:%s
      * EN: Emergency: XHR is missing!! %d bic:%d name:%s */
     assertFailedWithFormat("RACTOR(pRobo)->rsrc[XAct_Rsrc_XHR]", "robo_motion.euc.c", 0x8C, "\266\333\265\336\273\366\302\326\241\344XHR\244\254\314\265\244\244!! %d bic:%d name:%s",
-                  roboBattleUnitSlot(actor), actor->battleKey, actor->messageParam);
+                  roboBattleUnitSlot(actor), actor->battleKey, actor->name);
   }
-  XenoActorSetChannelValue(battleActorMotionActor(actor), channelValue);
-  XenoActorEnableChannel(battleActorMotionActor(actor));
+  XenoActorSetBlendFrames(battleActorMotionActor(actor), channelValue);
+  XenoActorRequestLocalBlend(battleActorMotionActor(actor));
   XenoActorSetMode(battleActorMotionActor(actor), mode);
   for (memberIndex = 0; memberIndex < WPN_EQU_MAX; memberIndex++)
   {
@@ -164,7 +164,7 @@ s32 battleActorStartMotion(BattleActor *actor, s32 mode, float channelValue, s32
         /* JP: XAPはあるのにXHRが無い!! %d bic:%d name:%s
          * EN: XAP is present but XHR is missing!! %d bic:%d name:%s */
         assertFailedWithFormat("RWEAPON(pRobo,i)->rsrc[XAct_Rsrc_XHR]", "robo_motion.euc.c", 0x94, "XAP\244\317\244\242\244\353\244\316\244\313XHR\244\254\314\265\244\244!! %d bic:%d name:%s",
-                      roboBattleUnitSlot(actor), actor->battleKey, actor->messageParam);
+                      roboBattleUnitSlot(actor), actor->battleKey, actor->name);
       }
       XenoActorSetMode(actor->members[memberIndex], mode);
     }
@@ -194,15 +194,15 @@ void battleActorStartExtMotion(BattleActor *actor, const char *callerFile, int c
     /* JP: 緊急事態＞XHRが無い!! %d bic:%d name:%s
      * EN: Emergency: XHR is missing!! %d bic:%d name:%s */
     assertFailedWithFormat("RACTOR(pRobo)->rsrc[XAct_Rsrc_XHR]", "robo_motion.euc.c", 0xB3, "\266\333\265\336\273\366\302\326\241\344XHR\244\254\314\265\244\244!! %d bic:%d name:%s",
-                  roboBattleUnitSlot(actor), actor->battleKey, actor->messageParam);
+                  roboBattleUnitSlot(actor), actor->battleKey, actor->name);
   }
   if (battleActorMotionActor(actor)->rsrc[XAct_Rsrc_5] == 0)
   {
     assertFailedWithFormat("RACTOR(pRobo)->rsrc[XAct_Rsrc_XAP_Ext1]", "robo_motion.euc.c", 0xB4, "bic:%d name:%s", actor->battleKey,
-                  actor->messageParam);
+                  actor->name);
   }
-  XenoActorSetChannelValue(battleActorMotionActor(actor), channelValue);
-  XenoActorEnableChannel(battleActorMotionActor(actor));
+  XenoActorSetBlendFrames(battleActorMotionActor(actor), channelValue);
+  XenoActorRequestLocalBlend(battleActorMotionActor(actor));
   XenoActorSetModeInSlot(battleActorMotionActor(actor), 1, 0);
   weapon = actor->members[3];
   if (weapon != 0 && weapon->rsrc[XAct_Rsrc_5] != 0)

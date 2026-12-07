@@ -1,7 +1,7 @@
 #include "common.h"
 #include "shared.h"
 
-/* The identity matrix the rotation functions start from (test_128.c defines it). */
+/* The identity matrix the rotation functions start from (defined in seft.c). */
 extern const Vector4 vu0IdentityMatrix[4];
 
 void vu0CurMatrixMulRightAffine(Vector4 *rows);

@@ -20,11 +20,11 @@ void xglCurMulRotateY(f32 angle);
 void xglCurMulRotateZ(f32 angle);
 void xglCurMulScaleXYZ(f32 *scale);
 void tiVu0LoadIdentityMatrix(void);
-void tiVu0CurMatrixLoadVec3Mul(f32 *vec);
+void tiVu0CurMatrixMulShear(f32 *vec);
 
-const char D_00542B48[16] = "pPack->pPamData";
-const char D_00542B58[24] = "TiPartsAnim.euc.c";
-const char D_00542B70[32] = "not found parts anim id %d\n";
+const char gTiPartsAnimPamDataAssertText[16] = "pPack->pPamData";
+const char gTiPartsAnimSourceFileName[24] = "TiPartsAnim.euc.c";
+const char gTiPartsAnimNotFoundFormat[32] = "not found parts anim id %d\n";
 
 typedef int s32;
 
@@ -58,7 +58,7 @@ void xrgPartsAdvance(Matrix4 *matrices, TiMRPackage *pPack) {
     s32 recordId;
 
     if (pPack->pamData == 0) {
-        assertFailed(D_00542B48, D_00542B58, 122);
+        assertFailed(gTiPartsAnimPamDataAssertText, gTiPartsAnimSourceFileName, 122);
     }
     recordHead = pPack->pamData->curves;
     startTimeSlot = (f32 *) (pPack->pamData->curves + 4);
@@ -110,7 +110,7 @@ void xrgPartsAdvance(Matrix4 *matrices, TiMRPackage *pPack) {
                 negatedOffset[2] = -jointValues[17];
                 xglCurMulTranslate(&jointValues[15]);
                 if (jointValues[21] + jointValues[22] + jointValues[23] != 0.0f) {
-                    tiVu0CurMatrixLoadVec3Mul(&jointValues[21]);
+                    tiVu0CurMatrixMulShear(&jointValues[21]);
                 }
                 if (jointValues[14] != 1.0f || jointValues[13] != 1.0f || jointValues[12] != 1.0f) {
                     xglCurMulScaleXYZ(&jointValues[12]);
@@ -118,7 +118,7 @@ void xrgPartsAdvance(Matrix4 *matrices, TiMRPackage *pPack) {
                 xglCurMulTranslate(negatedOffset);
             } else {
                 if (jointValues[21] + jointValues[22] + jointValues[23] != 0.0f) {
-                    tiVu0CurMatrixLoadVec3Mul(&jointValues[21]);
+                    tiVu0CurMatrixMulShear(&jointValues[21]);
                 }
                 if (jointValues[14] != 1.0f || jointValues[13] != 1.0f || jointValues[12] != 1.0f) {
                     xglCurMulScaleXYZ(&jointValues[12]);
@@ -158,7 +158,7 @@ TiMRPackage *pack;
     s32 animPartIndex;
 
     if (pack->pamData == 0) {
-        assertFailed(D_00542B48, D_00542B58, 173);
+        assertFailed(gTiPartsAnimPamDataAssertText, gTiPartsAnimSourceFileName, 173);
     }
     recordHead = pack->pamData->curves;
     endTimeSlot = pack->pamData->curves + 8;
@@ -171,7 +171,7 @@ TiMRPackage *pack;
         recordHead = curveCursor;
         endTimeSlot = curveCursor + 8;
     }
-    printf(D_00542B70, partId);
+    printf(gTiPartsAnimNotFoundFormat, partId);
     return 0;
 }
 
@@ -231,7 +231,7 @@ void xrgPartsResetStates(TiMRPackage *pPack)
     s32 animPartIndex;
 
     if (pPack->pamData == 0) {
-        assertFailed(D_00542B48, D_00542B58, 280);
+        assertFailed(gTiPartsAnimPamDataAssertText, gTiPartsAnimSourceFileName, 280);
     }
     startTimeSlot = (f32 *) (pPack->pamData->curves + 4);
     endTimeSlot = pPack->pamData->curves + 8;
@@ -296,7 +296,7 @@ s32 xrgPartsBuildMatrix(Matrix4 matrix, u8 **ppJointHeader, f32 curveParam)
         negatedOffset[2] = -jointValues[17];
         xglCurMulTranslate(&jointValues[15]);
         if (jointValues[21] + jointValues[22] + jointValues[23] != 0.0f) {
-            tiVu0CurMatrixLoadVec3Mul(&jointValues[21]);
+            tiVu0CurMatrixMulShear(&jointValues[21]);
         }
         if (jointValues[14] != 1.0f || jointValues[13] != 1.0f || jointValues[12] != 1.0f) {
             xglCurMulScaleXYZ(&jointValues[12]);
@@ -304,7 +304,7 @@ s32 xrgPartsBuildMatrix(Matrix4 matrix, u8 **ppJointHeader, f32 curveParam)
         xglCurMulTranslate(negatedOffset);
     } else {
         if (jointValues[21] + jointValues[22] + jointValues[23] != 0.0f) {
-            tiVu0CurMatrixLoadVec3Mul(&jointValues[21]);
+            tiVu0CurMatrixMulShear(&jointValues[21]);
         }
         if (jointValues[14] != 1.0f || jointValues[13] != 1.0f || jointValues[12] != 1.0f) {
             xglCurMulScaleXYZ(&jointValues[12]);
@@ -462,11 +462,13 @@ void XrgAxisAngleToQuaternion(Vector4 *quaternion, Vector4 *axis_angle)
     quaternion->z = axis_angle->z * sin_half_angle;
 }
 
+/* Dot product of the xyz parts of two vectors. */
 float XrgInnerVector(Vector4 *leftVector, Vector4 *rightVector)
 {
     return leftVector->x * rightVector->x + leftVector->y * rightVector->y + leftVector->z * rightVector->z;
 }
 
+/* Cross product of the xyz parts: crossVector = leftVector x rightVector. */
 void XrgOuterVector(Vector4 *crossVector, Vector4 *leftVector, Vector4 *rightVector)
 {
     crossVector->x = leftVector->y * rightVector->z - leftVector->z * rightVector->y;
@@ -474,6 +476,8 @@ void XrgOuterVector(Vector4 *crossVector, Vector4 *leftVector, Vector4 *rightVec
     crossVector->z = leftVector->x * rightVector->y - leftVector->y * rightVector->x;
 }
 
+/* Combines two quaternions: the xyz parts are the w-scaled operands plus their cross product, and w is
+ * leftQuat.w * rightQuat.w minus the dot product of the xyz parts. The sums are formed before the first store. */
 void XrgQuaternionCombine(Vector4 *combinedQuat, Vector4 *leftQuat, Vector4 *rightQuat)
 {
     Vector4 scaledLeft;
@@ -515,7 +519,6 @@ void XrgQuaternionMultiply(Vector4 *productQuat, Vector4 *leftQuat, Vector4 *rig
     productQuat->w = leftCopy.w * rightCopy.w - leftCopy.x * rightCopy.x - leftCopy.y * rightCopy.y - leftCopy.z * rightCopy.z;
 }
 
-#include "quadword.h"
 
 void xglVectorInner(float *destination, const Vector4 *left, const Vector4 *right);
 

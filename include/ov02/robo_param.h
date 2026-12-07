@@ -8,14 +8,14 @@
 #include "ov02/robo.h"
 
 /* The actor's normal tech list: seven tech numbers ("pNorm"). */
-short *roboParamTouchKey(BattleActor *actor);
-CombatCommand *roboParamTouchEntry(int techNumber);
+short *roboKeyTableEntryGet(BattleActor *actor);
+CombatCommand *roboTechGet(int techNumber);
 /* Entries of the normal tech list. */
 #define ROBO_NORMAL_TECH_COUNT 7
 void roboActorModeEnd(BattleActor *actor);
 void roboParamSetActive(BattleActor *actor, int isActive);
 int roboParamPointsAreFixed(BattleActor *actor);
-/* The percent chance roboAttackSeqUpdateBonus rolls against. */
-void roboAttackBonusChanceGet(BattleActor *actor, int *chance);
+/* The percent chance roboAttackSeqUpdateCombination rolls against (the chance of a combination attack). */
+void roboCombinationChanceGet(BattleActor *actor, int *chance);
 
 #endif /* INCLUDE_OV02_ROBO_PARAM_H */

@@ -28,8 +28,8 @@ typedef short s16;
 
 typedef struct RoboThinkTable {
     f32 keys[8];
-    s32 stateIds[5];
-    s32 unk_40[5];
+    s32 targetModes[5];     /* the target modes of rolls 0 to 4; roll 9 is the last of targetModesTail: one table of ten, */
+    s32 targetModesTail[5]; /* indexed by the rolls 0 to 9 (declared as two arrays, kept for the codegen) */
 } RoboThinkTable;
 
 typedef struct RoboThinkRow {
@@ -37,7 +37,7 @@ typedef struct RoboThinkRow {
     RoboThinkTable thinkTable;
 } RoboThinkRow;
 
-s32 roboAttackSeqOutcomeCode();
+s32 roboAttackSeqKindGet();
 s32 roboScriptNativeNoOp();
 s32 roboScriptNativeSetUnitIndex();
 s32 roboScriptNativeAddPoints();
@@ -47,27 +47,27 @@ s32 roboMethodSearchTarget();
 s32 roboScriptNativeCanStartMode();
 s32 roboScriptNativeModeActive();
 s32 roboScriptFirstLivingPartyIndex();
-s32 roboVmSetVoiceOrigin();
+s32 roboScriptNativeShowCursor();
 s32 roboVmObjectSetValue();
 s32 roboVmObjectReset();
 s32 roboVmUnitStoreResult();
-s32 roboWaitMovieScript();
+s32 roboScriptNativeEventEndWait();
 s32 roboVmDispatchFourArgs();
 s32 roboVmDispatchKeyed();
-s32 msgPutWait();
+s32 roboScriptNativeFaceCutInsWait();
 s32 roboVmUnitGetValue();
 s32 roboVmUnitAddFlags();
 s32 roboVmStartEntry();
-s32 roboVmSeVoiceStart();
-s32 roboWaitSeVoiceEnabled();
-s32 roboVmSeVoiceStop();
-s32 roboUnitSetValue();
-s32 roboSavedThreadSlotGet();
-s32 roboSeVoiceCurrentClear();
-s32 roboSetAngles();
-s32 roboVmSelectOrderUnit();
-s32 roboUnitIsActive();
-s32 roboUnitSetRatio();
+s32 roboVmMessageWindowStart();
+s32 roboWaitMessageWindowEnabled();
+s32 roboVmMessageWindowStop();
+s32 roboScriptNativeMenuCtrl();
+s32 roboScriptNativeTutorial();
+s32 roboScriptNativeHideCursor();
+s32 roboScriptNativeMapRotXY();
+s32 roboScriptNativeSpecialFlag();
+s32 roboScriptNativeIsManual();
+s32 roboScriptNativeSetAlpha();
 int sbNativeOwnerAdd(const char *name, SbNativeMethod *methods);
 extern SbNativeMethod gRoboNativeMethods[];
 
@@ -133,9 +133,9 @@ const char gRoboMethodNameTerminateCmd[16] = "terminateCmd";
 
 const char gRoboMethodNameAddCmd[8] = "addCmd";
 
-/* Initializes the robo state table. */
-void roboStateTableInit(void) {
-    roboAttackSeqOutcomeCode();
+/* The script native damageKind (an empty stub that only calls roboAttackSeqKindGet). */
+void roboScriptNativeDamageKind(void) {
+    roboAttackSeqKindGet();
 }
 
 /* Registers the robo native owner. */
@@ -226,16 +226,16 @@ void roboDebugLog(const char *file, s32 line, const char *format, ...) {
 
 void roboDebugLog(const char *file, s32 line, const char *format, ...);
 u32 xglSRand();
-void roboUnitRollAction(BattleActor *roboActor, s32 targetId, s32 actionMode);
-void roboUnitTickStatusEffects(BattleActor *roboActor, s32 chance);
+void roboThinkPartyHeal(BattleActor *roboActor, s32 targetId, s32 actionMode);
+void roboThinkAnimaOrSpecial(BattleActor *roboActor, s32 chance);
 void roboStartModeAction(s32 actorId, s32 actionMode);
 s32 roboLevelDeltaChance(BattleActor *roboActor);
 void roboSelectTargetByMode(s32 roboActor, u32 targetMode);
-void roboHitRollBestTarget(BattleActor *roboActor, s32 restartFlag, const ScalarKey *keys, s32 keyCount);
-void roboActorRollOwnedBonus(BattleActor *roboActor, s32 chancePercent);
+void roboThinkHealMostEndangered(BattleActor *roboActor, s32 restartFlag, const ScalarKey *keys, s32 keyCount);
+void roboThinkCureStatus(BattleActor *roboActor, s32 chancePercent);
 
 /* Think step of one actor: rolls 0 to 9 and picks a state id, from the class A/B tables when the actor is an enemy (the
- * entry of battleShortEntryGet decides the action mode), else from its weight row, then starts the status and mode actions. */
+ * entry of battleEnemyFlagsGet decides the action mode), else from its weight row, then starts the status and mode actions. */
 void roboThinkActor(BattleActor *roboActor) {
     unsigned short roll;
     s16 *shortEntry;
@@ -250,10 +250,10 @@ void roboThinkActor(BattleActor *roboActor) {
         assertFailed(gRoboDebugVarNameRobo, gRoboThinkSourceFile, 201);
     }
     if (roboCurrentIsEnemy(roboActor) != 0) {
-        shortEntry = battleShortEntryGet(roboActor->battleKey);
+        shortEntry = battleEnemyFlagsGet(roboActor->battleKey);
         if (shortEntry == 0) {
             assertFailedWithFormat(gRoboDebugVarNameThinkData, gRoboThinkSourceFile, 211, gRoboDebugFailThinkData,
-                          roboActor->messageParam);
+                          roboActor->name);
         }
         thinkDataValue = *shortEntry;
         roboDebugLog(gRoboThinkSourceFile, 214, gRoboThinkDataFormat, thinkDataValue);
@@ -264,25 +264,25 @@ void roboThinkActor(BattleActor *roboActor) {
             stateId = gRoboStateClassB[roll];
         }
         roboSelectTargetByMode(roboActor, stateId);
-        roboUnitTickStatusEffects(roboActor, 50);
+        roboThinkAnimaOrSpecial(roboActor, 50);
         roboStartModeAction(roboActor, actionMode);
     } else {
         row = &gRoboThinkWeightRows[ROBO_ACTOR_STATS(roboActor)->unk_8E];
         weightTable = &row->thinkTable;
-        roboSelectTargetByMode(roboActor, weightTable->stateIds[roll]);
-        roboUnitRollAction(roboActor, (s32) weightTable, 4);
-        roboHitRollBestTarget(roboActor, row->unk_00[1], weightTable, 4);
-        roboActorRollOwnedBonus(roboActor, row->unk_00[2]);
-        roboUnitTickStatusEffects(roboActor, roboLevelDeltaChance(roboActor));
+        roboSelectTargetByMode(roboActor, weightTable->targetModes[roll]);
+        roboThinkPartyHeal(roboActor, (s32) weightTable, 4);
+        roboThinkHealMostEndangered(roboActor, row->unk_00[1], weightTable, 4);
+        roboThinkCureStatus(roboActor, row->unk_00[2]);
+        roboThinkAnimaOrSpecial(roboActor, roboLevelDeltaChance(roboActor));
         roboStartModeAction(roboActor, 2);
     }
     if (queueIsEmpty(roboActor) != 0) {
         assertFailedWithFormat(gRoboAssertCmdNotEmpty, gRoboThinkSourceFile, 261, gRoboBicNoActionMessage,
-                      roboActor->messageParam);
+                      roboActor->name);
     }
 }
 
-/* Does nothing. */
+/* Does nothing: the body of an empty native (it is never listed in the native table). */
 void roboNoOp(void) {
 
 }
@@ -315,13 +315,13 @@ s32 roboCollectSideTargets(BattleActor *roboActor, s32 sameSide, s32 *targets, s
 
 s32 roboCollectSideTargets(BattleActor *roboActor, s32 sameSide, s32 *targets, s32 capacity);
 
-/* Starts a command with the flag set. */
-s32 roboStartCommandFlagged(s32 actorId, s32 targetId, s32 commandValue) {
+/* Collects the target slots of the own side of the actor (no command is started). */
+s32 roboCollectOwnSide(s32 actorId, s32 targetId, s32 commandValue) {
     return roboCollectSideTargets(actorId, 1, targetId, commandValue);
 }
 
-/* Starts a command with the flag clear. */
-s32 roboStartCommandPlain(s32 actorId, s32 targetId, s32 commandValue) {
+/* Collects the target slots of the opposing side of the actor (no command is started). */
+s32 roboCollectOtherSide(s32 actorId, s32 targetId, s32 commandValue) {
     return roboCollectSideTargets(actorId, 0, targetId, commandValue);
 }
 
@@ -353,7 +353,7 @@ s32 roboCollectAffordableWeapons(BattleActor *roboActor, RoboWeaponEntry *weapon
         weaponEntry->statId = statId;
         weaponEntry->name = commandInfo.name;
         count++;
-        weaponEntry->command = roboParamTouchEntry(queueGetTechNumber(roboActor, statId));
+        weaponEntry->command = roboTechGet(queueGetTechNumber(roboActor, statId));
         weaponEntry++;
     }
     return count;
@@ -393,7 +393,7 @@ s32 roboLevelDeltaChance(BattleActor *roboActor) {
     if (roboCurrentIsEnemy(roboActor) != 0) {
         return 50;
     }
-    targetActor = roboBattleUnitGet(roboActor->unitIndex, gRoboThinkSourceFile, 361);
+    targetActor = roboBattleUnitGet(roboActor->targetSlot, gRoboThinkSourceFile, 361);
     levelDelta = ROBO_ACTOR_STATS(targetActor)->expLevel - ROBO_ACTOR_STATS(roboActor)->expLevel;
     if (levelDelta < 0) {
         roboDebugLog(gRoboThinkSourceFile, 365, gRoboAnimaSkipMessage,
@@ -418,8 +418,8 @@ CombatCommand *roboUnitOwnedStat(BattleActor *roboActor, s32 statId) {
     s32 isUsable;
     CombatCommand *ownedStat;
 
-    isUsable = unitStatUsable(roboActor->battleUnit, statId);
-    ownedStat = battleSlotGet(statId);
+    isUsable = unitItemUsable(roboActor->battleUnit, statId);
+    ownedStat = battleItemRecordGet(statId);
     if ((isUsable != 0) && (battleItemCountGet(statId) > 0)) {
         return ownedStat;
     }
@@ -580,7 +580,7 @@ void roboQueueAttackRoll(BattleActor *roboActor) {
             assertFailed(gRoboAssertAttackPerCount, gRoboThinkSourceFile, 537);
         }
         percentRow = &gRoboAttackPercentTable[percentMode * 3];
-        debugLogSourcePosition(gRoboThinkSourceFile, 540, gRoboTargetDebugFormat, roboActor->messageParam, percentMode,
+        debugLogSourcePosition(gRoboThinkSourceFile, 540, gRoboTargetDebugFormat, roboActor->name, percentMode,
                       percentRow[0], percentRow[1], percentRow[2]);
         for (;;) {
             roll = xglSRand() % 100U;
@@ -615,9 +615,9 @@ void roboQueueAttackRoll(BattleActor *roboActor) {
     }
 }
 
-/* Interpolates the hit threshold for the unit's hp percent (hp * 100 / maxHp) and writes the threshold
+/* Interpolates the danger threshold for the unit's hp percent (hp * 100 / maxHp) and writes the threshold
  * and the percent through the out parameters; a failed interpolation reports a message instead. */
-void roboUnitCalcHitThreshold(BattleActor *roboActor, const ScalarKey *keys, s32 keyCount, s32 *thresholdOut,
+void roboUnitDangerPercent(BattleActor *roboActor, const ScalarKey *keys, s32 keyCount, s32 *thresholdOut,
                               s32 *percentOut) {
     f32 hitThreshold;
     BattleStats *ownerStats;
@@ -643,7 +643,7 @@ void roboUnitCalcHitThreshold(BattleActor *roboActor, const ScalarKey *keys, s32
     if (scalarKeysInterpolate(keys, keyCount, &hitThreshold, (ROBO_HP_PERCENT_FULL - percent)) == 0) {
         /* JP: 危険度判定に失敗！！ %s
          * EN: Danger level judgment failed!! %s */
-        debugLogSourcePosition(gRoboThinkSourceFile, 0x253, "\264\355\270\261\305\331\310\275\304\352\244\313\274\272\307\324\241\252\241\252 %s", roboActor->messageParam);
+        debugLogSourcePosition(gRoboThinkSourceFile, 0x253, "\264\355\270\261\305\331\310\275\304\352\244\313\274\272\307\324\241\252\241\252 %s", roboActor->name);
         return;
     }
     hitThresholdInt = (s32) hitThreshold;
@@ -651,7 +651,7 @@ void roboUnitCalcHitThreshold(BattleActor *roboActor, const ScalarKey *keys, s32
     *percentOut = percent;
 }
 
-/* Calculates the hit threshold of every unit of the list (roboStartCommandFlagged, 13 entries) that reaches the threshold
+/* Calculates the hit threshold of every unit of the list (the own-side slot list of roboCollectOwnSide, 13 entries) that reaches the threshold
  * floor, and writes the averages through the out parameters. Returns the number of units that counted. */
 s32 roboAverageHitThreshold(BattleActor *roboActor, const ScalarKey *keys, s32 keyCount, s32 *thresholdOut,
                   s32 *percentOut) {
@@ -663,13 +663,13 @@ s32 roboAverageHitThreshold(BattleActor *roboActor, const ScalarKey *keys, s32 k
     s32 hitPercent;
     BattleActor *unit;
 
-    commandCount = roboStartCommandFlagged(roboActor, commandList, 13);
+    commandCount = roboCollectOwnSide(roboActor, commandList, 13);
     *thresholdOut = 0;
     *percentOut = 0;
     matchCount = 0;
     for (listPosition = 0; listPosition < commandCount; listPosition++) {
         unit = roboBattleUnitGet(commandList[listPosition], gRoboThinkSourceFile, 614);
-        roboUnitCalcHitThreshold(unit, keys, keyCount, &hitThreshold, &hitPercent);
+        roboUnitDangerPercent(unit, keys, keyCount, &hitThreshold, &hitPercent);
         if (hitThreshold >= 31) {
             *thresholdOut += hitThreshold;
             matchCount++;
@@ -714,10 +714,10 @@ void roboUnitApplyFirstOwned(BattleActor *roboActor, s32 targetId, s32 *statIdLi
 void roboDebugLog(const char *file, s32 line, const char *format, ...);
 s32 roboAverageHitThreshold(BattleActor *roboActor, const ScalarKey *keys, s32 keyCount, s32 *thresholdOut, s32 *percentOut);
 
-/* Hit roll: when the roll under the threshold hits, applies stat set A if hpPercent >= limit, else set B.
+/* Party-wide healing decision: when the roll under the threshold hits, applies stat set A if hpPercent >= limit, else set B.
  * limit is 0x2D plus a roll of 0 to 9 (kept: the 0x2D base is the original's). The condition below keeps the
  * original's evaluation order, which decides the emitted code. */
-void roboUnitRollAction(BattleActor *roboActor, s32 targetId, s32 actionMode) {
+void roboThinkPartyHeal(BattleActor *roboActor, s32 targetId, s32 actionMode) {
     s32 hitThreshold;
     s32 hpPercent;
     s32 isHit;
@@ -761,9 +761,9 @@ const char gRoboTargetLabelLeader[32] = "==== thinkTarget:LEADER ====";
 
 const char gRoboTargetLabelLast[40] = "==== thinkTarget:LAST ====";
 
-/* Hit roll over the flagged command list: the unit with the highest threshold (at least 16) is the target. The
+/* Heals the most endangered ally: the own-side unit with the highest danger threshold (at least 16) is the target, when the list is the flagged command list: the unit with the highest threshold (at least 16) is the target. The
  * danger line is printed, then the roll under that threshold applies the owned stats of the target. */
-void roboHitRollBestTarget(BattleActor *roboActor, s32 restartFlag, const ScalarKey *keys, s32 keyCount) {
+void roboThinkHealMostEndangered(BattleActor *roboActor, s32 restartFlag, const ScalarKey *keys, s32 keyCount) {
     s32 commandList[16];
     s32 commandCount;
     s32 listPosition;
@@ -782,10 +782,10 @@ void roboHitRollBestTarget(BattleActor *roboActor, s32 restartFlag, const Scalar
     bestThreshold = 0;
     bestPercent = 0;
     if (queueIsEmpty(roboActor) != 0) {
-        commandCount = roboStartCommandFlagged(roboActor, commandList, 13);
+        commandCount = roboCollectOwnSide(roboActor, commandList, 13);
         for (listPosition = 0; listPosition < commandCount; listPosition++) {
             unit = roboBattleUnitGet(commandList[listPosition], gRoboThinkSourceFile, 694);
-            roboUnitCalcHitThreshold(unit, keys, keyCount, &hitThreshold, &hitPercent);
+            roboUnitDangerPercent(unit, keys, keyCount, &hitThreshold, &hitPercent);
             if (hitThreshold >= 16 && bestThreshold < hitThreshold) {
                 bestUnit = roboBattleUnitGet(commandList[listPosition], gRoboThinkSourceFile, 697);
                 bestPercent = hitPercent;
@@ -794,7 +794,7 @@ void roboHitRollBestTarget(BattleActor *roboActor, s32 restartFlag, const Scalar
         }
         if (bestUnit != 0) {
             owner = bestUnit->battleUnit;
-            roboDebugLog(gRoboThinkSourceFile, 0x2C1, gRoboDangerFormat, bestUnit->messageParam,
+            roboDebugLog(gRoboThinkSourceFile, 0x2C1, gRoboDangerFormat, bestUnit->name,
                           bestThreshold, (owner != 0 ? owner->stats : 0)->hp,
                           (owner != 0 ? owner->stats : 0)->maxHp, bestPercent);
             if ((s32) (xglSRand() % 100U) < bestThreshold) {
@@ -812,9 +812,9 @@ void roboHitRollBestTarget(BattleActor *roboActor, s32 restartFlag, const Scalar
     }
 }
 
-/* Walks the command list of the flagged start for the first unit that owns a stat. On a hit of the chance roll,
+/* Status cure decision: walks the own-side slot list for the first unit that owns a stat. On a hit of the chance roll,
  * the owner's self branch restarts the queue with value 5 when the pool bonus is set, else the first owned stat is applied. */
-void roboActorRollOwnedBonus(BattleActor *roboActor, s32 chancePercent) {
+void roboThinkCureStatus(BattleActor *roboActor, s32 chancePercent) {
     s32 commandList[16];
     s32 commandCount;
     s32 index;
@@ -825,7 +825,7 @@ void roboActorRollOwnedBonus(BattleActor *roboActor, s32 chancePercent) {
 
     owner = 0;
     if (queueIsEmpty(roboActor) != 0) {
-        commandCount = roboStartCommandFlagged(roboActor, commandList, 13);
+        commandCount = roboCollectOwnSide(roboActor, commandList, 13);
         for (index = 0; index < commandCount; index++) {
             unit = roboBattleUnitGet(commandList[index], gRoboThinkSourceFile, 733);
             if (roboUnitOwnedStatMask(unit) != 0) {
@@ -851,9 +851,9 @@ void roboActorRollOwnedBonus(BattleActor *roboActor, s32 chancePercent) {
 s32 roboParamCanStartMode(BattleActor *actor, s32 modeNumber);
 s32 roboModeIsActive(void *, s16);
 
-/* Despite the name, this reads the unit's mode fields (BattleStats modeNumber and activeMode): while activeMode is 0 it
+/* Decides the Anima start or the special: this reads the unit's mode fields (BattleStats modeNumber and activeMode): while activeMode is 0 it
  * may queue command modeNumber + 0xB (chance percent), otherwise, if roboModeIsActive accepts activeMode, activeMode + 0xE. */
-void roboUnitTickStatusEffects(BattleActor *roboActor, s32 chance)
+void roboThinkAnimaOrSpecial(BattleActor *roboActor, s32 chance)
 {
     BattleUnitSide *startSide;
     BattleUnitSide *activeSide;
@@ -929,13 +929,13 @@ s32 roboPickRandomTarget(BattleActor *roboActor) {
     s32 listByteOffset;
     s32 chosenTarget;
 
-    commandCount = roboStartCommandPlain(roboActor, commandList, 13);
+    commandCount = roboCollectOtherSide(roboActor, commandList, 13);
     if (commandCount <= 0) {
         assertFailed(gRoboAssertCountPositive, gRoboThinkSourceFile, 788);
     }
     listByteOffset = ((s32) xglSRand() % commandCount) << 2;
     chosenTarget = commandList[listByteOffset >> 2];
-    roboActor->unitIndex = chosenTarget;
+    roboActor->targetSlot = chosenTarget;
     if (chosenTarget != -1) {
         return;
     }
@@ -949,18 +949,18 @@ void roboPickActiveTarget(BattleActor *roboActor) {
     s32 index;
     BattleActor *unit;
 
-    commandCount = roboStartCommandFlagged(roboActor, commandList, 13);
+    commandCount = roboCollectOwnSide(roboActor, commandList, 13);
     if (commandCount <= 0) {
         assertFailed(gRoboAssertCountPositive, gRoboThinkSourceFile, 805);
     }
     for (index = 0; index < commandCount; index++) {
         unit = roboBattleUnitGet(commandList[index], gRoboThinkSourceFile, 808);
-        if (unit->active != 0) {
-            roboActor->unitIndex = unit->unitIndex;
+        if (unit->isLeader != 0) {
+            roboActor->targetSlot = unit->targetSlot;
             break;
         }
     }
-    if (roboActor->unitIndex == -1) {
+    if (roboActor->targetSlot == -1) {
         assertFailedWithFormat(gRoboAssertTargetSet, gRoboThinkSourceFile, 817, gRoboMsgThinkAfterEnd);
     }
 }
@@ -970,17 +970,17 @@ void roboPickTargetByRank(BattleActor *roboActor, s32 useLast) {
     s32 commandList[16];
     s32 commandCount;
 
-    commandCount = roboStartCommandPlain(roboActor, commandList, 13);
+    commandCount = roboCollectOtherSide(roboActor, commandList, 13);
     if (commandCount <= 0) {
         assertFailed(gRoboAssertCountPositive, gRoboThinkSourceFile, 830);
     }
     qsort(commandList, commandCount, 4, roboPairStatDelta);
     if (useLast != 0) {
-        roboActor->unitIndex = commandList[commandCount - 1];
+        roboActor->targetSlot = commandList[commandCount - 1];
     } else {
-        roboActor->unitIndex = commandList[0];
+        roboActor->targetSlot = commandList[0];
     }
-    if (roboActor->unitIndex == -1) {
+    if (roboActor->targetSlot == -1) {
         assertFailedWithFormat(gRoboAssertTargetSet, gRoboThinkSourceFile, 848, gRoboMsgThinkAfterEnd);
     }
 }
@@ -1036,10 +1036,10 @@ SbNativeMethod gRoboNativeMethods[32] = {
     { gRoboMethodNameSetTargetBIC, roboScriptNativeSetUnitIndex, 2 },
     { gRoboMethodNameAddAnimaPoint, roboScriptNativeAddPoints, 2 },
     { gRoboMethodNameEventStart, roboScriptNativeStopWait, 1 },
-    { gRoboMethodNameEventEnd, roboWaitMovieScript, 0 },
+    { gRoboMethodNameEventEnd, roboScriptNativeEventEndWait, 0 },
     { gRoboMethodNameKaoOpen, roboVmDispatchFourArgs, 4 },
     { gRoboMethodNameKaoOpen2, roboVmDispatchKeyed, 4 },
-    { gRoboMethodNameKaoWait, msgPutWait, 0 },
+    { gRoboMethodNameKaoWait, roboScriptNativeFaceCutInsWait, 0 },
     { gRoboMethodNameSearchBIC, roboScriptNativeFindByKey, 2 },
     { gRoboMethodNameSearch, roboMethodSearchTarget, 2 },
     { gRoboMethodNameGetInstance, roboVmUnitGetValue, 1 },
@@ -1047,22 +1047,23 @@ SbNativeMethod gRoboNativeMethods[32] = {
     { gRoboMethodNameCheckSpecial, roboScriptNativeModeActive, 2 },
     { gRoboMethodNameFlagOn, roboVmUnitAddFlags, 2 },
     { gRoboMethodNameDispSkillName, roboVmStartEntry, 1 },
-    { gRoboMethodNameMsgOpen, roboVmSeVoiceStart, 4 },
-    { gRoboMethodNameMsgWait, roboWaitSeVoiceEnabled, 0 },
-    { gRoboMethodNameMsgClose, roboVmSeVoiceStop, 0 },
+    { gRoboMethodNameMsgOpen, roboVmMessageWindowStart, 4 },
+    { gRoboMethodNameMsgWait, roboWaitMessageWindowEnabled, 0 },
+    { gRoboMethodNameMsgClose, roboVmMessageWindowStop, 0 },
     { gRoboMethodNameCheckLeader, roboScriptFirstLivingPartyIndex, 0 },
-    { gRoboMethodNameMenuCtrl, roboUnitSetValue, 2 },
-    { gRoboMethodNameTutorial, roboSavedThreadSlotGet, 0 },
-    { gRoboMethodNameShowCursor, roboVmSetVoiceOrigin, 2 },
-    { gRoboMethodNameHideCursor, roboSeVoiceCurrentClear, 0 },
-    { gRoboMethodNameMapRotXY, roboSetAngles, 2 },
-    { gRoboMethodNameSpecialFlag, roboVmSelectOrderUnit, 1 },
-    { gRoboMethodNameIsManual, roboUnitIsActive, 1 },
-    { gRoboMethodNameSetAlpha, roboUnitSetRatio, 2 },
-    { gRoboMethodNameDamageKind, roboStateTableInit, 0 },
+    { gRoboMethodNameMenuCtrl, roboScriptNativeMenuCtrl, 2 },
+    { gRoboMethodNameTutorial, roboScriptNativeTutorial, 0 },
+    { gRoboMethodNameShowCursor, roboScriptNativeShowCursor, 2 },
+    { gRoboMethodNameHideCursor, roboScriptNativeHideCursor, 0 },
+    { gRoboMethodNameMapRotXY, roboScriptNativeMapRotXY, 2 },
+    { gRoboMethodNameSpecialFlag, roboScriptNativeSpecialFlag, 1 },
+    { gRoboMethodNameIsManual, roboScriptNativeIsManual, 1 },
+    { gRoboMethodNameSetAlpha, roboScriptNativeSetAlpha, 2 },
+    { gRoboMethodNameDamageKind, roboScriptNativeDamageKind, 0 },
     { 0, 0, 0 },
 };
 
+/* Names of the battle flow states; no function reads this table. */
 const char *gRoboStateNames[10] = {
     gRoboStateNameDisable,
     gRoboStateNameStart,

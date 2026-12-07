@@ -32,10 +32,10 @@ void sceVif1PkCloseDirectHLCode(void *packet);
 void gifStateReset(void);
 void gifStateAddReg(int gifAddress, u64 gifData);
 void gifStateFlush(void);
-extern u16 movieFramebufferBasePage[];
-extern const char D_005427E8[16];
-extern unsigned int D_004C99C0[8];
-extern unsigned int D_004C99E0[8];
+extern u16 gRenderDisplayBufferBase[];
+extern const char gTiDrawJointPGlobalMatText[16];
+extern unsigned int gTiDrawJointJointColors[8];
+extern unsigned int gTiDrawJointDynamicColors[8];
 
 /* The point extent and point value the draw loops read (the globals object at 0xABA3C0). */
 typedef struct TiDrawJointGlobals {
@@ -43,7 +43,7 @@ typedef struct TiDrawJointGlobals {
     float pointExtent; /* +0xFA0 */
     float pointValue;  /* +0xFA4 */
 } TiDrawJointGlobals;
-extern TiDrawJointGlobals D_ABA3C0;
+extern TiDrawJointGlobals gTiDrawJointGlobals;
 
 /* Four-word GIF tag quadword written to the scratchpad packet. */
 typedef struct TiDrawJointGifTag {
@@ -81,6 +81,7 @@ static Vector4 tiDrawJointMeshPoints[16];
 extern Vector4 tiDrawJointMeshBase[16];
 extern Vector4 tiDrawJointRefAxis[1];
 
+/* Empty placeholder; its X2 homolog in TiDrawCollision.c is empty too. */
 void tiDrawCollisionDummy(void)
 {
 }
@@ -263,7 +264,7 @@ static inline TiHrcData *tiDrawJointHrc(XenoActor *actor) {
 #define TI_DRAW_JOINT_BYTES_AT(base, offset) ((char *) (base) + (offset))
 
 /* Draws one actor's hierarchy: the root locator's axes, then every joint, second joint, third joint, skip, dynamics
- * node and static locator as a mesh, with its axes when D_ABA3C0.pointValue is set. The point table is first rebuilt
+ * node and static locator as a mesh, with its axes when gTiDrawJointGlobals.pointValue is set. The point table is first rebuilt
  * from pointExtent. */
 void tiDrawJointDrawActor(XenoActor *actor, float (*pGlobalMat)[4][4], float (*currentMatrix)[4][4]) {
     float jointMatrix[4][4];
@@ -290,26 +291,26 @@ void tiDrawJointDrawActor(XenoActor *actor, float (*pGlobalMat)[4][4], float (*c
     dynamicNodes = (TiHrcDynamics *) TI_DRAW_JOINT_BYTES_AT(hrcData, hrcData->dynamicsOffset);
     staticLocators = (TiHrcLocator *) TI_DRAW_JOINT_BYTES_AT(hrcData, hrcData->staticOffset);
     if (pGlobalMat == 0) {
-        assertFailed(D_005427E8, tiDrawJointAssertFile, 245);
+        assertFailed(gTiDrawJointPGlobalMatText, tiDrawJointAssertFile, 245);
     }
     drawCount = 0;
     /* The box corners of the 16-point mesh, set from the point extent. */
-    tiDrawJointMeshBase[1].x = D_ABA3C0.pointExtent;
-    tiDrawJointMeshBase[1].y = D_ABA3C0.pointExtent;
-    tiDrawJointMeshBase[3].x = D_ABA3C0.pointExtent;
-    tiDrawJointMeshBase[3].y = -D_ABA3C0.pointExtent;
-    tiDrawJointMeshBase[5].x = D_ABA3C0.pointExtent;
-    tiDrawJointMeshBase[5].z = D_ABA3C0.pointExtent;
-    tiDrawJointMeshBase[7].x = D_ABA3C0.pointExtent;
-    tiDrawJointMeshBase[7].z = -D_ABA3C0.pointExtent;
-    tiDrawJointMeshBase[8].x = D_ABA3C0.pointExtent;
-    tiDrawJointMeshBase[8].y = D_ABA3C0.pointExtent;
-    tiDrawJointMeshBase[10].x = D_ABA3C0.pointExtent;
-    tiDrawJointMeshBase[10].y = -D_ABA3C0.pointExtent;
-    tiDrawJointMeshBase[12].x = D_ABA3C0.pointExtent;
-    tiDrawJointMeshBase[12].z = D_ABA3C0.pointExtent;
-    tiDrawJointMeshBase[14].x = D_ABA3C0.pointExtent;
-    tiDrawJointMeshBase[14].z = -D_ABA3C0.pointExtent;
+    tiDrawJointMeshBase[1].x = gTiDrawJointGlobals.pointExtent;
+    tiDrawJointMeshBase[1].y = gTiDrawJointGlobals.pointExtent;
+    tiDrawJointMeshBase[3].x = gTiDrawJointGlobals.pointExtent;
+    tiDrawJointMeshBase[3].y = -gTiDrawJointGlobals.pointExtent;
+    tiDrawJointMeshBase[5].x = gTiDrawJointGlobals.pointExtent;
+    tiDrawJointMeshBase[5].z = gTiDrawJointGlobals.pointExtent;
+    tiDrawJointMeshBase[7].x = gTiDrawJointGlobals.pointExtent;
+    tiDrawJointMeshBase[7].z = -gTiDrawJointGlobals.pointExtent;
+    tiDrawJointMeshBase[8].x = gTiDrawJointGlobals.pointExtent;
+    tiDrawJointMeshBase[8].y = gTiDrawJointGlobals.pointExtent;
+    tiDrawJointMeshBase[10].x = gTiDrawJointGlobals.pointExtent;
+    tiDrawJointMeshBase[10].y = -gTiDrawJointGlobals.pointExtent;
+    tiDrawJointMeshBase[12].x = gTiDrawJointGlobals.pointExtent;
+    tiDrawJointMeshBase[12].z = gTiDrawJointGlobals.pointExtent;
+    tiDrawJointMeshBase[14].x = gTiDrawJointGlobals.pointExtent;
+    tiDrawJointMeshBase[14].z = -gTiDrawJointGlobals.pointExtent;
     /* The GS setup packet: TEXFLUSH (0x3F), TEST_1 (0x47), FRAME_1 (0x4C) and ZBUF_1 (0x4E) through the GIF. */
     xglMatrixStackUnit();
     packet = xglPacketGetCurrent();
@@ -319,7 +320,7 @@ void tiDrawJointDrawActor(XenoActor *actor, float (*pGlobalMat)[4][4], float (*c
     gifStateAddReg(63, 0);
     gifStateAddReg(78, 0x31000000);
     gifStateAddReg(71, 0x30000);
-    gifStateAddReg(76, movieFramebufferBasePage[0] | 0x80000);
+    gifStateAddReg(76, gRenderDisplayBufferBase[0] | 0x80000);
     gifStateFlush();
     sceVif1PkCloseDirectHLCode(packet);
 
@@ -330,9 +331,9 @@ void tiDrawJointDrawActor(XenoActor *actor, float (*pGlobalMat)[4][4], float (*c
         } else {
             QuadwordCopyMatrix(jointMatrix, currentMatrix);
         }
-        if (D_ABA3C0.pointValue != 0.0f) {
+        if (gTiDrawJointGlobals.pointValue != 0.0f) {
             xglMatrixMul(jointMatrix, *currentMatrix, pGlobalMat[drawCount++]);
-            tiDrawJointDrawAxes(jointMatrix, D_ABA3C0.pointValue);
+            tiDrawJointDrawAxes(jointMatrix, gTiDrawJointGlobals.pointValue);
         }
     }
 
@@ -340,10 +341,10 @@ void tiDrawJointDrawActor(XenoActor *actor, float (*pGlobalMat)[4][4], float (*c
         if (joints[i].parent >= 0) {
             tiDrawJointOrientMesh(joints[i].translationDefault);
             xglMatrixMul(jointMatrix, *currentMatrix, pGlobalMat[joints[i].parent]);
-            tiDrawJointDrawMesh(jointMatrix, D_004C99C0);
-            if (D_ABA3C0.pointValue != 0.0f) {
+            tiDrawJointDrawMesh(jointMatrix, gTiDrawJointJointColors);
+            if (gTiDrawJointGlobals.pointValue != 0.0f) {
                 xglMatrixMul(jointMatrix, *currentMatrix, pGlobalMat[drawCount++]);
-                tiDrawJointDrawAxes(jointMatrix, D_ABA3C0.pointValue);
+                tiDrawJointDrawAxes(jointMatrix, gTiDrawJointGlobals.pointValue);
             }
         }
     }
@@ -355,10 +356,10 @@ void tiDrawJointDrawActor(XenoActor *actor, float (*pGlobalMat)[4][4], float (*c
                 if (secondJoints[i].parent >= 0) {
                     tiDrawJointOrientMesh(secondJoints[i].translationDefault);
                     xglMatrixMul(jointMatrix, *currentMatrix, pGlobalMat[secondJoints[i].parent]);
-                    tiDrawJointDrawMesh(jointMatrix, D_004C99C0);
-                    if (D_ABA3C0.pointValue != 0.0f) {
+                    tiDrawJointDrawMesh(jointMatrix, gTiDrawJointJointColors);
+                    if (gTiDrawJointGlobals.pointValue != 0.0f) {
                         xglMatrixMul(jointMatrix, *currentMatrix, pGlobalMat[drawCount++]);
-                        tiDrawJointDrawAxes(jointMatrix, D_ABA3C0.pointValue);
+                        tiDrawJointDrawAxes(jointMatrix, gTiDrawJointGlobals.pointValue);
                     }
                 }
                 i += 1;
@@ -373,10 +374,10 @@ void tiDrawJointDrawActor(XenoActor *actor, float (*pGlobalMat)[4][4], float (*c
                 if (thirdJoints[i].parent >= 0) {
                     tiDrawJointOrientMesh(thirdJoints[i].translationDefault);
                     xglMatrixMul(jointMatrix, *currentMatrix, pGlobalMat[thirdJoints[i].parent]);
-                    tiDrawJointDrawMesh(jointMatrix, D_004C99C0);
-                    if (D_ABA3C0.pointValue != 0.0f) {
+                    tiDrawJointDrawMesh(jointMatrix, gTiDrawJointJointColors);
+                    if (gTiDrawJointGlobals.pointValue != 0.0f) {
                         xglMatrixMul(jointMatrix, *currentMatrix, pGlobalMat[drawCount++]);
-                        tiDrawJointDrawAxes(jointMatrix, D_ABA3C0.pointValue);
+                        tiDrawJointDrawAxes(jointMatrix, gTiDrawJointGlobals.pointValue);
                     }
                 }
                 i += 1;
@@ -391,10 +392,10 @@ void tiDrawJointDrawActor(XenoActor *actor, float (*pGlobalMat)[4][4], float (*c
                 if (skips[i].parent >= 0) {
                     tiDrawJointOrientMesh(skips[i].translationDefault);
                     xglMatrixMul(jointMatrix, *currentMatrix, pGlobalMat[skips[i].parent]);
-                    tiDrawJointDrawMesh(jointMatrix, D_004C99C0);
-                    if (D_ABA3C0.pointValue != 0.0f) {
+                    tiDrawJointDrawMesh(jointMatrix, gTiDrawJointJointColors);
+                    if (gTiDrawJointGlobals.pointValue != 0.0f) {
                         xglMatrixMul(jointMatrix, *currentMatrix, pGlobalMat[drawCount++]);
-                        tiDrawJointDrawAxes(jointMatrix, D_ABA3C0.pointValue);
+                        tiDrawJointDrawAxes(jointMatrix, gTiDrawJointGlobals.pointValue);
                     }
                 }
                 i += 1;
@@ -409,10 +410,10 @@ void tiDrawJointDrawActor(XenoActor *actor, float (*pGlobalMat)[4][4], float (*c
             if (dynamicNodes->parent >= 0) {
                 tiDrawJointOrientMesh(&dynamicNodes->translationDefault.x);
                 xglMatrixMul(jointMatrix, *currentMatrix, pGlobalMat[dynamicNodes->parent]);
-                tiDrawJointDrawMesh(jointMatrix, D_004C99E0);
-                if (D_ABA3C0.pointValue != 0.0f) {
+                tiDrawJointDrawMesh(jointMatrix, gTiDrawJointDynamicColors);
+                if (gTiDrawJointGlobals.pointValue != 0.0f) {
                     xglMatrixMul(jointMatrix, *currentMatrix, pGlobalMat[drawCount++]);
-                    tiDrawJointDrawAxes(jointMatrix, D_ABA3C0.pointValue);
+                    tiDrawJointDrawAxes(jointMatrix, gTiDrawJointGlobals.pointValue);
                 }
             }
             collisionEntries = (char *) (dynamicNodes + 1);
@@ -430,9 +431,9 @@ void tiDrawJointDrawActor(XenoActor *actor, float (*pGlobalMat)[4][4], float (*c
                 } else {
                     QuadwordCopyMatrix(jointMatrix, currentMatrix);
                 }
-                if (D_ABA3C0.pointValue != 0.0f) {
+                if (gTiDrawJointGlobals.pointValue != 0.0f) {
                     xglMatrixMul(jointMatrix, *currentMatrix, pGlobalMat[drawCount++]);
-                    tiDrawJointDrawAxes(jointMatrix, D_ABA3C0.pointValue);
+                    tiDrawJointDrawAxes(jointMatrix, gTiDrawJointGlobals.pointValue);
                 }
                 i += 1;
             } while (i < tiDrawJointHrc(actor)->staticCount);
@@ -483,13 +484,13 @@ Vector4 tiDrawJointMeshBase[16] = {
 Vector4 tiDrawJointRefAxis[1] = {
     { 1.0f, 0.0f, 0.0f, 1.0f }
 };
-unsigned int D_004C99C0[8] = {
+unsigned int gTiDrawJointJointColors[8] = {
     0x60, 0x60, 0xAA, 0xFF, 0xCC, 0xAA, 0xFF, 0xFF
 };
-unsigned int D_004C99E0[8] = {
+unsigned int gTiDrawJointDynamicColors[8] = {
     0xAA, 0x60, 0x60, 0xFF, 0xFF, 0xCC, 0xAA, 0xFF
 };
 
 /* .rodata: the assert file name and the pGlobalMat literal of tiDrawJointDrawActor. */
 const char tiDrawJointAssertFile[24] = "TiDrawJoint.euc.c";
-const char D_005427E8[16] = "pGlobalMat";
+const char gTiDrawJointPGlobalMatText[16] = "pGlobalMat";

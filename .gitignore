@@ -19,6 +19,7 @@
 !/requirements.txt
 !/src/
 !/include/
+!/documentation/
 !/config/
 !/tools/
 !/.github/

@@ -1,0 +1,6 @@
+#ifndef INCLUDE_MAIN_MODELVIEWER_H
+#define INCLUDE_MAIN_MODELVIEWER_H
+
+void modelViewerStart(void);
+
+#endif /* INCLUDE_MAIN_MODELVIEWER_H */

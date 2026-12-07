@@ -18,8 +18,8 @@ void *roboCurrentBattleUnitGet(s32 battleSlot);
 void battleMenuCommandRun(void *battleUnit, s32 unitSetting);
 s32 vmArgGet(s32 thread, s32 argIndex);
 
-/* VM native: sets value on the battle unit named by the first argument. */
-s32 roboUnitSetValue(s32 thread) {
+/* VM native menuCtrl: runs the menu command (second argument) on the battle unit named by the first argument. */
+s32 roboScriptNativeMenuCtrl(s32 thread) {
     BattleActor *battleUnit;
     s32 unitId;
     s32 valueToSet;
@@ -31,40 +31,40 @@ s32 roboUnitSetValue(s32 thread) {
     return 1;
 }
 
-/* The current thread slot of gSbThreadBlock, or -1 when the slot is not saved. */
-s32 roboSavedThreadSlotGet(void) {
-    if (!(gSbThreadBlock.threadFlags & SB_THREAD_SLOT_SAVED)) {
+/* VM native tutorial: the current thread slot of gBattleRequest, or -1 when the slot is not saved. */
+s32 roboScriptNativeTutorial(void) {
+    if (!(gBattleRequest.battleFlags & BATTLE_REQUEST_SLOT_SAVED)) {
         return -1;
     }
-    return gSbThreadBlock.currentThreadSlot;
+    return gBattleRequest.enemySlot;
 }
 
-#include "main/tu374.h"
+#include "main/battleHudWidgets.h"
 
-void seVoiceSetCurrent(s32 newValue);
+void pointerRingSetActive(s32 newValue);
 
-/* VM native: sets the voice origin from arguments 1 (x) and 2 (y), then sets current voice 1. */
-s32 roboVmSetVoiceOrigin(s32 thread) {
-    SeVoiceOrigin position;
+/* VM native showCursor: sets the message window origin from arguments 1 (x) and 2 (y) and turns the cursor on. */
+s32 roboScriptNativeShowCursor(s32 thread) {
+    PointerRingOrigin position;
     s32 x = vmArgGet(thread, 1);
     s32 y = vmArgGet(thread, 2);
 
     position.y = y;
     position.x = x;
-    seVoiceBankSetOrigin(position);
-    seVoiceSetCurrent(1);
+    pointerRingSetOrigin(position);
+    pointerRingSetActive(1);
     return 1;
 }
 
-/* Clears the current se voice. */
-void roboSeVoiceCurrentClear(void) {
-    seVoiceSetCurrent(0);
+/* VM native hideCursor: turns the cursor off. */
+void roboScriptNativeHideCursor(void) {
+    pointerRingSetActive(0);
 }
 
-void actorSetRotationXY(RoboBattleState *battleState, f32 rotationX, f32 rotationY);
+void roboMapSetAngles(RoboBattleState *battleState, f32 rotationX, f32 rotationY);
 
-/* VM native: sets the robo rotation (yaw, pitch) from two arguments given in hundredths of a degree. */
-void roboSetAngles(s32 thread) {
+/* VM native mapRotXY: sets the rotation of the battle map from two arguments given in hundredths of a degree. */
+void roboScriptNativeMapRotXY(s32 thread) {
     f32 yawArg;
     f32 pitchArg;
     float unitsPerDegree;
@@ -74,34 +74,35 @@ void roboSetAngles(s32 thread) {
     pitchArg = vmArgGet(thread, 2);
     unitsPerDegree = 100.0f;
     battleState = roboBattleStateBlockGet();
-    actorSetRotationXY(battleState, ((yawArg / unitsPerDegree) / 180.0f) * PI_F, ((pitchArg / 100.0f) / 180.0f) * PI_F);
+    roboMapSetAngles(battleState, ((yawArg / unitsPerDegree) / 180.0f) * PI_F, ((pitchArg / 100.0f) / 180.0f) * PI_F);
 }
 
-void roboOrderSetCurrentUnit();
+void roboSpecialFlagsSet();
 
-/* VM native: selects the unit named by the first argument as the current order unit. */
-void roboVmSelectOrderUnit(s32 thread) {
-    s32 unitId;
+/* VM native specialFlag: writes the first argument into the special flag word of the battle (no unit is selected). */
+void roboScriptNativeSpecialFlag(s32 thread) {
+    s32 specialFlags;
 
-    unitId = vmArgGet(thread, 1);
-    roboOrderSetCurrentUnit(unitId);
+    specialFlags = vmArgGet(thread, 1);
+    roboSpecialFlagsSet(specialFlags);
 }
 
-s32 roboActorIsSettled();
+s32 roboActorIsManual();
 
-/* VM native: 1 when the unit named by the first argument is active, else 0. */
-s32 roboUnitIsActive(s32 thread) {
+/* VM native isManual: 1 when the unit named by the first argument is under manual control (or the leader), else 0. */
+s32 roboScriptNativeIsManual(s32 thread) {
     s32 unitId;
     BattleActor *battleUnit;
 
     unitId = vmArgGet(thread, 1);
     battleUnit = roboCurrentBattleUnitGet(unitId);
-    return roboActorIsSettled(battleUnit) != 0;
+    return roboActorIsManual(battleUnit) != 0;
 }
 
-/* VM native: sets the ratio of the unit named by the first argument from a percent (second argument). */
-s32 roboUnitSetRatio(s32 thread) {
-    f32 ratio;
+/* VM native setAlpha: sets the opacity (current and target) of the unit named by the first argument from a percent
+ * (second argument). */
+s32 roboScriptNativeSetAlpha(s32 thread) {
+    f32 alpha;
     s32 unitId;
     s32 percent;
     BattleActor *actor;
@@ -110,9 +111,9 @@ s32 roboUnitSetRatio(s32 thread) {
     percent = vmArgGet(thread, 2);
     actor = roboCurrentBattleUnitGet(unitId);
     if (battleActorHasUnitHandle(actor) != 0) {
-        ratio = percent / 100.0f;
-        actor->ratioShadow = ratio;
-        actor->ratio = ratio;
+        alpha = percent / 100.0f;
+        actor->targetAlpha = alpha;
+        actor->alpha = alpha;
     }
     return 1;
 }

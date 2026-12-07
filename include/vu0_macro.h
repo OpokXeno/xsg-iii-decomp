@@ -349,7 +349,7 @@
         : "r" (destination), "r" (source) \
         : "memory")
 
-/* The current matrix (vf26-vf29, as the vu0* rotation functions of vu0_matrix.c/vu0_rotate.c keep it) =
+/* The current matrix (vf27-vf30, as the vu0* rotation functions of vu0_matrix.c/vu0_rotate.c keep it) =
  * identity: rows 0-2 from the identity table, row 3 from vf0. */
 #define Vu0SetCurrentIdentity(identity) \
     __asm__ __volatile__( \

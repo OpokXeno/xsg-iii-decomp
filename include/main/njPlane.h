@@ -8,9 +8,9 @@ typedef struct NjPlane {
     f32 offset_y;           /* 0x04 */
     f32 tint[3];            /* 0x08, passed as a vector to njPlaneTintVectorSet */
     f32 level;              /* 0x14, clamped to 0..127 */
-    f32 origin_x;           /* 0x18 */
-    f32 origin_y;           /* 0x1C */
-    s32 color;              /* 0x20 */
+    f32 width;           /* 0x18 plane width in pixels */
+    f32 height;           /* 0x1C plane height in pixels */
+    s32 depth;              /* 0x20 GS Z value (depth) of the plane, not a colour */
     s32 mode;               /* 0x24 */
     s32 bounds[4];          /* 0x28..0x37 */
     u8 unk_38[0x48];

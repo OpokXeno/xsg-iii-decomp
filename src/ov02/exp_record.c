@@ -1,12 +1,13 @@
 /*
- * OV02 original TU 17: 0x00a874a0..0x00a88a08 (23 functions)
+ * Growth records of the party: one ExpRecord per character key (experience, skill points, learned ethers, tech attacks,
+ * skills and special attacks), the level ups and their stat growth, and a few damage helpers of the battle slots.
  */
 #include "common.h"
 #include "ov02/battle_data_records.h"
 #include "ov02/item_pool_bonus.h"
 #include "ov02/exp_record.h"
 #include "ov02/battle_inventory.h"
-#include "ov02/mons_slot.h"
+#include "ov02/battleMapRecord.h"
 #include "ov02/calc_hit.h"
 #include "ov02/robo.h"
 #include "main/battle_shared.h"
@@ -32,8 +33,8 @@ enum GrowthStat {
     GROWTH_MAX_EP
 };
 
-/* Fills every experience record: clears them, then gives each battle unit's record its entry numbers as slot flags and
- * its fallback value as an action key. */
+/* Fills every growth record: clears them, then each character learns the ethers of its entryNumbers and the special attack
+ * of its fallbackValue. */
 void expRecordsInit(void)
 {
     BattleStats *unitRecord;
@@ -50,14 +51,14 @@ void expRecordsInit(void)
         kinds = unitRecord->entryNumbers;
         do {
             if (*kinds != 0) {
-                slotFlagSet(i, *kinds);
+                etherLearn(i, *kinds);
             }
             entriesLeft--;
             kinds++;
         } while (entriesLeft >= 0);
         fallbackKey = &unitRecord->fallbackValue;
         if (*fallbackKey != 0) {
-            actionKeyAdd(i, *fallbackKey);
+            specialAttackLearn(i, *fallbackKey);
         }
         i++;
     } while (i < BATTLE_UNIT_COUNT);
@@ -71,30 +72,30 @@ ExpRecord *expRecordGet(s32 recordNumber) {
     return &gExpRecords[recordNumber - 1];
 }
 
-/* Sets slot flag flagNumber (1-based, 1..EXP_SLOT_FLAG_BITS) of record recordNumber; returns 1 when set, 0 when out of range. */
-s32 slotFlagSet(s32 recordNumber, s32 flagNumber)
+/* Learns ether flagNumber (1-based, 1..EXP_ETHER_BITS; slotFlags) in record recordNumber; returns 1 when set, 0 when out of range. */
+s32 etherLearn(s32 recordNumber, s32 flagNumber)
 {
     s32 flagBitPosition;
 
     flagNumber = flagNumber - 1;
-    if ((unsigned int) flagNumber >= EXP_SLOT_FLAG_BITS) {
+    if ((unsigned int) flagNumber >= EXP_ETHER_BITS) {
         return 0;
     }
     flagBitPosition = flagNumber;
     flagNumber = 0; /* kept: this store decides the emitted order; the code does not match without it */
-    expRecordGet(recordNumber)->slotFlags[flagBitPosition / 8] |= 1 << (flagBitPosition % 8);
+    expRecordGet(recordNumber)->learnedEthers[flagBitPosition / 8] |= 1 << (flagBitPosition % 8);
     return 1;
 }
 
-/* Tests slot flag flagNumber of record recordNumber. A recordNumber of BATTLE_UNIT_COUNT or more looks flagNumber up in
+/* Tests whether ether flagNumber is learned in record recordNumber. A recordNumber of BATTLE_UNIT_COUNT or more looks flagNumber up in
  * the entry numbers of that battle unit instead; 0 when out of range or clear. */
-s32 slotFlagIsSet(s32 recordNumber, s32 flagNumber)
+s32 etherIsLearned(s32 recordNumber, s32 flagNumber)
 {
     s32 flagBitPosition;
     s32 i;
 
     flagBitPosition = flagNumber - 1;
-    if ((unsigned int) flagBitPosition >= EXP_SLOT_FLAG_BITS) {
+    if ((unsigned int) flagBitPosition >= EXP_ETHER_BITS) {
         return 0;
     }
     if (recordNumber >= BATTLE_UNIT_COUNT) {
@@ -107,61 +108,61 @@ s32 slotFlagIsSet(s32 recordNumber, s32 flagNumber)
     }
     /* kept: reusing flagNumber for the bit position decides the emitted order; the code does not match without it */
     flagNumber = flagBitPosition;
-    return ((unsigned int) expRecordGet(recordNumber)->slotFlags[flagNumber / 8] >> (flagNumber % 8)) & 1;
+    return ((unsigned int) expRecordGet(recordNumber)->learnedEthers[flagNumber / 8] >> (flagNumber % 8)) & 1;
 }
 
-/* Sets flag number flagNumber (1-based, 1..EXP_FLAG_BITS) in the flag bits of record recordNumber: returns 1 when set, 0 when it is out of range. */
-s32 expRecordFlagSet(s32 recordNumber, s32 flagNumber)
+/* Learns skill flagNumber (1-based, 1..EXP_SKILL_BITS; flagBits) in record recordNumber: returns 1 when set, 0 when it is out of range. */
+s32 skillLearn(s32 recordNumber, s32 flagNumber)
 {
     s32 flagBitPosition;
 
     flagNumber = flagNumber - 1;
-    if ((unsigned int) flagNumber >= EXP_FLAG_BITS) {
+    if ((unsigned int) flagNumber >= EXP_SKILL_BITS) {
         return 0;
     }
     flagBitPosition = flagNumber;
     flagNumber = 0; /* kept: this store decides the emitted order; the code does not match without it */
-    expRecordGet(recordNumber)->flagBits[flagBitPosition / 8] |= 1 << (flagBitPosition % 8);
+    expRecordGet(recordNumber)->learnedSkills[flagBitPosition / 8] |= 1 << (flagBitPosition % 8);
     return 1;
 }
 
-/* Tests flag number flagNumber (1-based, 1..EXP_FLAG_BITS) of the flag bits of record recordNumber: returns 1 when that flag is set, 0 when it is clear or out of range. */
-s32 expRecordFlagIsSet(s32 recordNumber, s32 flagNumber)
+/* Tests whether skill flagNumber (1-based, 1..EXP_SKILL_BITS) is learned in record recordNumber: returns 1 when it is, 0 when it is clear or out of range. */
+s32 skillIsLearned(s32 recordNumber, s32 flagNumber)
 {
     ExpRecord *expRecord;
     s32 flagBitPosition;
 
     flagNumber = flagNumber - 1;
-    if ((unsigned int)flagNumber >= EXP_FLAG_BITS) {
+    if ((unsigned int)flagNumber >= EXP_SKILL_BITS) {
         return 0;
     }
     flagBitPosition = flagNumber;
     flagNumber = 0; /* kept: this store decides the emitted order; the code does not match without it */
     expRecord = expRecordGet(recordNumber);
-    return ((unsigned int)expRecord->flagBits[flagBitPosition / 8] >> (flagBitPosition % 8)) & 1;
+    return ((unsigned int)expRecord->learnedSkills[flagBitPosition / 8] >> (flagBitPosition % 8)) & 1;
 }
 
-/* Clears flag number flagNumber (1-based, 1..EXP_FLAG_BITS) of the flag bits of record recordNumber: returns 1 when the flag
- * was in range, 0 when it was not. Sibling of expRecordFlagIsSet, which tests instead of clearing. */
-s32 expRecordFlagClear(s32 recordNumber, s32 flagNumber)
+/* Forgets skill flagNumber (1-based, 1..EXP_SKILL_BITS) of record recordNumber: returns 1 when the flag was in range, 0 when
+ * it was not. Sibling of skillIsLearned, which tests instead of clearing. */
+s32 skillForget(s32 recordNumber, s32 flagNumber)
 {
     ExpRecord *expRecord;
     s32 flagBitPosition;
 
     flagNumber = flagNumber - 1;
-    if ((unsigned int)flagNumber >= EXP_FLAG_BITS) {
+    if ((unsigned int)flagNumber >= EXP_SKILL_BITS) {
         return 0;
     }
     flagBitPosition = flagNumber;
     flagNumber = 0; /* kept: this store decides the emitted order; the code does not match without it */
     expRecord = expRecordGet(recordNumber);
-    expRecord->flagBits[flagBitPosition / 8] &= ~(1 << (flagBitPosition % 8));
+    expRecord->learnedSkills[flagBitPosition / 8] &= ~(1 << (flagBitPosition % 8));
     return 1;
 }
 
-/* Sets item flag flagNumber (1-based, 1..EXP_ITEM_FLAG_BITS) of record recordNumber when the unit's word and the action mask
- * of item entry flagNumber share a bit; returns 1 when set, 0 when out of range or no bit is shared. */
-s32 battleItemFlagSet(s32 recordNumber, s32 flagNumber)
+/* Learns tech attack flagNumber (1-based, 1..EXP_ITEM_FLAG_BITS; itemFlags) in record recordNumber when the character's mask and the
+ * action mask of the tech attack share a bit; returns 1 when set, 0 when out of range or no bit is shared. */
+s32 techAttackLearn(s32 recordNumber, s32 flagNumber)
 {
     ExpRecord *expRecord;
     s32 flagBitPosition;
@@ -172,8 +173,8 @@ s32 battleItemFlagSet(s32 recordNumber, s32 flagNumber)
     if ((unsigned int)flagBitPosition >= EXP_ITEM_FLAG_BITS) {
         return 0;
     }
-    unitMask = battleGetU16Entry(recordNumber);
-    itemMask = battleItemEntryGet(flagNumber)->actionMask;
+    unitMask = battleCharacterMaskGet(recordNumber);
+    itemMask = battleArtsEntryGet(flagNumber)->actionMask;
     unitMask = unitMask & itemMask;
     if (!unitMask) {
         return 0;
@@ -181,13 +182,13 @@ s32 battleItemFlagSet(s32 recordNumber, s32 flagNumber)
     /* kept: reusing flagNumber for the bit position decides the emitted order; the code does not match without it */
     flagNumber = flagBitPosition;
     expRecord = expRecordGet(recordNumber);
-    expRecord->itemFlags[flagNumber / 8] |= 1 << (flagNumber % 8);
+    expRecord->learnedTechAttacks[flagNumber / 8] |= 1 << (flagNumber % 8);
     return 1;
 }
 
-/* Tests item flag slotNumber (1-based, 1..EXP_ITEM_FLAG_BITS) of record recordNumber when the item entry's mask
- * has it; 0 when out of range, masked off or clear. */
-s32 battleItemFlagIsSet(s32 recordNumber, s32 slotNumber)
+/* Tests whether tech attack slotNumber (1-based, 1..EXP_ITEM_FLAG_BITS) is learned in record recordNumber, when the
+ * character's mask allows it; 0 when out of range, masked off or clear. */
+s32 techAttackIsLearned(s32 recordNumber, s32 slotNumber)
 {
     s32 masked;
     s32 flagBitPosition;
@@ -197,19 +198,19 @@ s32 battleItemFlagIsSet(s32 recordNumber, s32 slotNumber)
     if ((unsigned int)flagBitPosition >= EXP_ITEM_FLAG_BITS) {
         return masked;
     }
-    masked = battleGetU16Entry(recordNumber);
-    masked &= battleItemEntryGet(slotNumber)->actionMask;
+    masked = battleCharacterMaskGet(recordNumber);
+    masked &= battleArtsEntryGet(slotNumber)->actionMask;
     if (!masked) {
         return 0;
     }
     /* kept: reusing slotNumber for the bit position decides the emitted order; the code does not match without it */
     slotNumber = flagBitPosition;
-    return (((unsigned int)expRecordGet(recordNumber)->itemFlags[slotNumber / 8]) >> (slotNumber % 8)) & 1;
+    return (((unsigned int)expRecordGet(recordNumber)->learnedTechAttacks[slotNumber / 8]) >> (slotNumber % 8)) & 1;
 }
 
-/* Adds ownerSlot to the action keys of record recordNumber when the unit's word and the action mask of ownerSlot share a
- * bit. Returns 1 when the key is there or was put in a free key, 0 otherwise. */
-s32 actionKeyAdd(s32 recordNumber, s32 ownerSlot)
+/* Learns special attack ownerSlot (actionKeys) in record recordNumber when the character's mask and the action mask of the
+ * attack share a bit. Returns 1 when it is there or was put in a free entry, 0 otherwise. */
+s32 specialAttackLearn(s32 recordNumber, s32 ownerSlot)
 {
     s32 i;
     u16 unitMask;
@@ -218,29 +219,29 @@ s32 actionKeyAdd(s32 recordNumber, s32 ownerSlot)
     if ((u32) (ownerSlot - 1) >= 0x36) {
         return 0;
     }
-    unitMask = battleGetU16Entry(recordNumber);
-    actionMask = battleActionEntryGet(ownerSlot)->actionMask;
+    unitMask = battleCharacterMaskGet(recordNumber);
+    actionMask = battleSpecialEntryGet(ownerSlot)->actionMask;
     unitMask = unitMask & actionMask;
     if (!unitMask) {
         return 0;
     }
     for (i = 0; i < EXP_RECORD_ACTION_KEYS; i++) {
-        if (expRecordGet(recordNumber)->actionKeys[i] == ownerSlot) {
+        if (expRecordGet(recordNumber)->specialAttacks[i] == ownerSlot) {
             return 1;
         }
     }
     for (i = 0; i < EXP_RECORD_ACTION_KEYS; i++) {
-        if (expRecordGet(recordNumber)->actionKeys[i] == 0) {
-            expRecordGet(recordNumber)->actionKeys[i] = ownerSlot;
+        if (expRecordGet(recordNumber)->specialAttacks[i] == 0) {
+            expRecordGet(recordNumber)->specialAttacks[i] = ownerSlot;
             return 1;
         }
     }
     return 0;
 }
 
-/* Returns 1 when ownerSlot is one of the action keys of record recordNumber and its action mask is in the unit's word, 0
+/* Returns 1 when special attack ownerSlot is one of the actionKeys of record recordNumber and its action mask is in the unit's word, 0
  * otherwise. A recordNumber of BATTLE_UNIT_COUNT or more tests the fallback value of that battle unit instead. */
-s32 battleActionKeyIsHeld(s32 recordNumber, s32 ownerSlot)
+s32 specialAttackIsLearned(s32 recordNumber, s32 ownerSlot)
 {
     s32 unitMask;
     s32 keyIndex;
@@ -257,12 +258,12 @@ s32 battleActionKeyIsHeld(s32 recordNumber, s32 ownerSlot)
         }
         return 0;
     }
-    unitMask = battleGetU16Entry(recordNumber);
-    if (!(unitMask & battleActionEntryGet(ownerSlot)->actionMask)) {
+    unitMask = battleCharacterMaskGet(recordNumber);
+    if (!(unitMask & battleSpecialEntryGet(ownerSlot)->actionMask)) {
         return 0;
     }
     for (keyIndex = 0; keyIndex < EXP_RECORD_ACTION_KEYS; keyIndex++) {
-        if (expRecordGet(recordNumber)->actionKeys[keyIndex] == ownerSlot) {
+        if (expRecordGet(recordNumber)->specialAttacks[keyIndex] == ownerSlot) {
             return 1;
         }
     }
@@ -270,7 +271,7 @@ s32 battleActionKeyIsHeld(s32 recordNumber, s32 ownerSlot)
 }
 
 /* Returns the use count of action key key in record recordNumber, 0 when the key is not there or the record is out of range. */
-short actionCountGet(s32 recordNumber, s32 key)
+short specialAttackUseCountGet(s32 recordNumber, s32 key)
 {
     s32 i;
 
@@ -281,7 +282,7 @@ short actionCountGet(s32 recordNumber, s32 key)
         return 0;
     }
     for (i = 0; i < EXP_RECORD_ACTION_KEYS; i++) {
-        if (expRecordGet(recordNumber)->actionKeys[i] == key) {
+        if (expRecordGet(recordNumber)->specialAttacks[i] == key) {
             return expRecordGet(recordNumber)->actionCounts[i].sv;
         }
     }
@@ -289,7 +290,7 @@ short actionCountGet(s32 recordNumber, s32 key)
 }
 
 /* Adds one use to action key key of record recordNumber, clamping its count to 0..ACTION_COUNT_MAX. */
-void actionCountIncrement(s32 recordNumber, s32 key)
+void specialAttackUseCountIncrement(s32 recordNumber, s32 key)
 {
     s32 i;
 
@@ -300,7 +301,7 @@ void actionCountIncrement(s32 recordNumber, s32 key)
         return;
     }
     for (i = 0; i < EXP_RECORD_ACTION_KEYS; i++) {
-        if (expRecordGet(recordNumber)->actionKeys[i] == key) {
+        if (expRecordGet(recordNumber)->specialAttacks[i] == key) {
             expRecordGet(recordNumber)->actionCounts[i].up += 1;
             if (expRecordGet(recordNumber)->actionCounts[i].sv < 0) {
                 expRecordGet(recordNumber)->actionCounts[i].sv = 0;
@@ -314,9 +315,9 @@ void actionCountIncrement(s32 recordNumber, s32 key)
     }
 }
 
-/* Level for the experience points: the thresholds are 6, 15, 27, ... (each step grows by 3 more). Returns
- * the number of thresholds reached, minus one. */
-s32 levelFromExpPoints(s32 expPoints)
+/* Level for a tally (the use count of a special attack, or the kill counter of a battle slot): the thresholds are 6, 15, 27, ...
+ * (each step grows by 3 more). Returns the number of thresholds reached, minus one. */
+s32 levelFromTally(s32 tally)
 {
     s32 threshold;
     s32 thresholdStep;
@@ -324,7 +325,7 @@ s32 levelFromExpPoints(s32 expPoints)
 
     threshold = 6;
     level = 2;
-    if (expPoints >= threshold)
+    if (tally >= threshold)
     {
         thresholdStep = 6;
         do
@@ -333,19 +334,19 @@ s32 levelFromExpPoints(s32 expPoints)
             threshold += thresholdStep;
             level += 1;
         }
-        while (expPoints >= threshold);
+        while (tally >= threshold);
     }
     return level - 1;
 }
 
-/* The level of action key key: the level of its experience points (actionCountGet), clamped to 1..BATTLE_LEVEL_MAX. */
-s32 battleGetClampedLevel(s32 recordNumber, s32 key)
+/* The level of special attack key: the level of its use count (specialAttackUseCountGet), clamped to 1..BATTLE_LEVEL_MAX. */
+s32 specialAttackLevelGet(s32 recordNumber, s32 key)
 {
     s32 level;
-    s32 expPoints;
+    s32 useCount;
 
-    expPoints = actionCountGet(recordNumber, key);
-    level = levelFromExpPoints(expPoints);
+    useCount = specialAttackUseCountGet(recordNumber, key);
+    level = levelFromTally(useCount);
     if (level <= 0)
     {
         level = 1;
@@ -357,12 +358,13 @@ s32 battleGetClampedLevel(s32 recordNumber, s32 key)
     return level;
 }
 
-/* The level of battle slot slotNumber from its skill points (BattleStats.skillPoints), clamped to 1..BATTLE_LEVEL_MAX. */
+/* The level of battle slot slotNumber from its kill counter (BattleStats.killCount, a counter used for special attack
+ * levels, not the skill points of the record), clamped to 1..BATTLE_LEVEL_MAX. */
 s32 slotLevelGet(s32 slotNumber)
 {
     s32 level;
 
-    level = levelFromExpPoints(battleEntrySlot(slotNumber)->skillPoints);
+    level = levelFromTally(battleEntrySlot(slotNumber)->killCount);
     if (level <= 0)
     {
         level = 1;
@@ -404,7 +406,7 @@ s32 expAdd(s32 key, s32 gain)
         levelsGained++;
         level++;
         battleEntry->expLevel = level;
-        expStep = ((PackedExpWord *)battleWordEntryGet((signed char)level))->expForLevel;
+        expStep = ((PackedExpWord *)battleExpNeededGet((signed char)level))->expForLevel;
         expRecord->expToNext = expRecord->expToNext + expStep;
         growthApply(key);
         /* kept: the original calls unitGetValueById here and drops the result */
@@ -428,7 +430,7 @@ void growthApply(s32 key)
     s32 newStat;
     s32 growthIndex;
 
-    form = battleFormEntryGet(key);
+    form = battleGrowthEntryGet(key);
     expRecord = expRecordGet(key);
     battleEntry = battleEntrySlot(key);
     for (growthIndex = 0; growthIndex < EXP_RECORD_GROWTH_COUNT; growthIndex++) {
@@ -489,13 +491,13 @@ void growthApply(s32 key)
             battleEntry->evadeRate = newStat;
             break;
         case GROWTH_ROLL_BIAS:
-            newStat = battleEntry->rollBias + delta;
+            newStat = battleEntry->speed + delta;
             if (newStat < 0) {
                 newStat = 0;
             } else if (newStat > PERCENT_MAX) {
                 newStat = PERCENT_MAX;
             }
-            battleEntry->rollBias = newStat;
+            battleEntry->speed = newStat;
             break;
         case GROWTH_MAX_HP:
             battleEntry->maxHp += delta;
@@ -542,28 +544,28 @@ void growthApply(s32 key)
     }
 }
 
-/* Applies group entry key (1-based, below 13) of group groupNumber: its kind picks the setter that takes its id (slot flag,
- * item flag, action key or experience flag). Returns the group entry, or 0 when key or group is out of range or the kind is
+/* Applies the learn table entry of character key (1-based, below 13) at level groupNumber: its kind picks what is learned
+ * (an ether, a tech attack, a special attack or a skill). Returns the group entry, or 0 when key or group is out of range or the kind is
  * unknown. */
 LearnGroupEntry *groupEntryApply(s32 key, s32 groupNumber)
 {
     LearnGroup *entryGroup;
 
     if (key != 0 && key < 13) {
-        entryGroup = battleGroupEntryGet(groupNumber);
+        entryGroup = battleLevelLearnEntryGet(groupNumber);
         if (entryGroup != 0) {
             switch (entryGroup->entries[key - 1].kind) {
-            case GROUP_KIND_SLOT_FLAG:
-                slotFlagSet(key, entryGroup->entries[key - 1].id);
+            case GROUP_KIND_ETHER:
+                etherLearn(key, entryGroup->entries[key - 1].id);
                 break;
-            case GROUP_KIND_ITEM_FLAG:
-                battleItemFlagSet(key, entryGroup->entries[key - 1].id);
+            case GROUP_KIND_TECH_ATTACK:
+                techAttackLearn(key, entryGroup->entries[key - 1].id);
                 break;
-            case GROUP_KIND_ACTION_KEY:
-                actionKeyAdd(key, entryGroup->entries[key - 1].id);
+            case GROUP_KIND_SPECIAL_ATTACK:
+                specialAttackLearn(key, entryGroup->entries[key - 1].id);
                 break;
-            case GROUP_KIND_EXP_FLAG:
-                expRecordFlagSet(key, entryGroup->entries[key - 1].id);
+            case GROUP_KIND_SKILL:
+                skillLearn(key, entryGroup->entries[key - 1].id);
                 break;
             default:
                 return 0;
@@ -577,20 +579,20 @@ LearnGroupEntry *groupEntryApply(s32 key, s32 groupNumber)
     return &entryGroup->entries[key - 1];
 }
 
-/* Adds pointsDelta to the experience points of record recordNumber and clamps them to 0..EXP_POINTS_MAX. */
-void recordPointsAdd(s32 recordNumber, s32 pointsDelta) {
-    s32 expPoints;
+/* Adds pointsDelta to the skill points (expPoints) of record recordNumber and clamps them to 0..EXP_POINTS_MAX. */
+void skillPointsAdd(s32 recordNumber, s32 pointsDelta) {
+    s32 skillPoints;
     ExpRecord *expRecord;
 
     expRecord = expRecordGet(recordNumber);
-    expPoints = expRecord->expPoints + pointsDelta;
-    expRecord->expPoints = expPoints;
-    if (expPoints < 0) {
-        expRecord->expPoints = 0;
+    skillPoints = expRecord->skillPoints + pointsDelta;
+    expRecord->skillPoints = skillPoints;
+    if (skillPoints < 0) {
+        expRecord->skillPoints = 0;
         return;
     }
-    if (expPoints > EXP_POINTS_MAX) {
-        expRecord->expPoints = EXP_POINTS_MAX;
+    if (skillPoints > EXP_POINTS_MAX) {
+        expRecord->skillPoints = EXP_POINTS_MAX;
     }
 }
 
@@ -601,7 +603,7 @@ s32 battleGetRecordClass(BattleUnit *battleUnit, BattleUnit *targetUnit, s32 slo
     s32 recordClass;
     u8 classFlags;
 
-    classFlags = battleSlotGet(slotNumber)->classFlags;
+    classFlags = battleItemRecordGet(slotNumber)->classFlags;
     recordClass = 0x802;
     if (!(classFlags & 4))
     {
@@ -627,9 +629,9 @@ s32 battleSlotAmountGet(BattleUnit *attacker, BattleUnit *targetUnit, s32 slotNu
     s32 slotAmount = 0;
     s32 bonus;
 
-    /* kept: the original calls battleSlotGet here and drops the slotAmount */
-    battleSlotGet(slotNumber);
-    statBits = battleSlotGet(slotNumber)->statBits;
+    /* kept: the original calls battleItemRecordGet here and drops the slotAmount */
+    battleItemRecordGet(slotNumber);
+    statBits = battleItemRecordGet(slotNumber)->statBits;
     if (effectKind & 5) {
         slotAmount = targetUnit->stats->maxHp * statBits / 4;
         if (unitPoolBonusGet(targetUnit, 0xC, 2, &bonus) != 0) {
@@ -667,7 +669,7 @@ void battleSlotApply(BattleUnit *attacker, BattleUnit *targetUnit, s32 slotNumbe
     s32 newStat;
     s32 cap;
 
-    command = battleSlotGet(slotNumber);
+    command = battleItemRecordGet(slotNumber);
     classFlags = command->classFlags;
     if ((classFlags & 1) || (classFlags & 4)) {
         calcHp(targetUnit, battleSlotAmountGet(attacker, targetUnit, slotNumber, 1));
@@ -679,7 +681,7 @@ void battleSlotApply(BattleUnit *attacker, BattleUnit *targetUnit, s32 slotNumbe
         calcStatReset(targetUnit, command->statRow, command->statMask);
     }
     if (classFlags & 0x10) {
-        bits = battleSlotGet(slotNumber)->statBits;
+        bits = battleItemRecordGet(slotNumber)->statBits;
         battleEntry = battleEntrySlot(targetUnit->stats->lookupKey);
         amount = battleSlotAmountGet(attacker, targetUnit, slotNumber, 0x10);
         if (bits & SLOT_STAT_PHYS_ATTACK) {
@@ -708,12 +710,12 @@ void battleSlotApply(BattleUnit *attacker, BattleUnit *targetUnit, s32 slotNumbe
             battleEntry->magDefence += amount;
             CLAMP_FIELD(battleEntry->magDefence, 0, STAT_MAX);
         }
-        if (bits & SLOT_STAT_ROLL_BIAS) {
-            newStat = battleEntry->rollBias + amount;
+        if (bits & SLOT_STAT_AGILITY) {
+            newStat = battleEntry->speed + amount;
             CLAMP_FIELD(newStat, 1, PERCENT_MAX);
-            battleEntry->rollBias = newStat;
+            battleEntry->speed = newStat;
         }
-        if (bits & SLOT_STAT_CRIT_RATE) {
+        if (bits & SLOT_STAT_LUCK) {
             newStat = battleEntry->critRate + amount;
             CLAMP_FIELD(newStat, 1, PERCENT_MAX);
             battleEntry->critRate = newStat;
@@ -741,8 +743,8 @@ void battleSlotApply(BattleUnit *attacker, BattleUnit *targetUnit, s32 slotNumbe
     }
     if (classFlags & 0x20) {
         amount = battleSlotAmountGet(attacker, targetUnit, slotNumber, 0x20);
-        expRecordGet(targetUnit->stats->lookupKey)->expPoints += amount;
-        CLAMP_FIELD(expRecordGet(targetUnit->stats->lookupKey)->expPoints, 0, EXP_POINTS_MAX);
+        expRecordGet(targetUnit->stats->lookupKey)->skillPoints += amount;
+        CLAMP_FIELD(expRecordGet(targetUnit->stats->lookupKey)->skillPoints, 0, EXP_POINTS_MAX);
     }
     if (classFlags & 0x40) {
         if (battleRollPercent(command->chance) != 0) {

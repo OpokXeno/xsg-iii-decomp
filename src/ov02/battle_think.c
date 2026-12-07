@@ -1,10 +1,9 @@
 /*
  * Battle thinking and unit parameters: the script message of the last result and the unit events, the command
- * choice of party and enemy units, the stat-field accessors and the boost gauge fields (battle overlay,
- * original 0x00a95088..0x00a958d0).
+ * choice of party and enemy units, the stat-field accessors and the boost gauge fields (battle overlay).
  */
 #include "common.h"
-#include "main/tu105.h"
+#include "main/sb_vm.h"
 #include "ov02/battle_data_records.h"
 #include "ov02/battle_boost_roll.h"
 #include "ov02/battle_think.h"
@@ -12,14 +11,13 @@
 #include "ov02/calc_hit.h"
 #include "ov02/robo.h"
 #include "main/battle_shared.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 #include "ov02/battle_target_pick.h"
 #include "ov02/battle_stat_flags.h"
 #include "ov02/battle_action_pick.h"
-#include "ov02/mons_session.h"
+#include "ov02/actionSession.h"
 #include "ov02/battle_model_load.h"
 #include "ov02/command_usable.h"
-#include "ov02/unit_tbl.h"
 
 void unitThinkParty(BattleUnit *attacker);
 
@@ -72,17 +70,17 @@ void thinkDispatch(BattleUnit *battleUnit, BattleCommand *commandRecord) {
     unitTblGet(2, &unitPointers);
     switch (commandRecord->kind) {
     case 1:
-        keyTable = roboKeyTableGet(battleUnit->stats->lookupKey);
+        keyTable = unitCommandListGet(battleUnit->stats->lookupKey);
         keyTable += commandRecord->argument;
-        commandRecord->command = (s32) battleChunkedEntryGet(*keyTable);
+        commandRecord->command = (s32) battleCommandEntryGet(*keyTable);
         commandRecord->target = (s32) unitPointers[commandRecord->target];
         break;
     case 3:
-        commandRecord->command = (s32) battleSlotEntryGet(commandRecord->argument);
+        commandRecord->command = (s32) battleEtherEntryGet(commandRecord->argument);
         commandRecord->target = (s32) unitPointers[commandRecord->target];
         break;
     case 5:
-        commandRecord->command = (s32) battleActionEntryGet(commandRecord->argument);
+        commandRecord->command = (s32) battleSpecialEntryGet(commandRecord->argument);
         commandRecord->target = (s32) unitPointers[commandRecord->target];
         break;
     case 15:
@@ -90,7 +88,7 @@ void thinkDispatch(BattleUnit *battleUnit, BattleCommand *commandRecord) {
         commandRecord->argument = 1;
         break;
     }
-    monsCommandQueueAdd(battleUnit, commandRecord);
+    actionCommandQueueAdd(battleUnit, commandRecord);
 }
 
 /* Queues the end-of-think command (kind 9) and marks the result (gSbLastResult). */
@@ -98,7 +96,7 @@ void thinkSendEnd(BattleUnit *battleUnit) {
     BattleCommand endCommand;
 
     endCommand.kind = 9;
-    monsCommandQueueAdd(battleUnit, &endCommand);
+    actionCommandQueueAdd(battleUnit, &endCommand);
     gSbLastResult = 1;
 }
 
@@ -106,7 +104,7 @@ void roboThinkForUnit(void);
 
 /* Starts the think of the unit: a party unit picks its own command, an enemy follows its AI flags. */
 void unitThinkStart(BattleUnit *battleUnit) {
-    if (gSbThreadBlock.threadFlags & 1) {
+    if (gBattleRequest.battleFlags & 1) {
         roboThinkForUnit();
         return;
     }
@@ -120,7 +118,7 @@ void unitThinkStart(BattleUnit *battleUnit) {
 
 /* Boost step of the unit: party units call the empty hook, enemies roll their boost. */
 void unitThinkBoost(BattleUnit *battleUnit) {
-    if (gSbThreadBlock.threadFlags & 1) {
+    if (gBattleRequest.battleFlags & 1) {
         return;
     }
     if (battleUnit->stats->lookupKey < BATTLE_UNIT_COUNT) {
@@ -157,7 +155,7 @@ s32 unitParaFieldGet(s32 tableSlot, s32 fieldId) {
     case 7:
         return battleStats->evadeRate;
     case 8:
-        return battleStats->rollBias;
+        return battleStats->speed;
     case 9:
         return battleStats->critRate;
     case 10:
@@ -227,7 +225,7 @@ void unitParaFieldSet(s32 tableSlot, s32 fieldId, s32 fieldValue)
             battleStats->evadeRate = fieldValue;
             break;
         case 8:
-            battleStats->rollBias = fieldValue;
+            battleStats->speed = fieldValue;
             break;
         case 9:
             battleStats->critRate = fieldValue;
@@ -326,9 +324,9 @@ void boostGaugeSetField(s32 gaugeIndex, s32 gaugeFieldId, s32 fieldValue) {
 s32 unitCommandUsable(BattleUnit *battleUnit, BattleCommand *commandRecord) {
     switch (commandRecord->kind) {
     case 3:
-        return unitRecordSlotUsable(battleUnit, commandRecord->argument);
+        return unitEtherUsable(battleUnit, commandRecord->argument);
     case 5:
-        return unitStockSlotUsable(battleUnit, commandRecord->argument);
+        return unitSpecialAttackUsable(battleUnit, commandRecord->argument);
     }
     return 1;
 }
@@ -350,7 +348,7 @@ void unitThinkEnemy(BattleUnit *battleUnit)
     BattleCommand choice;
     s32 aiFlags;
 
-    aiFlags = *battleShortEntryGet(battleUnit->stats->lookupKey);
+    aiFlags = *battleEnemyFlagsGet(battleUnit->stats->lookupKey);
     choice.target = -1;
     if (calcStatGet(battleUnit, 0, 2) != 0) {
         targetPickLinked(battleUnit, &choice);

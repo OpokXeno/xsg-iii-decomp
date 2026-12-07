@@ -6,19 +6,19 @@
 #include "ov02/battle_sound_slots.h"
 #include "ov02/calc_hit.h"
 #include "ov02/robo.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 #include "main/xenoActor.h"
 #include "ov02/unit_motion.h"
 #include "ov02/boost_gauge.h"
 
-s32 XenoActorSetChannelValue(struct XenoActor *, f32);
+s32 XenoActorSetBlendFrames(struct XenoActor *, f32);
 
 void XenoActorResetSolverBodies(struct XenoActor *actor);
-s32 XenoActorSetFirstWord(struct XenoActor *, s32);
+s32 XenoActorSetSolverPasses(struct XenoActor *, s32);
 
 void tiMRStateSetPosition(void *, s16, f32);
 
-/* Rebuilds and resets the unit's motion actor. Unless targetingFlags has bit 0x1000 (kept: not named in tu060.h), it is
+/* Rebuilds and resets the unit's motion actor. Unless targetingFlags has bit 0x1000 (kept: not named in gameLoopRuntime.h), it is
  * placed on the first motion key at tblSlot / 8 of the key range. */
 void unitResetMotion(BattleUnit *battleUnit)
 {
@@ -31,11 +31,11 @@ void unitResetMotion(BattleUnit *battleUnit)
 
     actor = battleUnit->motionActor;
     XenoActorRebuildBuffers(actor);
-    XenoActorSetChannelValue(actor, 0.0f);
+    XenoActorSetBlendFrames(actor, 0.0f);
     XenoActorSetMode(actor, 0);
     XenoActorResetSolverBodies(actor);
     if (!(battleUnit->targetingFlags & 0x1000)) {
-        XenoActorSetFirstWord(battleUnit->motionActor, 0x14);
+        XenoActorSetSolverPasses(battleUnit->motionActor, 0x14);
         tblSlot = battleUnit->stats->tblSlot;
         curve = actor->motionKeys[0];
         startFrame = curve->rangeMin + (float) tblSlot * ((curve->rangeMax - curve->rangeMin) * 0.125f);
@@ -44,7 +44,7 @@ void unitResetMotion(BattleUnit *battleUnit)
     }
 }
 
-/* Returns the current motion slot of the unit's actor plus one. */
+/* Returns the current motion slot of the unit's actor plus one (the motGet native advances the actor key with it). */
 s32 unitActorKeyNext(BattleUnit *battleUnit) {
     return battleUnit->motionActor->currentMotionSlot + 1;
 }
@@ -54,9 +54,9 @@ int XenoActorRebuildBuffers(XenoActor *actor);
 
 /* Rebuilds the buffers of one actor, clears its channel value and sets its mode to slot 0. */
 void unitResetActor(struct XenoActor *actor) {
-    extern s32 XenoActorSetChannelValue(struct XenoActor *, f32);
+    extern s32 XenoActorSetBlendFrames(struct XenoActor *, f32);
     XenoActorRebuildBuffers(actor);
-    XenoActorSetChannelValue(actor, 0.0f);
+    XenoActorSetBlendFrames(actor, 0.0f);
     XenoActorSetMode(actor, 0);
 }
 
@@ -64,8 +64,8 @@ void unitResetActor(struct XenoActor *actor) {
  * 1..3, 37 clear the actor's reset flag 2; the other phases set it. Kept: the phase ranges and the 8.0f channel value. */
 void unitSetMotionPhase(BattleUnit *battleUnit, s32 motionPhase)
 {
-    extern void XenoActorEnableChannel(XenoActor *actor);
-    extern s32 XenoActorSetChannelValue(struct XenoActor *, f32);
+    extern void XenoActorRequestLocalBlend(XenoActor *actor);
+    extern s32 XenoActorSetBlendFrames(struct XenoActor *, f32);
     struct XenoActor *actor;
     f32 channelValue;
     s32 childIndex;
@@ -90,48 +90,48 @@ void unitSetMotionPhase(BattleUnit *battleUnit, s32 motionPhase)
     } else {
         channelValue = 0.0f;
     }
-    XenoActorSetChannelValue(actor, channelValue);
-    XenoActorEnableChannel(actor);
+    XenoActorSetBlendFrames(actor, channelValue);
+    XenoActorRequestLocalBlend(actor);
     XenoActorSetMode(actor, motionPhase - 1);
     for (childIndex = 0; childIndex < UNIT_CHILD_ACTOR_COUNT; childIndex++) {
         actor = battleUnit->children[childIndex];
         if (actor != 0 && actor->rsrc[XAct_Rsrc_XAP] != 0) {
             actor->resetFlags |= 2;
-            XenoActorSetChannelValue(actor, 0.0f);
-            XenoActorEnableChannel(actor);
+            XenoActorSetBlendFrames(actor, 0.0f);
+            XenoActorRequestLocalBlend(actor);
             XenoActorSetMode(actor, motionPhase - 1);
         }
     }
 }
 
-void XenoActorSetChannelValueB(struct XenoActor *actor, float scale);
-void XenoActorEnableChannelB(struct XenoActor *actor);
-int XenoActorSetSelector(struct XenoActor *actor, int arg);
+void XenoActorSetFaceBlendFrames(struct XenoActor *actor, float scale);
+void XenoActorRequestLocalBlendB(struct XenoActor *actor);
+int XenoActorSetFaceMode(struct XenoActor *actor, int arg);
 
 /* Sets the unit's actor up for the phase: unless its flag word has bit 0x200, it is set to scale 7.0 and
- * updated, then the phase call returns the XenoActorSetSelector result. */
+ * updated, then the phase call returns the XenoActorSetFaceMode result. */
 int unitSetupPhaseActor(BattleUnit *battleUnit, int selector)
 {
     struct XenoActor *actor;
 
     actor = battleUnit->motionActor;
     if ((actor->resetFlags & 0x200) == 0) {
-        XenoActorSetChannelValueB(actor, 7.0f);
-        XenoActorEnableChannelB(actor);
+        XenoActorSetFaceBlendFrames(actor, 7.0f);
+        XenoActorRequestLocalBlendB(actor);
     }
-    return XenoActorSetSelector(actor, selector);
+    return XenoActorSetFaceMode(actor, selector);
 }
 
 /* Sets the unit and its child actors to mode slot 1: the unit to slot 0, child i to slot i + 1. */
 void unitStartDeadMotion(BattleUnit *battleUnit) {
-    extern void XenoActorEnableChannel(XenoActor *actor);
+    extern void XenoActorRequestLocalBlend(XenoActor *actor);
     extern void XenoActorSetModeInSlot(XenoActor *actor, u32 motionTableIndex, int motionSlot);
     struct XenoActor *actor;
     s32 childIndex;
 
     actor = battleUnit->motionActor;
     actor->resetFlags |= 2;
-    XenoActorEnableChannel(actor);
+    XenoActorRequestLocalBlend(actor);
     XenoActorSetModeInSlot(actor, 1, 0);
     for (childIndex = 0; childIndex < UNIT_CHILD_ACTOR_COUNT; childIndex++) {
         actor = battleUnit->children[childIndex];
@@ -165,12 +165,12 @@ void unitClearSlotCounters(BattleUnit *battleUnit) {
     }
 }
 
-void XenoActorEnableChannel(XenoActor *actor);
+void XenoActorRequestLocalBlend(XenoActor *actor);
 void XenoActorSetModeInSlot(XenoActor *actor, u32 motionTableIndex, int motionSlot);
 
 /* When the actor has an XAct_Rsrc_XAP_Ext2 entry, sets its reset flag 2 and sets mode table 2 at slot slotNumber - 1. */
 void unitSetSlotMode(BattleUnit *battleUnit, s32 slotNumber) {
-    extern s32 XenoActorSetChannelValue(struct XenoActor *, f32);
+    extern s32 XenoActorSetBlendFrames(struct XenoActor *, f32);
     s32 updatedResetFlags;
     struct XenoActor *actor;
 
@@ -178,8 +178,8 @@ void unitSetSlotMode(BattleUnit *battleUnit, s32 slotNumber) {
     if (actor->rsrc[XAct_Rsrc_XAP_Ext2] != 0) {
         updatedResetFlags = actor->resetFlags | 2;
         actor->resetFlags = updatedResetFlags;
-        XenoActorSetChannelValue(actor, 0.0f);
-        XenoActorEnableChannel(actor);
+        XenoActorSetBlendFrames(actor, 0.0f);
+        XenoActorRequestLocalBlend(actor);
         XenoActorSetModeInSlot(actor, 2, slotNumber - 1);
     }
 }

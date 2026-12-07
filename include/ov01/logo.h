@@ -4,7 +4,7 @@
 
 #include "shared.h"
 
-/* The card states of xglMcMain (X2 src/ov02/logo.c). */
+/* The card states of xglMcMain (one value per slot). */
 #define LOGO_MC_STATUS_READY 1
 #define LOGO_MC_STATUS_UNFORMATTED 2
 #define LOGO_MC_STATUS_ERROR 0x80
@@ -40,10 +40,11 @@ typedef struct TitleVifBuffer {
     u32 ofs_74;
 } TitleVifBuffer;
 
-/* gTitleVifPiece: a VIF packet piece with the blank-row words at +0x40..+0x4c. */
+/* gTitleVifPiece: a VIF packet piece; the words at +0x40..+0x4c are the colour (three words) and the alpha of the full-screen
+ * fade sprite of the credit pictures (logoDrawCreditBand). */
 typedef struct TitleVifPiece {
     unsigned char unmodeled_00[0x40];
-    u32 blank_rows[4];
+    u32 fade_words[4];
     unsigned char unmodeled_50[0x60];
 } TitleVifPiece;
 

@@ -28,13 +28,13 @@ void xglVectorNormal(Vector4 *destination, const Vector4 *source);
  * Directional wind table entry, 0x60 bytes.
  * flags: 0x1 enabled, 0x2 global (no falloff with distance).
  * 0x10: unit direction (w = 1 at 0x1C). 0x20: velocity, direction * phase * 0.1.
- * 0x30: position (w = 1 at 0x3C). 0x40: phase, oscillates between upper and lower.
+ * 0x30: position (w = 1 at 0x3C). 0x40: phase, oscillates between phaseMin and phaseMax.
  * oscillationDirection: +1 or -1, the direction of the phase; speed scales each step.
- * 0x4C: upper bound, 0x50: lower bound, 0x54: radius of the falloff.
+ * 0x4C: smaller phase bound (phaseMin), 0x50: larger phase bound (phaseMax), 0x54: radius of the falloff.
  */
 typedef struct DirWind {
     int windFlags;
-    unsigned char unmodeled_04[0xC];
+    unsigned char unk_04[0xC];
     /* The vectors stay float[4]: Vector4 members change the code. */
     union {
         Vector4 vector;
@@ -45,23 +45,23 @@ typedef struct DirWind {
     float oscillation;
     float oscillationDirection;
     float speed;
-    float upper;
-    float lower;
+    float phaseMin;
+    float phaseMax;
     float radius;
-    unsigned char unmodeled_58[0x8];
+    unsigned char unk_58[0x8];
 } DirWind;
 
 /*
  * Point wind table entry, 0x40 bytes.
  * flags as DirWind. 0x10: position (w = 1 at 0x1C). 0x24: scalar wave, phase * 0.1.
- * 0x28: phase. oscillationDirection: +1 or -1. speedRange[0]: speed, [1]: upper bound, [2]: lower bound.
+ * 0x28: phase. oscillationDirection: +1 or -1. speedRange[0]: speed, [1]: smaller phase bound, [2]: larger phase bound.
  * 0x3C: radius of the falloff.
  */
 typedef struct PointWind {
     int windFlags;
-    unsigned char unmodeled_04[0xC];
+    unsigned char unk_04[0xC];
     float position[4];
-    unsigned char unmodeled_20[0x4];
+    unsigned char unk_20[0x4];
     float wave;
     float oscillation;
     float oscillationDirection;
@@ -72,10 +72,10 @@ typedef struct PointWind {
 /* The speed setter addresses the directional table through its own symbol at 0x8E5AD0 (0x40 into the DirWind table,
  * stride 0x60): the partial type names only the phase step and speed it stores. */
 typedef struct DirWindOscillationSpeed {
-    unsigned char unmodeled_00[4];
+    unsigned char unk_00[4];
     float oscillationDirection;
     float speed;
-    unsigned char unmodeled_0C[0x54];
+    unsigned char unk_0C[0x54];
 } DirWindOscillationSpeed;
 
 static DirWind tiWindDirTable[DIR_WIND_MAX];
@@ -86,7 +86,7 @@ static PointWind tiWindPointTable[POINT_WIND_MAX];
  * stride 0x40): the partial type names the speed range triple it stores. */
 typedef struct PointWindSpeedRange {
     float speedRange[3];
-    unsigned char unmodeled_0C[0x34];
+    unsigned char unk_0C[0x34];
 } PointWindSpeedRange;
 
 extern PointWindSpeedRange tiWindPointSpeedRangeTable[POINT_WIND_MAX];
@@ -157,7 +157,7 @@ void tiWindDirSetPosition(u32 windIndex, const float *position)
     tiWindDirTable[windIndex].position[3] = 1.0f;
 }
 
-/* Sets the speed of directional wind `index`. A new speed resets the phase step to +1. */
+/* Sets the speed of directional wind `index`; a changed speed resets the phase direction to +1. */
 void tiWindDirSetSpeed(u32 windIndex, float speed)
 {
     DirWindOscillationSpeed *dirSpeedEntry;
@@ -172,8 +172,8 @@ void tiWindDirSetSpeed(u32 windIndex, float speed)
     }
 }
 
-/* Sets the upper and lower phase bounds of directional wind `index`. */
-void tiWindDirSetRange(u32 windIndex, float upper, float lower)
+/* Sets the smaller and larger phase bounds (phaseMin, phaseMax) of directional wind `index`. */
+void tiWindDirSetRange(u32 windIndex, float phaseMin, float phaseMax)
 {
     DirWind *dirWind;
 
@@ -181,8 +181,8 @@ void tiWindDirSetRange(u32 windIndex, float upper, float lower)
         assertFailed("num < DIR_WIND_MAX", "TiWindBase.euc.c", 88);
     }
     dirWind = &tiWindDirTable[windIndex];
-    dirWind->upper = upper;
-    tiWindDirTable[windIndex].lower = lower;
+    dirWind->phaseMin = phaseMin;
+    tiWindDirTable[windIndex].phaseMax = phaseMax;
 }
 
 /* Sets the falloff radius of directional wind `index`; a non-zero `global` sets the global flag (no falloff with distance). */
@@ -224,7 +224,7 @@ void tiWindPointSetPosition(u32 windIndex, const float *position)
     tiWindPointTable[windIndex].position[3] = 1.0f;
 }
 
-/* Sets the speed of point wind `index`, value[0] of its speed and range triple. */
+/* Sets speedRange[0], the phase step, of point wind `index`; a changed speed resets the phase direction to +1. */
 void tiWindPointSetSpeed(u32 windIndex, float speed)
 {
     if (windIndex >= POINT_WIND_MAX) {
@@ -236,8 +236,8 @@ void tiWindPointSetSpeed(u32 windIndex, float speed)
     }
 }
 
-/* Sets the upper and lower phase bounds of point wind `index`. */
-void tiWindPointSetRange(u32 windIndex, float upper, float lower)
+/* Sets the smaller and larger phase bounds (phaseMin, phaseMax) of point wind `index`. */
+void tiWindPointSetRange(u32 windIndex, float phaseMin, float phaseMax)
 {
     PointWindSpeedRange *pointRangeEntry;
 
@@ -245,8 +245,8 @@ void tiWindPointSetRange(u32 windIndex, float upper, float lower)
         assertFailed("num < POINT_WIND_MAX", "TiWindBase.euc.c", 153);
     }
     pointRangeEntry = &tiWindPointSpeedRangeTable[windIndex];
-    pointRangeEntry->speedRange[1] = upper;
-    pointRangeEntry->speedRange[2] = lower;
+    pointRangeEntry->speedRange[1] = phaseMin;
+    pointRangeEntry->speedRange[2] = phaseMax;
 }
 
 /* Sets the falloff radius of point wind `index`; a non-zero `global` sets the global flag (no falloff with distance). */
@@ -264,7 +264,7 @@ void tiWindPointSetRadius(u32 windIndex, float radius, int isGlobalWind)
 }
 
 /* Pushes the state with a directional wind: a global wind moves it by velocity * time step * gust; otherwise the push
- * falls off with distance over the radius. The gust is redrawn when the phase reaches its upper bound. */
+ * falls off with distance over the radius. The gust is redrawn when the phase reaches its smaller bound (phaseMin). */
 void tiWindDirApply(DirWind *dirWind, TiHrcDynamics *dynamicsNode, TiSolverState *solverState)
 {
     float delta[3];
@@ -276,7 +276,7 @@ void tiWindDirApply(DirWind *dirWind, TiHrcDynamics *dynamicsNode, TiSolverState
     if (dirWind == 0) {
         assertFailed("wind", "TiWindBase.euc.c", 178);
     }
-    if (dirWind->oscillation == dirWind->upper) {
+    if (dirWind->oscillation == dirWind->phaseMin) {
         gustRoll = xglSRand() % WIND_GUST_STEPS;
         gust = gustRoll * 0.01f + 0.1f;
         solverState->gust = gust * gust;
@@ -302,7 +302,7 @@ void tiWindDirApply(DirWind *dirWind, TiHrcDynamics *dynamicsNode, TiSolverState
 
 /* Pushes the state from a point wind along the unit direction to the state: a global wind adds the push on all three
  * axes; otherwise the push falls off with distance over the radius and only x and z change. The gust is redrawn when
- * the phase reaches its speed range upper bound. */
+ * the phase reaches its smaller bound (speedRange[1]). */
 void tiWindPointApply(PointWind *pointWind, TiHrcDynamics *dynamicsNode, TiSolverState *solverState)
 {
     float delta[4];
@@ -345,7 +345,7 @@ void tiWindPointApply(PointWind *pointWind, TiHrcDynamics *dynamicsNode, TiSolve
     solverState->accumulator.vector.z += delta[2] * pointWind->wave * dynamicsNode->timeStep * scale * solverState->gust;
 }
 
-/* Applies every enabled wind to the solver state; the parameters are the dynamics node and the solver state. */
+/* Applies every enabled directional and point wind to the solver state, using the time step of dynamicsNode. */
 void tiWindApplyAll(TiHrcDynamics *dynamicsNode, TiSolverState *solverState)
 {
     u32 windIndex;
@@ -362,7 +362,7 @@ void tiWindApplyAll(TiHrcDynamics *dynamicsNode, TiSolverState *solverState)
     }
 }
 
-/* Advances the phase of directional wind `entry`: equal bounds or zero speed hold the phase at the lower bound. The
+/* Advances the phase of directional wind `entry`: equal bounds or zero speed hold the phase at the larger bound (phaseMax). The
  * velocity is direction * phase * 0.1. */
 void tiWindDirAdvance(DirWind *dirWind)
 {
@@ -371,16 +371,16 @@ void tiWindDirAdvance(DirWind *dirWind)
     if (dirWind == 0) {
         assertFailed("wind", "TiWindBase.euc.c", 300);
     }
-    if (dirWind->lower == dirWind->upper || dirWind->speed == 0.0f) {
-        dirWind->oscillation = dirWind->lower;
+    if (dirWind->phaseMax == dirWind->phaseMin || dirWind->speed == 0.0f) {
+        dirWind->oscillation = dirWind->phaseMax;
     } else {
-        nextOscillation = dirWind->oscillation + dirWind->speed * (dirWind->lower - dirWind->upper) * dirWind->oscillationDirection;
+        nextOscillation = dirWind->oscillation + dirWind->speed * (dirWind->phaseMax - dirWind->phaseMin) * dirWind->oscillationDirection;
         dirWind->oscillation = nextOscillation;
-        if (nextOscillation <= dirWind->upper) {
-            dirWind->oscillation = dirWind->upper;
+        if (nextOscillation <= dirWind->phaseMin) {
+            dirWind->oscillation = dirWind->phaseMin;
             dirWind->oscillationDirection = 1.0f;
-        } else if (dirWind->lower <= nextOscillation) {
-            dirWind->oscillation = dirWind->lower;
+        } else if (dirWind->phaseMax <= nextOscillation) {
+            dirWind->oscillation = dirWind->phaseMax;
             dirWind->oscillationDirection = -1.0f;
         }
     }
@@ -389,7 +389,7 @@ void tiWindDirAdvance(DirWind *dirWind)
     dirWind->velocity[2] = dirWind->direction[2] * dirWind->oscillation * 0.1f;
 }
 
-/* Advances the phase of point wind `entry`; equal bounds or zero speed hold the phase at the lower bound. */
+/* Advances the phase of point wind `entry`; equal bounds or zero speed hold the phase at the larger bound (phaseMax). */
 void tiWindPointAdvance(PointWind *pointWind)
 {
     float nextOscillation;

@@ -1,18 +1,19 @@
 #include "common.h"
 #include "shared.h"
 #include "main/Packet.h"
-#include "main/tu045.h"
+#include "main/nml_model_set.h"
 #include "main/cur_matrix_asm.h"
 #include "main/pxy_packet_state.h"
-#include "main/tu141.h"
+#include "main/sv_get_image_item.h"
 #include "main/xgl_2.h"
-#include "main/nml_model_set.h"
 #include "gs.h"
 #include "quadword.h"
 #include "vu0_macro.h"
 #include "main/xgl_render.h"
 
-const unsigned char pxyLightColorTableMain[256] = {
+/* GIF tag templates uploaded by pxyPacketUploadGifTemplates (PRIM words and register lists; the "Alternate" sets are the
+ * untextured ones). The names say light, the contents are GIF templates. */
+const unsigned char pxyGifTagTemplates[256] = {
     0x00, 0x80, 0x00, 0x00, 0x00, 0x40, 0x0e, 0x30, 0x12, 0x04, 0x00, 0x00, 0x00, 0xc0, 0x0e, 0x30,
     0x00, 0x80, 0x00, 0x00, 0x00, 0x40, 0x06, 0x30, 0x12, 0x04, 0x00, 0x00, 0x00, 0xc0, 0x06, 0x30,
     0x00, 0x80, 0x00, 0x00, 0x00, 0x40, 0x2e, 0x30, 0x12, 0x04, 0x00, 0x00, 0x00, 0xc0, 0x2e, 0x30,
@@ -31,7 +32,7 @@ const unsigned char pxyLightColorTableMain[256] = {
     0x00, 0x80, 0x00, 0x00, 0x00, 0x40, 0x36, 0x50, 0xf2, 0xf1, 0x04, 0x00, 0x00, 0xc0, 0x36, 0x50,
 };
 
-const unsigned char pxyLightColorTableAlternate[256] = {
+const unsigned char pxyGifTagTemplatesUntextured[256] = {
     0x00, 0x80, 0x00, 0x00, 0x00, 0x40, 0x06, 0x30, 0x12, 0x04, 0x00, 0x00, 0x00, 0xc0, 0x06, 0x30,
     0x00, 0x80, 0x00, 0x00, 0x00, 0x40, 0x06, 0x30, 0x12, 0x04, 0x00, 0x00, 0x00, 0xc0, 0x06, 0x30,
     0x00, 0x80, 0x00, 0x00, 0x00, 0x40, 0x26, 0x30, 0x12, 0x04, 0x00, 0x00, 0x00, 0xc0, 0x26, 0x30,
@@ -50,19 +51,19 @@ const unsigned char pxyLightColorTableAlternate[256] = {
     0x00, 0x80, 0x00, 0x00, 0x00, 0x40, 0x36, 0x50, 0xf2, 0xf1, 0x04, 0x00, 0x00, 0xc0, 0x36, 0x50,
 };
 
-const unsigned char pxyLightParamTableMain[32] = {
+const unsigned char pxyGifParamTemplates[32] = {
     0x00, 0x80, 0x00, 0x00, 0x00, 0x40, 0x2e, 0x51, 0x2f, 0x1f, 0x04, 0x00, 0x00, 0xc0, 0x2e, 0x51,
     0x00, 0x80, 0x00, 0x00, 0x00, 0x40, 0x26, 0x51, 0x2f, 0x1f, 0x04, 0x00, 0x00, 0xc0, 0x26, 0x51,
 };
 
-const unsigned char pxyLightParamTableAlternate[64] = {
+const unsigned char pxyGifParamTemplatesUntextured[64] = {
     0x00, 0x80, 0x00, 0x00, 0x00, 0x40, 0x26, 0x51, 0x2f, 0x1f, 0x04, 0x00, 0x00, 0xc0, 0x26, 0x51,
     0x00, 0x80, 0x00, 0x00, 0x00, 0x40, 0x26, 0x51, 0x2f, 0x1f, 0x04, 0x00, 0x00, 0xc0, 0x26, 0x51,
     0x00, 0x80, 0x00, 0x00, 0x00, 0x40, 0x2e, 0x51, 0x2f, 0xf1, 0x04, 0x00, 0x00, 0xc0, 0x2e, 0x51,
     0x00, 0x80, 0x00, 0x00, 0x00, 0x40, 0x2e, 0x51, 0xf2, 0xf1, 0x04, 0x00, 0x00, 0xc0, 0x2e, 0x51,
 };
 
-const unsigned char pxyLightExtraTable[16] = {
+const unsigned char pxyGifExtraTemplate[16] = {
     0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 };
 
@@ -79,8 +80,8 @@ void xglPacketInitVuStateArg(int value);
 #define VU1_ADDR_LIGHT_COLORS 0x38A
 #define VU1_ADDR_SCREEN_MATRIX 0x396
 #define VU1_ADDR_MODEL_MATRIX 0x3A7
-#define VU1_ADDR_REFLECT_MATRIX 0x3C9
-#define VU1_ADDR_REFLECT_PARAMS 0x3CD
+#define VU1_ADDR_BREAKUP_MATRIX 0x3C9
+#define VU1_ADDR_BREAKUP_PARAMS 0x3CD
 #define VU1_ADDR_POINT_POSITIONS 0x3D4
 #define VU1_ADDR_POINT_COLORS 0x3D8
 #define VU1_ADDR_TRACK_VALUES 0x370   /* PxyDrawPacket.trackValues */
@@ -89,7 +90,7 @@ void xglPacketInitVuStateArg(int value);
 #define VU1_ADDR_CONSTANTS_3DB 0x3DB  /* PxyDrawPacket.vuConstants3DB */
 #define VU1_ADDR_STATE_FLAGS 0x3C5    /* PxyFogStateQuad: flag word, fog level, two scales */
 #define VU1_ADDR_PART_STYLE 0x3C6     /* part style quadword */
-#define VU1_ADDR_FADE_ALPHA 0x3CE     /* {alpha, alpha, alpha, 0} */
+#define VU1_ADDR_UNIFORM_SCALE 0x3CE     /* {scale, scale, scale, 0}: the uniform scale of the model */
 #define VU1_ADDR_BATCH_WORD 0x3FC     /* first word: PxyDrawWork.unk28 or 0 */
 #define VIF_UNPACK_V4_32 0x6C
 #define PXY_FOG_SCALE 4080.0f     /* cameraFog is a 0..255 factor << 4 */
@@ -136,27 +137,27 @@ typedef struct PxyVu1ParamBlockEntry {
     u32 spare;
 } PxyVu1ParamBlockEntry;
 
-static Matrix4 D_008E2680;
-static Vector4 D_008E26C0;
+static Matrix4 sPxyScratchMatrix;
+static Vector4 sPxyRotationState;
 
-/* Passes the matrix D_008E2680 to xglMatrixUnit, then clears the vector D_008E26C0. */
-void func_001AA9D0(void) {
-    xglMatrixUnit(D_008E2680);
-    QuadwordZero(&D_008E26C0);
+/* Passes the matrix sPxyScratchMatrix to xglMatrixUnit, then clears the vector sPxyRotationState. */
+void pxyPacketResetRotation(void) {
+    xglMatrixUnit(sPxyScratchMatrix);
+    QuadwordZero(&sPxyRotationState);
 }
 
 /* VU1 microprogram descriptors per xglPacketMode: program data, its qword count, and three code addresses
    (absolute link-time symbols, read as byte addresses and converted to doubleword units). */
-extern char D_00520D80[];
-extern char D_00524220[];
-extern char D_0051A690[];
-extern char D_0051D6E0[];
-extern char D_00517250[];
-extern s32 D_00520D70[];
-extern s32 D_00524210[];
-extern s32 D_0051A680[];
-extern s32 D_0051D6D0[];
-extern s32 D_00517240[];
+extern char gPxyVu1MicrocodeModeZero[];
+extern char gPxyVu1MicrocodeModeOne[];
+extern char gPxyVu1MicrocodeModeTwo[];
+extern char gPxyVu1MicrocodeModeThree[];
+extern char gPxyVu1MicrocodeModeFour[];
+extern s32 gPxyVu1MicrocodeModeZeroQwords[];
+extern s32 gPxyVu1MicrocodeModeOneQwords[];
+extern s32 gPxyVu1MicrocodeModeTwoQwords[];
+extern s32 gPxyVu1MicrocodeModeThreeQwords[];
+extern s32 gPxyVu1MicrocodeModeFourQwords[];
 extern char D_3008[];
 extern char D_31A8[];
 extern char D_2BC0[];
@@ -177,21 +178,21 @@ extern char pxyVu1Mode3Label0CE8[];
 
 /* Returns one field of the VU1 microprogram for the current xglPacketMode:
    0 program data, 1 program qword count, 2..4 code addresses in doubleword units. */
-s32 func_001AAA00(s32 field) {
+s32 pxyPacketGetProgramField(s32 field) {
     switch (field) {
     case 0:
-        if (xglPacketMode == 0) return (s32) D_00520D80;
-        if (xglPacketMode == 1) return (s32) D_00524220;
-        if (xglPacketMode == 2) return (s32) D_0051A690;
-        if (xglPacketMode == 3) return (s32) D_0051D6E0;
-        if (xglPacketMode == 4) return (s32) D_00517250;
+        if (xglPacketMode == 0) return (s32) gPxyVu1MicrocodeModeZero;
+        if (xglPacketMode == 1) return (s32) gPxyVu1MicrocodeModeOne;
+        if (xglPacketMode == 2) return (s32) gPxyVu1MicrocodeModeTwo;
+        if (xglPacketMode == 3) return (s32) gPxyVu1MicrocodeModeThree;
+        if (xglPacketMode == 4) return (s32) gPxyVu1MicrocodeModeFour;
         break;
     case 1:
-        if (xglPacketMode == 0) return D_00520D70[0];
-        if (xglPacketMode == 1) return D_00524210[0];
-        if (xglPacketMode == 2) return D_0051A680[0];
-        if (xglPacketMode == 3) return D_0051D6D0[0];
-        if (xglPacketMode == 4) return D_00517240[0];
+        if (xglPacketMode == 0) return gPxyVu1MicrocodeModeZeroQwords[0];
+        if (xglPacketMode == 1) return gPxyVu1MicrocodeModeOneQwords[0];
+        if (xglPacketMode == 2) return gPxyVu1MicrocodeModeTwoQwords[0];
+        if (xglPacketMode == 3) return gPxyVu1MicrocodeModeThreeQwords[0];
+        if (xglPacketMode == 4) return gPxyVu1MicrocodeModeFourQwords[0];
         break;
     case 2:
         if (xglPacketMode == 0) return (u32) D_3008 >> 3;
@@ -218,24 +219,29 @@ s32 func_001AAA00(s32 field) {
     return 0;
 }
 
-extern s32 pxyPendingValue;
+extern s32 pxyRotationPaused;
 
-void pxyPacketSetPendingValue(s32 pendingValue) {
-    pxyPendingValue = pendingValue;
+/* Stores rotationPaused in pxyRotationPaused: while it is nonzero the break-up rotation of pxyPacketStepRotation stands still
+ * (a pause flag). */
+void pxyPacketSetRotationPaused(s32 rotationPaused) {
+    pxyRotationPaused = rotationPaused;
 }
 
-extern s32 pxyPendingIndex;
+extern s32 pxyAlphaRef;
 
-void pxyPacketSetPendingIndex(s32 pendingIndex) {
-    pxyPendingIndex = pendingIndex;
+/* Stores alphaRef, the alpha test reference of the next model (the model upload resets it to 0x75). */
+void pxyPacketSetAlphaRef(s32 alphaRef) {
+    pxyAlphaRef = alphaRef;
 }
 
 extern s32 pxyPendingEnabled;
 
+/* Sets pxyPendingEnabled to 1. */
 void pxyPacketEnablePending(void) {
     pxyPendingEnabled = 1;
 }
 
+/* Clears pxyPendingEnabled. */
 void pxyPacketDisablePending(void) {
     pxyPendingEnabled = 0;
 }
@@ -254,43 +260,49 @@ void pxyPacketSetModeFlagFour(s32 modeFourEnabled) {
     pxyModeFourEnabled = modeFourEnabled;
 }
 
-static Vector4 D_008E2670;
+static Vector4 sPxyUploadVector;
 
-void func_001AACD0(const Vector4 *source) {
-    D_008E2670 = *source;
+/* Copies the Vector4 at source into the file's static upload vector, which the VU1 state setup uploads to 0x341. */
+void pxyPacketSetUploadVector(const Vector4 *source) {
+    sPxyUploadVector = *source;
 }
 
-extern s32 pxyLastArgWasZero;
+extern s32 pxyTexturesOff;
 float sinf(float x);
 void xglMatrixStackUnit(void);
 void xglMatrixStackRotX(float angle);
 void xglMatrixStackRotY(float angle);
 void xglMatrixStackSave(Matrix4 matrix);
 
-void func_001AAD00(s32 flag) {
+/* Advances the break-up rotation angle by 0.1 radians unless paused (wrapping at 2*pi), stores in pxyTexturesOff 1 when
+ * flag is nonzero (the draw flag 0x40: textures off) and 0 otherwise, and stores the rotation matrix of the angle in the
+ * scratch matrix. This function does two jobs. */
+void pxyPacketStepRotation(s32 flag) {
     if (flag != 0) {
-        pxyLastArgWasZero = 1;
+        pxyTexturesOff = 1;
     } else {
-        pxyLastArgWasZero = 0;
+        pxyTexturesOff = 0;
     }
-    if (pxyPendingValue == 0) {
-        D_008E26C0.w += 0.1f;
+    if (pxyRotationPaused == 0) {
+        sPxyRotationState.w += 0.1f;
     }
-    if (D_008E26C0.w >= 6.283184f) {
-        D_008E26C0.w -= 6.283184f;
+    if (sPxyRotationState.w >= 6.283184f) {
+        sPxyRotationState.w -= 6.283184f;
     }
     xglMatrixStackUnit();
-    xglMatrixStackRotX(sinf(D_008E26C0.w));
-    xglMatrixStackRotY(D_008E26C0.w);
-    xglMatrixStackSave(D_008E2680);
+    xglMatrixStackRotX(sinf(sPxyRotationState.w));
+    xglMatrixStackRotY(sPxyRotationState.w);
+    xglMatrixStackSave(sPxyScratchMatrix);
 }
 
-void pxyPacketSetFlagIfZero(s32 testedValue) {
+/* Sets pxyTexturesOff to 1 when testedValue is zero, otherwise to 0: the opposite polarity of the store of
+ * pxyPacketStepRotation into the same flag. No other function of the model library calls it. */
+void pxyPacketSetTexturesOnFlag(s32 testedValue) {
     if (testedValue != 0) {
-        pxyLastArgWasZero = 0;
+        pxyTexturesOff = 0;
         return;
     }
-    pxyLastArgWasZero = 1;
+    pxyTexturesOff = 1;
 }
 
 extern s32 pxyCachedCameraArg;
@@ -299,21 +311,26 @@ extern XglCamera *pxyCachedCamera;
  * caller's own is still in a0. */
 XglCamera *xglStudioSelectGetActiveCamera();
 
+/* Stores cameraArg and caches the active camera from xglStudioSelectGetActiveCamera in pxyCachedCamera. */
 void pxyPacketCacheCamera(s32 cameraArg) {
     pxyCachedCameraArg = cameraArg;
     pxyCachedCamera = xglStudioSelectGetActiveCamera();
 }
 
-extern s32 pxyCacheValue;
+extern s32 pxySecondPass;
 
-void pxyPacketSetCacheValue(s32 cacheValue) {
-    pxyCacheValue = cacheValue;
+/* Stores cacheValue in pxySecondPass, which the draw passes test against 1: it marks the second pass (the part strength
+ * pass). */
+void pxyPacketSetSecondPass(s32 cacheValue) {
+    pxySecondPass = cacheValue;
 }
 
-s32 pxyPacketGetCacheValue(void) {
-    return pxyCacheValue;
+/* Returns pxySecondPass. */
+s32 pxyPacketGetSecondPass(void) {
+    return pxySecondPass;
 }
 
+/* Forgets the cached texture table and texture channel, so the next texture transfer is sent again. */
 void nmlPacketClrTextureCache(void)
 {
     pxyTextureTableCache = 0;
@@ -322,25 +339,30 @@ void nmlPacketClrTextureCache(void)
 
 extern PxyDrawPacket *pxyMatrixCache;
 
+/* Forgets the cached joint-matrix packet, so the next matrix upload is sent again. */
 void nmlPacketClrMatrixCache(void) {
     pxyMatrixCache = 0;
 }
 
+/* Forgets the loaded VU1 program: sets xglPacketMode to -1, so the next mode select reloads it. */
 void xglPacketModeReset(void)
 {
     xglPacketMode = -1;
 }
 
+/* Forgets the uploaded model packet, so the next per-model upload is sent again. */
 void nmlPacketClrModelCache(void)
 {
     pxyUploadedPacket = 0;
 }
 
+/* Wrapper with an unused int argument: runs the one-time VU1 state setup. */
 void xglPacketInitVuStateArg(int passIndex)
 {
     xglPacketInitVuState();
 }
 
+/* Clears the mode, texture, model and matrix caches, then runs the VU1 state setup again. */
 void nmlPacketClrAll(void) {
     xglPacketModeReset();
     nmlPacketClrTextureCache();
@@ -350,8 +372,8 @@ void nmlPacketClrAll(void) {
 }
 
 /* Upload mode of the last state upload, and the part style it selected (read by the part-state uploads). */
-extern s32 D_00551270;
-extern s32 D_00551274;
+extern s32 gPxyLastUploadMode;
+extern s32 gPxySelectedPartStyle;
 void pxyUploadPartStateDefault(void);
 
 /* renderStatus and camera read as one doubleword: the original tests the flags with ld here, which a read of the
@@ -366,16 +388,16 @@ void pxyUploadPartStateDefault(void);
 
 /* Uploads the per-model VU1 constants (light, view scale, clip planes) and the GS TEST/ZBUF register list of this
  * model packet to the current VIF packet, once per model. */
-void func_001AAE70(s32 mode, PxyDrawPacket *packet) {
+void pxyPacketUploadModelState(s32 mode, PxyDrawPacket *packet) {
     XglPacket *vif;
     u32 status;
-    s32 *partStyle; /* D_00551274 written through a pointer: a direct store lets gcse store motion sink the zero store
+    s32 *partStyle; /* gPxySelectedPartStyle written through a pointer: a direct store lets gcse store motion sink the zero store
                      * into the no-match path; the original keeps it ahead of the style chain */
 
-    partStyle = &D_00551274;
+    partStyle = &gPxySelectedPartStyle;
     vif = xglPacketGetCurrent();
     status = packet->renderStatus; /* read once, ahead of the mode/style stores */
-    D_00551270 = mode;
+    gPxyLastUploadMode = mode;
     *partStyle = 0;
     if (status & 0x20000000) {
         *partStyle = 4;
@@ -427,7 +449,7 @@ void func_001AAE70(s32 mode, PxyDrawPacket *packet) {
             sceVif1PkCloseUpkCode(vif);
             if (packet->planes != 0
                 && ((packet->renderStatus & PXY_STATUS_FLAG_2000 && packet->renderStatus & PXY_STATUS_TRANSLUCENT)
-                    || packet->renderStatus & PXY_STATUS_FLAG_4000 || packet->renderStatus & PXY_STATUS_REFLECT)) {
+                    || packet->renderStatus & PXY_STATUS_FLAG_4000 || packet->renderStatus & PXY_STATUS_BREAKUP)) {
                 PxyQword *row; /* rows written through the union member: keeps the original order of planeCount's load */
                 Vector4 *plane;
 
@@ -453,8 +475,8 @@ void func_001AAE70(s32 mode, PxyDrawPacket *packet) {
             }
             SPR_CURRENT_PXY = packet;
             SPR_PXY_CHANNEL = 0;
-            func_001AB4E0();
-            func_001ABD60(mode);
+            pxyPacketUploadMatrices();
+            pxyPacketUploadFlagsAndFade(mode);
             pxyUploadPartStateDefault();
             {
                 s32 date;
@@ -484,25 +506,25 @@ void func_001AAE70(s32 mode, PxyDrawPacket *packet) {
                     gsWords[5].reg[0] = GS_SET_ZBUF(gRenderStateBlock.zbuf_base, 1, 1);
                 } else {
                     if (mode & 8) {
-                        gsWords[1].reg[0] = GS_SET_TEST(1, 5, pxyPendingIndex, 0, 0, 0, 1, ztst);
-                        gsWords[3].reg[0] = GS_SET_TEST(1, 5, pxyPendingIndex, 0, date, 1, 1, 1);
+                        gsWords[1].reg[0] = GS_SET_TEST(1, 5, pxyAlphaRef, 0, 0, 0, 1, ztst);
+                        gsWords[3].reg[0] = GS_SET_TEST(1, 5, pxyAlphaRef, 0, date, 1, 1, 1);
                         gsWords[5].reg[0] = GS_SET_ZBUF(gRenderStateBlock.zbuf_base, 1, 0);
                     } else if (mode & 4) {
                         gsWords[1].reg[0] = TEST_ZONLY(ztst);
                         gsWords[3].reg[0] = TEST_ZDEST(date, 1);
                         gsWords[5].reg[0] = GS_SET_ZBUF(gRenderStateBlock.zbuf_base, 1, 1);
-                    } else if (pxyCacheValue == 1) {
-                        gsWords[1].reg[0] = GS_SET_TEST(1, 2, pxyPendingIndex, 0, 0, 0, 1, ztst);
-                        gsWords[3].reg[0] = GS_SET_TEST(1, 2, pxyPendingIndex, 0, date, 1, 1, 1);
+                    } else if (pxySecondPass == 1) {
+                        gsWords[1].reg[0] = GS_SET_TEST(1, 2, pxyAlphaRef, 0, 0, 0, 1, ztst);
+                        gsWords[3].reg[0] = GS_SET_TEST(1, 2, pxyAlphaRef, 0, date, 1, 1, 1);
                         gsWords[5].reg[0] = GS_SET_ZBUF(gRenderStateBlock.zbuf_base, 1, 1);
                     } else {
-                        gsWords[1].reg[0] = GS_SET_TEST(1, 5, pxyPendingIndex, 0, 0, 0, 1, ztst);
-                        gsWords[3].reg[0] = GS_SET_TEST(1, 5, pxyPendingIndex, 0, date, 1, 1, 1);
+                        gsWords[1].reg[0] = GS_SET_TEST(1, 5, pxyAlphaRef, 0, 0, 0, 1, ztst);
+                        gsWords[3].reg[0] = GS_SET_TEST(1, 5, pxyAlphaRef, 0, date, 1, 1, 1);
                         gsWords[5].reg[0] = GS_SET_ZBUF(gRenderStateBlock.zbuf_base, 1, 0);
                     }
                     gsWords[0].reg[0] = TEST_ZONLY(ztst);
                     gsWords[2].reg[0] = TEST_ZDEST(date, ztst);
-                    if (pxyCacheValue == 1 && !(D_00551270 & 8)) {
+                    if (pxySecondPass == 1 && !(gPxyLastUploadMode & 8)) {
                         gsWords[4].reg[0] = GS_SET_ZBUF(gRenderStateBlock.zbuf_base, 1, 1);
                     } else {
                         gsWords[4].reg[0] = GS_SET_ZBUF(gRenderStateBlock.zbuf_base, 1, 0);
@@ -521,7 +543,7 @@ void func_001AAE70(s32 mode, PxyDrawPacket *packet) {
         }
         pxyUploadedPacket = packet;
     }
-    pxyPendingIndex = 0x75;
+    pxyAlphaRef = 0x75;
 }
 
 /* An inline accessor, not a macro dereference: with the macro gcse hoists the 0x70000010 address into a saved
@@ -543,11 +565,11 @@ typedef union PxyScratchRecord {
     Vector4 vector;
 } PxyScratchRecord;
 
-/* One row of the reflection matrix, as floats or as the flag words packed into its last column. */
-typedef union PxyReflectRow {
+/* One row of the break-up matrix, as floats or as the flag words packed into its last column. */
+typedef union PxyBreakupRow {
     float f[4];
     s32 i[4];
-} PxyReflectRow;
+} PxyBreakupRow;
 
 
 
@@ -565,7 +587,7 @@ static inline void PxyVectorSubXYZ(void *destination, void *minuend, void *subtr
 }
 
 /* Uploads the view, light and part matrices of the current part to VU1 (addresses 0x33E..0x3D8). */
-void func_001AB4E0(void)
+void pxyPacketUploadMatrices(void)
 {
     XglPacket *vif;
     PxyMatrixBlock lightMatrix;
@@ -575,7 +597,7 @@ void func_001AB4E0(void)
     PxyMatrixBlock modelMatrix;
     PxyMatrixBlock shadowMatrix;
     void *cameraMatrix;
-    PxyScratchRecord reflectParams; /* a union, so its stores force the packet pointer reload */
+    PxyScratchRecord breakupParams; /* a union, so its stores force the packet pointer reload */
 
     vif = xglPacketGetCurrent();
     sceVif1PkCnt(vif, 0);
@@ -651,43 +673,43 @@ void func_001AB4E0(void)
         sceVif1PkOpenUpkCode(vif, VU1_ADDR_SCREEN_MATRIX, VIF_UNPACK_V4_32, 1, 1);
         sceVif1PkAddUpkData128N(vif, &modelMatrix, 4);
         sceVif1PkCloseUpkCode(vif);
-        if ((PXY_RELOADED_PACKET->renderStatus & PXY_STATUS_REFLECT) != 0 && PXY_RELOADED_PACKET->reflectMask != 0
+        if ((PXY_RELOADED_PACKET->renderStatus & PXY_STATUS_BREAKUP) != 0 && PXY_RELOADED_PACKET->breakupMask != 0
             && SPR_PXY_CHANNEL != 0) {
             u8 *partBitmask;
-            PxyReflectRow *reflectRows;
-            PxyReflectRow *signRow;
-            PxyReflectRow *offsetRow;
+            PxyBreakupRow *breakupRows;
+            PxyBreakupRow *signRow;
+            PxyBreakupRow *offsetRow;
 
-            /* The matrix at 0x8E2680 (also written by func_001AAD00). The last row is addressed first and the matrix
+            /* The matrix at 0x8E2680 (also written by pxyPacketStepRotation). The last row is addressed first and the matrix
              * base after it: this order gives the original's registers. */
-            offsetRow = (PxyReflectRow *) D_008E2680 + 3;
+            offsetRow = (PxyBreakupRow *) sPxyScratchMatrix + 3;
             PxyVectorSubXYZ(offsetRow, &PXY_RELOADED_PACKET->center, PXY_RELOADED_PACKET->localMatrix[3]);
-            reflectRows = (PxyReflectRow *) D_008E2680;
-            reflectRows[0].f[3] = PXY_RELOADED_PACKET->reflectBlend;
-            signRow = &reflectRows[1];
+            breakupRows = (PxyBreakupRow *) sPxyScratchMatrix;
+            breakupRows[0].f[3] = PXY_RELOADED_PACKET->breakupProgress;
+            signRow = &breakupRows[1];
             signRow->f[3] = 1.0f;
-            if (PXY_RELOADED_PACKET->reflectMode == 2) {
+            if (PXY_RELOADED_PACKET->breakupMode == 2) {
                 signRow->f[3] = -1.0f;
             }
-            offsetRow[-1].i[3] = PXY_RELOADED_PACKET->reflectMode;
+            offsetRow[-1].i[3] = PXY_RELOADED_PACKET->breakupMode;
             offsetRow->i[3] = 0;
-            partBitmask = PXY_RELOADED_PACKET->reflectMask;
+            partBitmask = PXY_RELOADED_PACKET->breakupMask;
             /* One bit per matrix index, packed into 32-bit words. */
             if ((*(u32 *) (partBitmask + ((s16) (SPR_PXY_CHANNEL->matrixIndex >> 5) << 2))
                  & (1 << (SPR_PXY_CHANNEL->matrixIndex & 0x1F))) != 0) {
                 offsetRow->i[3] = 1;
             }
-            sceVif1PkOpenUpkCode(vif, VU1_ADDR_REFLECT_MATRIX, VIF_UNPACK_V4_32, 1, 1);
-            sceVif1PkAddUpkData128N(vif, reflectRows, 4);
+            sceVif1PkOpenUpkCode(vif, VU1_ADDR_BREAKUP_MATRIX, VIF_UNPACK_V4_32, 1, 1);
+            sceVif1PkAddUpkData128N(vif, breakupRows, 4);
             sceVif1PkCloseUpkCode(vif);
-            reflectParams.f[0] = PXY_RELOADED_PACKET->reflectScale;
-            if (reflectParams.f[0] < 1.0f) {
-                reflectParams.f[0] = 1.0f;
+            breakupParams.f[0] = PXY_RELOADED_PACKET->breakupScale;
+            if (breakupParams.f[0] < 1.0f) {
+                breakupParams.f[0] = 1.0f;
             }
-            reflectParams.f[1] = 1.0f / reflectParams.f[0];
-            reflectParams.f[2] = PXY_RELOADED_PACKET->reflectExtra;
-            sceVif1PkOpenUpkCode(vif, VU1_ADDR_REFLECT_PARAMS, VIF_UNPACK_V4_32, 1, 1);
-            sceVif1PkAddUpkData128N(vif, &reflectParams, 1);
+            breakupParams.f[1] = 1.0f / breakupParams.f[0];
+            breakupParams.f[2] = PXY_RELOADED_PACKET->breakupPush;
+            sceVif1PkOpenUpkCode(vif, VU1_ADDR_BREAKUP_PARAMS, VIF_UNPACK_V4_32, 1, 1);
+            sceVif1PkAddUpkData128N(vif, &breakupParams, 1);
             sceVif1PkCloseUpkCode(vif);
         }
     }
@@ -710,12 +732,14 @@ typedef union PxyVifUnpackQuad {
     Quadword quadword;
 } PxyVifUnpackQuad;
 
-void func_001ABB48(void) {
+/* Uploads the part style quadword (built from the current part's style level and the model's alpha and level flags) */
+/* to VU1 0x3C6, then the batch word from pxyDrawWork->unk28 to 0x3FC. */
+void pxyPacketUploadPartStyle(void) {
     XglPacket *packet;
     PxyVifUnpackQuad params[2];
     PxyVifUnpackQuad *style;
     PxyDrawPacket *modelPacket;
-    /* The style level reads go through the scratchpad slot of the current part (as in func_001ABD60): the
+    /* The style level reads go through the scratchpad slot of the current part (as in pxyPacketUploadFlagsAndFade): the
      * original keeps the slot load after the conditional store on the store path only. */
     PxyPart **channelSlot = &SPR_PXY_CHANNEL;
 
@@ -724,7 +748,7 @@ void func_001ABB48(void) {
      * 48 bytes instead of the original 64. */
     style = &params[0];
     style->field.z = 4.0f;
-    style->field.w = D_00551274;
+    style->field.w = gPxySelectedPartStyle;
     style->field.x = -1.0f;
     style->field.y = 0;
     if (style->field.w == 0) {
@@ -752,6 +776,8 @@ void func_001ABB48(void) {
     sceVif1PkCloseUpkCode(packet);
 }
 
+/* Uploads the default part-style quadword (style value in gPxySelectedPartStyle, fixed -1 and 4 terms) to VU1 0x3C6, */
+/* then a zeroed quadword to the batch word at 0x3FC. */
 void pxyUploadPartStateDefault(void) {
     XglPacket *packet;
     PxyVifUnpackQuad unpackQuad;
@@ -759,7 +785,7 @@ void pxyUploadPartStateDefault(void) {
 
     packet = xglPacketGetCurrent();
     unpackQuad.field.z = 4.0f;
-    unpackQuad.field.w = D_00551274;
+    unpackQuad.field.w = gPxySelectedPartStyle;
     unpackQuad.field.x = -1.0f;
     unpackQuad.field.y = 0;
     sceVif1PkCnt(packet, 0);
@@ -775,35 +801,36 @@ void pxyUploadPartStateDefault(void) {
     sceVif1PkCloseUpkCode(packet);
 }
 
-extern s32 D_00551284;
-/* Quadword uploaded with the fog/flag block: flag word, fog level, two float scales. */
+extern s32 gPxyBlackFogFlag;
+/* Quadword uploaded with the fog/flag block: flag word, fog level, the scale and a second alpha (1, the main alpha, or
+ * 1 - shadowAlpha * main alpha). */
 typedef union PxyFogStateQuad {
     struct {
         s32 flags;
         s32 fog;
         float scale;
-        float offset;
+        float secondAlpha;
     } field;
     Quadword quadword;
 } PxyFogStateQuad;
 
-/* Quadword copy of the four-float offset vector {c, c, c, 0}. */
-typedef union PxyOffsetQuad {
+/* Quadword copy of the four-float uniform scale vector {c, c, c, 0}. */
+typedef union PxyScaleQuad {
     float vec[4];
     Quadword quadword;
-} PxyOffsetQuad;
+} PxyScaleQuad;
 
 /* Builds the per-packet state flags and fog/scale terms for the current model, then uploads them to VU1
- * at 0x3C5, followed by the offset vector at 0x3CE. */
-void func_001ABD60(s32 flags) {
+ * at 0x3C5, followed by the uniform scale vector at 0x3CE. */
+void pxyPacketUploadFlagsAndFade(s32 flags) {
     XglPacket *packet;
     PxyFogStateQuad state;
-    PxyOffsetQuad uploadOffset;
-    PxyOffsetQuad offset;
+    PxyScaleQuad uploadScale;
+    PxyScaleQuad scaleVector;
     s32 (*levelTable)[4];
-    PxyDrawPacket *cur;
+    PxyDrawPacket *modelPacket;
     s32 fog;
-    s32 *row;
+    s32 *fogRow;
     PxyDrawPacket **currentSlot;
 
     packet = xglPacketGetCurrent();
@@ -811,23 +838,23 @@ void func_001ABD60(s32 flags) {
 
     fog = SPR_CURRENT_PXY->cameraFog[pxyCachedCameraArg];
 
-    state.field.offset = 1.0f;
+    state.field.secondAlpha = 1.0f;
     if ((flags & 8) == 0) {
-        state.field.offset = SPR_CURRENT_PXY->circleShadowScale;
+        state.field.secondAlpha = SPR_CURRENT_PXY->mainAlpha;
     }
     if (flags & 0x1000000) {
-        state.field.offset = 1.0f - SPR_CURRENT_PXY->shadowAlpha * SPR_CURRENT_PXY->circleShadowScale;
+        state.field.secondAlpha = 1.0f - SPR_CURRENT_PXY->shadowAlpha * SPR_CURRENT_PXY->mainAlpha;
     }
-    state.field.scale = SPR_CURRENT_PXY->circleShadowScale * SPR_CURRENT_PXY->alpha;
-    cur = SPR_CURRENT_PXY;
-    levelTable = cur->geometryFogFactors;
+    state.field.scale = SPR_CURRENT_PXY->mainAlpha * SPR_CURRENT_PXY->alpha;
+    modelPacket = SPR_CURRENT_PXY;
+    levelTable = modelPacket->geometryFogFactors;
     if (levelTable != 0 && SPR_PXY_CHANNEL != 0) {
         /* levelTable[matrixIndex][camera] in int arithmetic: the array form compiles to different code. */
-        row = (s32 *) (SPR_PXY_CHANNEL->matrixIndex * 16 + (s32) levelTable);
-        fog = *(s32 *) ((s32) row + (pxyCachedCameraArg << 2));
+        fogRow = (s32 *) (SPR_PXY_CHANNEL->matrixIndex * 16 + (s32) levelTable);
+        fog = *(s32 *) ((s32) fogRow + (pxyCachedCameraArg << 2));
     }
 
-    if ((cur->renderStatus & PXY_STATUS_FOG) != 0 && (cur->header->flags & PXY_HEADER_FLAG_1) == 0) {
+    if ((modelPacket->renderStatus & PXY_STATUS_FOG) != 0 && (modelPacket->header->flags & PXY_HEADER_FLAG_1) == 0) {
         state.field.scale = state.field.scale * ((float) fog / PXY_FOG_SCALE);
     }
 
@@ -842,7 +869,7 @@ void func_001ABD60(s32 flags) {
     /* The flag tests and the offset reads go through the scratchpad slot of the
      * current model, as the original code does (each read reloads the model). */
     currentSlot = &SPR_CURRENT_PXY;
-    if (pxyCacheValue == 1) {
+    if (pxySecondPass == 1) {
         state.field.flags |= 0x10;
     }
     if ((*currentSlot)->renderStatus & PXY_STATUS_FOG) {
@@ -863,7 +890,7 @@ void func_001ABD60(s32 flags) {
     if ((*currentSlot)->renderStatus & (PXY_STATUS_FLAG_10000 | PXY_STATUS_FLAG_200000)) {
         state.field.flags |= 0x400;
     }
-    if (D_00551284) {
+    if (gPxyBlackFogFlag) {
         state.field.flags |= 0x800;
     }
     if ((*currentSlot)->renderStatus & PXY_STATUS_FLAG_2000) {
@@ -872,7 +899,7 @@ void func_001ABD60(s32 flags) {
     if ((PXY_STATUS_WIDE(*currentSlot) & (PXY_STATUS_TRANSLUCENT | PXY_STATUS_FLAG_2000)) == (PXY_STATUS_TRANSLUCENT | PXY_STATUS_FLAG_2000) || ((*currentSlot)->renderStatus & PXY_STATUS_FLAG_4000)) {
         state.field.flags |= 0x200;
     }
-    if ((*currentSlot)->renderStatus & PXY_STATUS_REFLECT) {
+    if ((*currentSlot)->renderStatus & PXY_STATUS_BREAKUP) {
         state.field.flags |= 0x1000;
     }
 
@@ -880,28 +907,28 @@ void func_001ABD60(s32 flags) {
     sceVif1PkAddUpkData128(packet, state.quadword);
     sceVif1PkCloseUpkCode(packet);
 
-    offset.vec[0] = (*currentSlot)->uniformScale;
-    offset.vec[1] = (*currentSlot)->uniformScale;
-    offset.vec[2] = (*currentSlot)->uniformScale;
-    offset.vec[3] = 0.0f;
-    /* Uploading a copy: uploading offset itself does not match. */
-    uploadOffset = offset;
-    sceVif1PkOpenUpkCode(packet, VU1_ADDR_FADE_ALPHA, VIF_UNPACK_V4_32, 1, 1);
-    sceVif1PkAddUpkData128(packet, uploadOffset.quadword);
+    scaleVector.vec[0] = (*currentSlot)->uniformScale;
+    scaleVector.vec[1] = (*currentSlot)->uniformScale;
+    scaleVector.vec[2] = (*currentSlot)->uniformScale;
+    scaleVector.vec[3] = 0.0f;
+    /* Uploading a copy: uploading scaleVector itself does not match. */
+    uploadScale = scaleVector;
+    sceVif1PkOpenUpkCode(packet, VU1_ADDR_UNIFORM_SCALE, VIF_UNPACK_V4_32, 1, 1);
+    sceVif1PkAddUpkData128(packet, uploadScale.quadword);
     sceVif1PkCloseUpkCode(packet);
 }
 
 /* Builds the flag word, fog level and scale terms for the current model and uploads them to VU1 at 0x3C5,
- * then uploads the offset vector {c, c, c, 0} at 0x3CE. The second parameter is an 8-bit strength (value/255). */
-void func_001AC0D0(s32 flags, u8 value) {
+ * then uploads the uniform scale vector {c, c, c, 0} at 0x3CE. The second parameter is an 8-bit strength (value/255). */
+void pxyPacketUploadFlagsWithStrength(s32 flags, u8 value) {
     XglPacket *packet;
     PxyFogStateQuad state;
-    PxyOffsetQuad uploadOffset;
-    PxyOffsetQuad offset;
+    PxyScaleQuad uploadScale;
+    PxyScaleQuad scaleVector;
     s32 (*levelTable)[4];
-    PxyDrawPacket *cur;
+    PxyDrawPacket *modelPacket;
     s32 camera;
-    s32 *row;
+    s32 *fogRow;
     s32 fog;
     float strength;
 
@@ -912,19 +939,19 @@ void func_001AC0D0(s32 flags, u8 value) {
     camera = pxyCachedCameraArg;
     fog = SPR_CURRENT_PXY->cameraFog[camera];
 
-    state.field.offset = 1.0f;
+    state.field.secondAlpha = 1.0f;
     if ((flags & 8) == 0) {
-        state.field.offset = SPR_CURRENT_PXY->circleShadowScale;
+        state.field.secondAlpha = SPR_CURRENT_PXY->mainAlpha;
     }
     if (flags & 0x1000000) {
-        state.field.offset = 1.0f - SPR_CURRENT_PXY->shadowAlpha * SPR_CURRENT_PXY->circleShadowScale;
+        state.field.secondAlpha = 1.0f - SPR_CURRENT_PXY->shadowAlpha * SPR_CURRENT_PXY->mainAlpha;
     }
     /* Overwritten on the next line: a dead store of the original. */
     if (flags & 4) {
-        state.field.offset = strength;
+        state.field.secondAlpha = strength;
     }
-    state.field.offset = strength * SPR_CURRENT_PXY->circleShadowScale;
-    state.field.scale = strength * SPR_CURRENT_PXY->circleShadowScale * SPR_CURRENT_PXY->alpha;
+    state.field.secondAlpha = strength * SPR_CURRENT_PXY->mainAlpha;
+    state.field.scale = strength * SPR_CURRENT_PXY->mainAlpha * SPR_CURRENT_PXY->alpha;
 
     state.field.flags = 0;
     if (flags & 8) {
@@ -934,25 +961,25 @@ void func_001AC0D0(s32 flags, u8 value) {
         state.field.flags |= 8;
     }
 
-    cur = SPR_CURRENT_PXY;
-    levelTable = cur->geometryFogFactors;
+    modelPacket = SPR_CURRENT_PXY;
+    levelTable = modelPacket->geometryFogFactors;
     if (levelTable != 0) {
         if (SPR_PXY_CHANNEL != 0) {
-            /* int arithmetic as in func_001ABD60. */
-            row = (s32 *) (SPR_PXY_CHANNEL->matrixIndex * 16 + (s32) levelTable);
-            fog = *(s32 *) ((s32) row + (pxyCachedCameraArg << 2));
+            /* int arithmetic as in pxyPacketUploadFlagsAndFade. */
+            fogRow = (s32 *) (SPR_PXY_CHANNEL->matrixIndex * 16 + (s32) levelTable);
+            fog = *(s32 *) ((s32) fogRow + (pxyCachedCameraArg << 2));
         }
     }
 
-    if ((cur->renderStatus & PXY_STATUS_FOG) != 0 && (cur->header->flags & PXY_HEADER_FLAG_1) == 0) {
+    if ((modelPacket->renderStatus & PXY_STATUS_FOG) != 0 && (modelPacket->header->flags & PXY_HEADER_FLAG_1) == 0) {
         state.field.scale = state.field.scale * ((float) fog / PXY_FOG_SCALE);
     }
 
     /* Re-reading the current model here (the value is not used) makes the
      * flag tests below share one scratchpad address, as the original code does. */
-    cur = SPR_CURRENT_PXY;
+    modelPacket = SPR_CURRENT_PXY;
     state.field.fog = fog;
-    if (pxyCacheValue == 1) {
+    if (pxySecondPass == 1) {
         state.field.flags |= 0x10;
     }
     if (SPR_CURRENT_PXY->renderStatus & PXY_STATUS_FOG) {
@@ -973,14 +1000,14 @@ void func_001AC0D0(s32 flags, u8 value) {
     if (SPR_CURRENT_PXY->renderStatus & (PXY_STATUS_FLAG_10000 | PXY_STATUS_FLAG_200000)) {
         state.field.flags |= 0x400;
     }
-    if (D_00551284) {
+    if (gPxyBlackFogFlag) {
         state.field.flags |= 0x800;
     }
     if ((PXY_STATUS_WIDE(SPR_CURRENT_PXY) & (PXY_STATUS_TRANSLUCENT | PXY_STATUS_FLAG_2000)) == (PXY_STATUS_TRANSLUCENT | PXY_STATUS_FLAG_2000) || (SPR_CURRENT_PXY->renderStatus & PXY_STATUS_FLAG_4000)) {
         state.field.flags |= 0x200;
     }
-    cur = SPR_CURRENT_PXY;
-    if (cur->renderStatus & PXY_STATUS_REFLECT) {
+    modelPacket = SPR_CURRENT_PXY;
+    if (modelPacket->renderStatus & PXY_STATUS_BREAKUP) {
         state.field.flags |= 0x1000;
     }
 
@@ -988,17 +1015,18 @@ void func_001AC0D0(s32 flags, u8 value) {
     sceVif1PkAddUpkData128(packet, state.quadword);
     sceVif1PkCloseUpkCode(packet);
 
-    offset.vec[0] = SPR_CURRENT_PXY->uniformScale;
-    offset.vec[1] = SPR_CURRENT_PXY->uniformScale;
-    offset.vec[2] = SPR_CURRENT_PXY->uniformScale;
-    offset.vec[3] = 0.0f;
-    /* Uploading a copy: uploading offset itself does not match. */
-    uploadOffset = offset;
-    sceVif1PkOpenUpkCode(packet, VU1_ADDR_FADE_ALPHA, VIF_UNPACK_V4_32, 1, 1);
-    sceVif1PkAddUpkData128(packet, uploadOffset.quadword);
+    scaleVector.vec[0] = SPR_CURRENT_PXY->uniformScale;
+    scaleVector.vec[1] = SPR_CURRENT_PXY->uniformScale;
+    scaleVector.vec[2] = SPR_CURRENT_PXY->uniformScale;
+    scaleVector.vec[3] = 0.0f;
+    /* Uploading a copy: uploading scaleVector itself does not match. */
+    uploadScale = scaleVector;
+    sceVif1PkOpenUpkCode(packet, VU1_ADDR_UNIFORM_SCALE, VIF_UNPACK_V4_32, 1, 1);
+    sceVif1PkAddUpkData128(packet, uploadScale.quadword);
     sceVif1PkCloseUpkCode(packet);
 }
 
+/* Uploads quadwordCount quadwords at unpackData to VU1 at vifAddress (low 16 bits) as one V4-32 unpack. */
 void pxyPacketUploadUnpack(void *unpackData, u32 quadwordCount, s32 vifAddress) {
     XglPacket *packet;
 
@@ -1009,17 +1037,19 @@ void pxyPacketUploadUnpack(void *unpackData, u32 quadwordCount, s32 vifAddress) 
     sceVif1PkCloseUpkCode(packet);
 }
 
-void pxyPacketUploadLightTables(s32 alternate) {
+/* Uploads the GIF tag templates (PRIM words and register lists) to VU1: the colour templates (0x35C), the parameter
+ * templates (0x3BA) and the extra template (0x33C); the untextured set when alternate is nonzero. */
+void pxyPacketUploadGifTemplates(s32 alternate) {
     XglPacket *packet;
     const u8 *lightColorTable;
     const u8 *lightParamTable;
 
     packet = xglPacketGetCurrent();
-    lightColorTable = pxyLightColorTableMain;
-    lightParamTable = pxyLightParamTableMain;
+    lightColorTable = pxyGifTagTemplates;
+    lightParamTable = pxyGifParamTemplates;
     if (alternate != 0) {
-        lightColorTable = pxyLightColorTableAlternate;
-        lightParamTable = pxyLightParamTableAlternate;
+        lightColorTable = pxyGifTagTemplatesUntextured;
+        lightParamTable = pxyGifParamTemplatesUntextured;
     }
     sceVif1PkOpenUpkCode(packet, 0x35CU, VIF_UNPACK_V4_32, 1U, 1U);
     sceVif1PkAddUpkData128N(packet, lightColorTable, 0x10U);
@@ -1028,7 +1058,7 @@ void pxyPacketUploadLightTables(s32 alternate) {
     sceVif1PkAddUpkData128N(packet, lightParamTable, 2U);
     sceVif1PkCloseUpkCode(packet);
     sceVif1PkOpenUpkCode(packet, 0x33CU, VIF_UNPACK_V4_32, 1U, 1U);
-    sceVif1PkAddUpkData128N(packet, pxyLightExtraTable, 1U);
+    sceVif1PkAddUpkData128N(packet, pxyGifExtraTemplate, 1U);
     sceVif1PkCloseUpkCode(packet);
 }
 
@@ -1107,7 +1137,7 @@ void xglPacketInitVuState(void)
         sceVif1PkOpenUpkCode(packet, 0x3C0, VIF_UNPACK_V4_32, 1, 1);
         sceVif1PkAddUpkData128(packet, *(Quadword *) &zbufQuad);
         sceVif1PkCloseUpkCode(packet);
-        pxyPacketUploadLightTables(pxyLastArgWasZero);
+        pxyPacketUploadGifTemplates(pxyTexturesOff);
         scissorWords[3] = 0;
         scissorWords[7] = 0x6000;
         scissorWords[10] = 0xFFF;
@@ -1127,7 +1157,7 @@ void xglPacketInitVuState(void)
         fovVec[1] = fovVec[3];
         fovVec[2] = fovVec[3];
         pxyPacketUploadUnpack(fovVec, 1, 0x339);
-        pxyPacketUploadUnpack(&D_008E2670, 1, 0x341);
+        pxyPacketUploadUnpack(&sPxyUploadVector, 1, 0x341);
         vuParams[0].qwordCount = 2;
         vuParams[0].address = 0x820;
         vuParams[0].floatValue = -1.0f;
@@ -1156,6 +1186,8 @@ void xglPacketInitVuState(void)
     }
 }
 
+/* Switches VU1 to program mode 0: uploads its program with a VIF REF, starts the MSCAL at the mode 0 code */
+/* entry and clears the direct queue count. */
 void pxyPacketEnterPlainMode(void) {
     XglPacket *packet;
     void *programData;
@@ -1164,11 +1196,11 @@ void pxyPacketEnterPlainMode(void) {
 
     packet = xglPacketGetCurrent();
     xglPacketMode = 0;
-    programData = (void *) func_001AAA00(0);
-    programQwordCount = func_001AAA00(1);
+    programData = (void *) pxyPacketGetProgramField(0);
+    programQwordCount = pxyPacketGetProgramField(1);
     sceVif1PkRef(packet, programData, programQwordCount, 0U, 0U, 0U);
     sceVif1PkCnt(packet, 0U);
-    mscalTag = func_001AAA00(3);
+    mscalTag = pxyPacketGetProgramField(3);
     sceVif1PkAddCode(packet, mscalTag | 0x14000000); /* VIF MSCAL */
     xglDirectQueueCount = 0;
 }
@@ -1183,7 +1215,7 @@ void pxyPacketSelectMode(PxyDrawPacket *modeSelector) {
 
     packet = xglPacketGetCurrent();
     packetMode = 2;
-    if (!(modeSelector->renderStatus & PXY_STATUS_REFLECT)) {
+    if (!(modeSelector->renderStatus & PXY_STATUS_BREAKUP)) {
         packetMode = 1;
         if (!(modeSelector->header->flags & PXY_HEADER_FLAG_1)) {
             packetMode = 4;
@@ -1197,8 +1229,8 @@ void pxyPacketSelectMode(PxyDrawPacket *modeSelector) {
     }
     if (xglPacketMode != packetMode) {
         xglPacketMode = packetMode;
-        programData = (void *) func_001AAA00(0);
-        programQwordCount = func_001AAA00(1);
+        programData = (void *) pxyPacketGetProgramField(0);
+        programQwordCount = pxyPacketGetProgramField(1);
         sceVif1PkRef(packet, programData, programQwordCount, 0U, 0U, 0U);
         sceVif1PkCnt(packet, 0U);
     }
@@ -1231,7 +1263,7 @@ s32 xglPsmBufferWidth(s32 width, s32 psm);
 /* Uploads the part's bone matrices (4 quadwords each) to VU1 address 0x228; skipped when this packet's matrices are
  * already there. Models with up to 0x40 matrices upload the whole table once; larger ones upload the matrices named by
  * the part's bone id list. */
-void func_001ACB50(void) {
+void pxyPacketUploadBoneMatrices(void) {
     XglPacket *packet;
     s32 i;
     s32 count;
@@ -1289,7 +1321,7 @@ typedef struct PxyDirectMessage {
 
 /* Loads the texture set at the given index of a txy block: for each record from last to first, sets the
  * default load image and sends it, with the record's data, to the model direct queue. */
-void func_001ACD30(s32 slot, u8 *base, s32 index, s32 offset) {
+void pxyPacketSendTextureRecords(s32 slot, u8 *base, s32 index, s32 offset) {
     TxyBlock *block;
     PxyTextureSet *textureSet;
     PxyTextureRecord *record;
@@ -1368,13 +1400,13 @@ extern s32 pxyPacketCount;
 /* Uploads the texture transfer for the packet's texture table when the table or the texture channel changed,
  * then writes the packed colour of the packet as one GS register write and a texture flush, and remembers the
  * table and channel. */
-void func_001ACFD8(void) {
+void pxyPacketUploadTextureFog(void) {
     /* Scratchpad slots of the packet and the part being drawn, held in locals: re-reading each slot through one
      * address pseudo is what gives the original its branch layout (gcse inserts the part load on one edge). */
     PxyDrawPacket **packetSlot = &SPR_CURRENT_PXY;
     PxyPart **channelSlot = &SPR_PXY_CHANNEL;
-    u64 *p;
-    u64 *start;
+    u64 *queue;
+    u64 *queueStart;
     u64 colour;
     s32 count;
 
@@ -1384,19 +1416,19 @@ void func_001ACFD8(void) {
         nmlPacketTextureTrans((*packetSlot)->textureTable, (*channelSlot)->layer, gRenderStateBlock.texture_base << 5);
         pxyPacketCount++;
         nmlPacketGsInit();
-        p = (u64 *) &xglDirectQueueBuffer[xglDirectQueueCount];
-        start = p;
+        queue = (u64 *) &xglDirectQueueBuffer[xglDirectQueueCount];
+        queueStart = queue;
         /* Packed fog colour. */
         colour = (u64) (u32) (*packetSlot)->fogColorR | ((u64) (u32) (*packetSlot)->fogColorG << 8)
             | ((u64) (u32) (*packetSlot)->fogColorB << 16);
         /* The queue count is read again here, before the first store: gcse then reuses the first read through a
          * register copy, as in the original. */
         count = xglDirectQueueCount;
-        p[0] = colour;
-        p[1] = GS_FOGCOL;
-        p += 2;
-        GS_PUT(p, GS_TEXFLUSH, 0);
-        xglDirectQueueCount = count + (((u32) p - (u32) start) >> 4);
+        queue[0] = colour;
+        queue[1] = GS_FOGCOL;
+        queue += 2;
+        GS_PUT(queue, GS_TEXFLUSH, 0);
+        xglDirectQueueCount = count + (((u32) queue - (u32) queueStart) >> 4);
         nmlPacketAddGsFlush();
         pxyTextureTableCache = (*packetSlot)->textureTable;
         pxyTextureChannelCache = (*channelSlot)->layer;
@@ -1424,7 +1456,7 @@ void nmlPacketAddGsFlush(void) {
         queue[1].tagAndHeaderWords[3] = 0;
         sceVif1PkRef(packet, queue, pendingCount, 0, 0, 0);
         sceVif1PkCnt(packet, 0);
-        sceVif1PkAddCode(packet, func_001AAA00(3) | 0x14000000);
+        sceVif1PkAddCode(packet, pxyPacketGetProgramField(3) | 0x14000000);
         sceVif1PkAddCode(packet, 0x17000000);
         xglPacketAddVifFlush();
         sceVif1PkCnt(packet, 0);
@@ -1453,7 +1485,7 @@ void nmlPacketAddGsFlushWide(void) {
         queue[1].tagAndHeaderWords[3] = 0;
         sceVif1PkRef(packet, queue, pendingCount, 0, 0, 0);
         sceVif1PkCnt(packet, 0);
-        sceVif1PkAddCode(packet, func_001AAA00(4) | 0x14000000);
+        sceVif1PkAddCode(packet, pxyPacketGetProgramField(4) | 0x14000000);
         sceVif1PkAddCode(packet, 0x17000000);
         xglPacketAddVifFlush();
         sceVif1PkCnt(packet, 0);
@@ -1465,26 +1497,26 @@ void nmlPacketAddGsFlushWide(void) {
 
 /* Queues the default GS draw state for both contexts: Z buffer, FBA, depth test (GEQUAL), the frame buffer at the
  * display page, and ALPHA_1; then flushes it as a wide GS packet. */
-void func_001AD360(void) {
+void pxyPacketQueueDefaultDrawState(void) {
     s32 count;
-    u64 *p;
-    u64 *start;
+    u64 *queue;
+    u64 *queueStart;
 
     nmlPacketGsInit();
     count = xglDirectQueueCount;
-    p = (u64 *) &xglDirectQueueBuffer[count];
-    start = p;
-    GS_PUT(p, GS_ZBUF_1, GS_SET_ZBUF(gRenderStateBlock.zbuf_base, GS_PSMCT24, 0));
-    GS_PUT(p, GS_ZBUF_2, GS_SET_ZBUF(gRenderStateBlock.zbuf_base, GS_PSMCT24, 0));
-    GS_PUT(p, GS_FBA_1, 0);
-    GS_PUT(p, GS_FBA_2, 0);
-    GS_PUT(p, GS_TEST_1, GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 2));
-    GS_PUT(p, GS_TEST_2, GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 2));
-    GS_PUT(p, GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.display_buffer_base, gRenderStateBlock.frame_width / 64, gRenderStateBlock.psm, 0));
-    GS_PUT(p, GS_FRAME_2, GS_SET_FRAME(gRenderStateBlock.display_buffer_base, gRenderStateBlock.frame_width / 64, gRenderStateBlock.psm, 0));
-    GS_PUT(p, GS_ALPHA_1, GS_SET_ALPHA(0, 2, 2, 1, 0x80));
+    queue = (u64 *) &xglDirectQueueBuffer[count];
+    queueStart = queue;
+    GS_PUT(queue, GS_ZBUF_1, GS_SET_ZBUF(gRenderStateBlock.zbuf_base, GS_PSMCT24, 0));
+    GS_PUT(queue, GS_ZBUF_2, GS_SET_ZBUF(gRenderStateBlock.zbuf_base, GS_PSMCT24, 0));
+    GS_PUT(queue, GS_FBA_1, 0);
+    GS_PUT(queue, GS_FBA_2, 0);
+    GS_PUT(queue, GS_TEST_1, GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 2));
+    GS_PUT(queue, GS_TEST_2, GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 2));
+    GS_PUT(queue, GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.display_buffer_base, gRenderStateBlock.frame_width / 64, gRenderStateBlock.psm, 0));
+    GS_PUT(queue, GS_FRAME_2, GS_SET_FRAME(gRenderStateBlock.display_buffer_base, gRenderStateBlock.frame_width / 64, gRenderStateBlock.psm, 0));
+    GS_PUT(queue, GS_ALPHA_1, GS_SET_ALPHA(0, 2, 2, 1, 0x80));
     /* Byte distance divided by the entry size: keeps the runtime subtract/shift of the original. */
-    xglDirectQueueCount = count + (u32)((u8 *) p - (u8 *) start) / sizeof(XglDirectQueueEntry);
+    xglDirectQueueCount = count + (u32)((u8 *) queue - (u8 *) queueStart) / sizeof(XglDirectQueueEntry);
     nmlPacketAddGsFlushWide();
 }
 
@@ -1494,11 +1526,11 @@ void func_001AD360(void) {
 #define CAMERA_WINDOW(i) ((s32) ((Vector4Elements *) &camera->screen.window)->component[i])
 
 /* With a cached camera, sets SCISSOR_1 and SCISSOR_2 to the camera's screen window and flushes the direct queue. */
-void func_001AD480(void) {
+void pxyPacketQueueCameraScissor(void) {
     XglCamera *camera;
     s32 count;
-    u64 *p;
-    u64 *start;
+    u64 *queue;
+    u64 *queueStart;
 
     if (pxyCachedCamera == 0) {
         return;
@@ -1506,19 +1538,19 @@ void func_001AD480(void) {
     nmlPacketGsInit();
     count = xglDirectQueueCount;
     camera = pxyCachedCamera;
-    p = (u64 *) &xglDirectQueueBuffer[count];
-    start = p;
-    GS_PUT(p, GS_SCISSOR_1,
+    queue = (u64 *) &xglDirectQueueBuffer[count];
+    queueStart = queue;
+    GS_PUT(queue, GS_SCISSOR_1,
            GS_SET_SCISSOR(CAMERA_WINDOW(0), CAMERA_WINDOW(2) - 1, CAMERA_WINDOW(1), CAMERA_WINDOW(3) - 1));
-    GS_PUT(p, GS_SCISSOR_1 + 1,
+    GS_PUT(queue, GS_SCISSOR_1 + 1,
            GS_SET_SCISSOR(CAMERA_WINDOW(0), CAMERA_WINDOW(2) - 1, CAMERA_WINDOW(1), CAMERA_WINDOW(3) - 1));
     /* Byte distance divided by the entry size: keeps the runtime subtract/shift of the original. */
-    xglDirectQueueCount = count + (u32)((u8 *) p - (u8 *) start) / sizeof(XglDirectQueueEntry);
+    xglDirectQueueCount = count + (u32)((u8 *) queue - (u8 *) queueStart) / sizeof(XglDirectQueueEntry);
     nmlPacketAddGsFlush();
 }
 
 /* Adds two GS SCISSOR_1/SCISSOR_2 writes covering the whole screen to the direct queue. */
-void func_001AD5A0(void) {
+void pxyPacketQueueFullScissor(void) {
     XglDirectQueueEntry *start;
     XglDirectQueueEntry *entry;
     u64 scissor;
@@ -1540,6 +1572,8 @@ void func_001AD5A0(void) {
     nmlPacketAddGsFlush();
 }
 
+/* Draws the current part's data: a VIF MSCAL of program 2, a REF of the part's entry in the packet header, */
+/* then a VIF flush. */
 void pxyDrawPartData(void) {
     XglPacket *packet;
     PxyDrawWork *scratchpad;
@@ -1547,12 +1581,13 @@ void pxyDrawPartData(void) {
     packet = xglPacketGetCurrent();
     scratchpad = pxyDrawWork;
     sceVif1PkCnt(packet, 0U);
-    sceVif1PkAddCode(packet, func_001AAA00(2) | 0x14000000);
+    sceVif1PkAddCode(packet, pxyPacketGetProgramField(2) | 0x14000000);
     sceVif1PkRef(packet, (u8 *) scratchpad->packet->header + scratchpad->packet->entries[scratchpad->part->entryIndex].offset,
                  scratchpad->packet->entries[scratchpad->part->entryIndex].count, 0U, 0U, 0U);
     xglPacketAddVifFlush();
 }
 
+/* Queues a VIF FLUSH code with the interrupt bit (0x91000000) on the current packet. */
 void xglPacketAddVifFlushIrq(void) {
     XglPacket *packet;
 
@@ -1561,6 +1596,7 @@ void xglPacketAddVifFlushIrq(void) {
     sceVif1PkAddCode(packet, 0x91000000U);
 }
 
+/* Queues a VIF FLUSH code (0x11000000) on the current packet. */
 void xglPacketAddVifFlush(void) {
     XglPacket *packet;
 
@@ -1569,24 +1605,26 @@ void xglPacketAddVifFlush(void) {
     sceVif1PkAddCode(packet, 0x11000000U);
 }
 
+/* Queues a VIF REF of qwc quadwords at refDmaBytes with refControlBits in the REF control field. */
 void xglPacketAddRefFlagged(void *refDmaBytes, u32 qwc, u32 refControlBits) {
     XglPacket *packet;
     packet = xglPacketGetCurrent();
     sceVif1PkRef(packet, refDmaBytes, qwc, 0U, refControlBits, 0U);
 }
 
+/* Queues a VIF REF of qwc quadwords at refDmaBytes with no control bits. */
 void xglPacketAddRef(void *refDmaBytes, u32 qwc) {
     XglPacket *packet;
     packet = xglPacketGetCurrent();
     sceVif1PkRef(packet, refDmaBytes, qwc, 0U, 0U, 0U);
 }
 
-/* Walks the A+D list src[1..count-1], storing each register value into the current direct-queue entry. The queue
- * pointer does not advance inside the loop, so only the value of src[count-1] survives; the register address is
+/* Queues one A+D pair, not a list: walks src[1..count-1], storing each register value into the
+ * same direct-queue entry. The queue pointer does not advance inside the loop, so only the value of src[count-1] survives; the register address is
  * then taken from the third word of src[count] and the queue is closed with a wide GS flush. As in the original.
  * The entry is written as an A+D pair (GsAdPair): through the u32 word view of XglDirectQueueEntry gcse would reload
  * the queue count after the loop. */
-void func_001AD7D8(const GifQword *src, s32 count) {
+void pxyPacketQueueAdPair(const GifQword *src, s32 count) {
     GsAdPair *queue;
     GsAdPair *start;
     s32 pendingCount;
@@ -1615,24 +1653,24 @@ void xglDirectQueueSubmitRef(void);
 #define STRIP_LAST_ROW 0x3F
 /* Sets the alpha MSB over the top 64 pixel rows of the screen: FBA_1 on, depth test ALWAYS, a sprite across the
  * full width, then FBA_1 off; flushed as a wide GS packet. */
-void func_001AD878(void) {
+void pxyPacketQueueAlphaMsbSprite(void) {
     s32 count;
-    u64 *p;
-    u64 *start;
+    u64 *queue;
+    u64 *queueStart;
 
     nmlPacketGsInit();
     count = xglDirectQueueCount;
-    p = (u64 *) &xglDirectQueueBuffer[count];
-    start = p;
-    GS_PUT(p, GS_FBA_1, 1);
-    GS_PUT(p, GS_TEST_1, GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 1));
-    GS_PUT(p, GS_RGBAQ, (u64) 0xFE00 << 46);
-    GS_PUT(p, GS_PRIM, GS_PRIM_SPRITE);
-    GS_PUT(p, GS_XYZF2, XY(GS_ORIGIN - RENDER_HALF_WIDTH, GS_ORIGIN - RENDER_HALF_HEIGHT));
-    GS_PUT(p, GS_XYZF2, XY(GS_ORIGIN + RENDER_HALF_WIDTH, GS_ORIGIN + STRIP_LAST_ROW - RENDER_HALF_HEIGHT));
-    GS_PUT(p, GS_FBA_1, 0);
+    queue = (u64 *) &xglDirectQueueBuffer[count];
+    queueStart = queue;
+    GS_PUT(queue, GS_FBA_1, 1);
+    GS_PUT(queue, GS_TEST_1, GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 1));
+    GS_PUT(queue, GS_RGBAQ, (u64) 0xFE00 << 46);
+    GS_PUT(queue, GS_PRIM, GS_PRIM_SPRITE);
+    GS_PUT(queue, GS_XYZF2, XY(GS_ORIGIN - RENDER_HALF_WIDTH, GS_ORIGIN - RENDER_HALF_HEIGHT));
+    GS_PUT(queue, GS_XYZF2, XY(GS_ORIGIN + RENDER_HALF_WIDTH, GS_ORIGIN + STRIP_LAST_ROW - RENDER_HALF_HEIGHT));
+    GS_PUT(queue, GS_FBA_1, 0);
     /* Byte distance divided by the entry size: keeps the runtime subtract/shift of the original. */
-    xglDirectQueueCount = count + (u32)((u8 *) p - (u8 *) start) / sizeof(XglDirectQueueEntry);
+    xglDirectQueueCount = count + (u32)((u8 *) queue - (u8 *) queueStart) / sizeof(XglDirectQueueEntry);
     nmlPacketAddGsFlushWide();
 }
 
@@ -1640,7 +1678,7 @@ void func_001AD878(void) {
  * rectangle, and flushes it wide.
  * flags: 1 clears the colour alpha and the upper frame mask bits, 2 keeps only the alpha frame mask bits,
  * 4 clears the colour, 8 enables Z writes. */
-void func_001AD998(u32 frameBase, u32 flags) {
+void pxyPacketQueueFrameClear(u32 frameBase, u32 flags) {
     /* queue buffer and count through local pointers (as in pxyDrawCircleShadows): required for the original load/store order */
     XglDirectQueueEntry **queueBuffer = &xglDirectQueueBuffer;
     int *queueCount = &xglDirectQueueCount;
@@ -1648,8 +1686,8 @@ void func_001AD998(u32 frameBase, u32 flags) {
     u32 frameMask;
     u32 zMask;
     s32 count;
-    u64 *p;
-    u64 *start;
+    u64 *queue;
+    u64 *queueStart;
 
     frameMask = 0xFFFFFFFF;
     zMask = 1;
@@ -1674,18 +1712,18 @@ void func_001AD998(u32 frameBase, u32 flags) {
 
     nmlPacketGsInit();
     count = xglDirectQueueCount;
-    p = (u64 *) &(*queueBuffer)[count];
-    start = p;
-    GS_PUT(p, GS_FBA_1, 0);
-    GS_PUT(p, GS_ZBUF_1, GS_SET_ZBUF(gRenderStateBlock.zbuf_base, GS_PSMCT24, zMask));
-    GS_PUT(p, GS_TEST_1, GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 1));
-    GS_PUT(p, GS_FRAME_1, GS_SET_FRAME(frameBase, (s16) (gRenderStateBlock.frame_width / 64), gRenderStateBlock.psm, frameMask));
-    GS_PUT(p, GS_RGBAQ, GS_SET_RGBAQ(colour[0], colour[1], colour[2], colour[3], GS_Q_ONE));
-    GS_PUT(p, GS_PRIM, GS_PRIM_SPRITE);
-    GS_PUT(p, GS_XYZF2, GS_SET_XYZ((GS_ORIGIN - gRenderStateBlock.frame_width) << 4, (GS_ORIGIN - gRenderStateBlock.frame_height) << 4, 1));
-    GS_PUT(p, GS_XYZF2, GS_SET_XYZ((GS_ORIGIN + gRenderStateBlock.frame_width) << 4, (GS_ORIGIN + gRenderStateBlock.frame_height) << 4, 1));
-    GS_PUT(p, GS_FRAME_1, GS_SET_FRAME(frameBase, (s16) (gRenderStateBlock.frame_width / 64), gRenderStateBlock.psm, 0));
-    *queueCount = count + (u32)((u8 *) p - (u8 *) start) / sizeof(XglDirectQueueEntry);
+    queue = (u64 *) &(*queueBuffer)[count];
+    queueStart = queue;
+    GS_PUT(queue, GS_FBA_1, 0);
+    GS_PUT(queue, GS_ZBUF_1, GS_SET_ZBUF(gRenderStateBlock.zbuf_base, GS_PSMCT24, zMask));
+    GS_PUT(queue, GS_TEST_1, GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 1));
+    GS_PUT(queue, GS_FRAME_1, GS_SET_FRAME(frameBase, (s16) (gRenderStateBlock.frame_width / 64), gRenderStateBlock.psm, frameMask));
+    GS_PUT(queue, GS_RGBAQ, GS_SET_RGBAQ(colour[0], colour[1], colour[2], colour[3], GS_Q_ONE));
+    GS_PUT(queue, GS_PRIM, GS_PRIM_SPRITE);
+    GS_PUT(queue, GS_XYZF2, GS_SET_XYZ((GS_ORIGIN - gRenderStateBlock.frame_width) << 4, (GS_ORIGIN - gRenderStateBlock.frame_height) << 4, 1));
+    GS_PUT(queue, GS_XYZF2, GS_SET_XYZ((GS_ORIGIN + gRenderStateBlock.frame_width) << 4, (GS_ORIGIN + gRenderStateBlock.frame_height) << 4, 1));
+    GS_PUT(queue, GS_FRAME_1, GS_SET_FRAME(frameBase, (s16) (gRenderStateBlock.frame_width / 64), gRenderStateBlock.psm, 0));
+    *queueCount = count + (u32)((u8 *) queue - (u8 *) queueStart) / sizeof(XglDirectQueueEntry);
     nmlPacketAddGsFlushWide();
 }
 
@@ -1700,59 +1738,59 @@ void func_001AD998(u32 frameBase, u32 flags) {
 /* Writes the render state for drawing the texture at texBase onto the frame at frameBase, then two screen quad
  * corners: the first from the UV of srcRect (x, y) at the screen's top-left, the second from the UV (z, w) of srcRect
  * at the corner offset by dstRect (z, w); then submits the queue. */
-void func_001ADBD8(u32 texBase, Vector4 *srcRect, u32 frameBase, Vector4 *dstRect) {
+void pxyPacketQueueTextureQuad(u32 texBase, Vector4 *srcRect, u32 frameBase, Vector4 *dstRect) {
     s32 count;
-    u64 *p;
-    u64 *start;
+    u64 *queue;
+    u64 *queueStart;
 
     nmlPacketGsInit();
     count = xglDirectQueueCount;
-    p = (u64 *) &xglDirectQueueBuffer[count];
-    start = p;
-    GS_PUT(p, GS_FRAME_1, GS_SET_FRAME(frameBase, (s16) (gRenderStateBlock.frame_width / 64), gRenderStateBlock.psm, 0));
-    GS_PUT(p, GS_TEXFLUSH, 0);
-    GS_PUT(p, GS_ZBUF_1, GS_SET_ZBUF(gRenderStateBlock.zbuf_base, GS_PSMCT24, 1));
-    GS_PUT(p, GS_CLAMP_1, 0);
-    GS_PUT(p, GS_TEST_1, GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 1));
-    GS_PUT(p, GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, GS_Q_ONE));
-    GS_PUT(p, GS_TEX0_1, GS_SET_TEX0(texBase << 5, 8, 0, 9, 9, 1, 0, 0, 0, 0, 0, 1));
-    GS_PUT(p, GS_TEX1_1, 0x60);
-    GS_PUT(p, GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 0, 0, 1, 0, 0));
-    GS_PUT(p, GS_UV, GS_SET_UV(((s32) RECT_X(srcRect) + 1) << 4, ((s32) RECT_Y(srcRect) + 1) << 4));
-    GS_PUT(p, GS_XYZF2, XY(GS_ORIGIN - RENDER_HALF_WIDTH, GS_ORIGIN - RENDER_HALF_HEIGHT));
-    GS_PUT(p, GS_UV, GS_SET_UV((s32) RECT_Z(srcRect) << 4, (s32) RECT_W(srcRect) << 4));
-    GS_PUT(p, GS_XYZF2, XY(GS_ORIGIN + ((s32) RECT_Z(dstRect) - RENDER_HALF_WIDTH), GS_ORIGIN + ((s32) RECT_W(dstRect) - RENDER_HALF_HEIGHT)));
+    queue = (u64 *) &xglDirectQueueBuffer[count];
+    queueStart = queue;
+    GS_PUT(queue, GS_FRAME_1, GS_SET_FRAME(frameBase, (s16) (gRenderStateBlock.frame_width / 64), gRenderStateBlock.psm, 0));
+    GS_PUT(queue, GS_TEXFLUSH, 0);
+    GS_PUT(queue, GS_ZBUF_1, GS_SET_ZBUF(gRenderStateBlock.zbuf_base, GS_PSMCT24, 1));
+    GS_PUT(queue, GS_CLAMP_1, 0);
+    GS_PUT(queue, GS_TEST_1, GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 1));
+    GS_PUT(queue, GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, GS_Q_ONE));
+    GS_PUT(queue, GS_TEX0_1, GS_SET_TEX0(texBase << 5, 8, 0, 9, 9, 1, 0, 0, 0, 0, 0, 1));
+    GS_PUT(queue, GS_TEX1_1, 0x60);
+    GS_PUT(queue, GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 0, 0, 1, 0, 0));
+    GS_PUT(queue, GS_UV, GS_SET_UV(((s32) RECT_X(srcRect) + 1) << 4, ((s32) RECT_Y(srcRect) + 1) << 4));
+    GS_PUT(queue, GS_XYZF2, XY(GS_ORIGIN - RENDER_HALF_WIDTH, GS_ORIGIN - RENDER_HALF_HEIGHT));
+    GS_PUT(queue, GS_UV, GS_SET_UV((s32) RECT_Z(srcRect) << 4, (s32) RECT_W(srcRect) << 4));
+    GS_PUT(queue, GS_XYZF2, XY(GS_ORIGIN + ((s32) RECT_Z(dstRect) - RENDER_HALF_WIDTH), GS_ORIGIN + ((s32) RECT_W(dstRect) - RENDER_HALF_HEIGHT)));
     /* Byte distance divided by the entry size: keeps the runtime subtract/shift of the original. */
-    xglDirectQueueCount = count + (u32)((u8 *) p - (u8 *) start) / sizeof(XglDirectQueueEntry);
+    xglDirectQueueCount = count + (u32)((u8 *) queue - (u8 *) queueStart) / sizeof(XglDirectQueueEntry);
     xglDirectQueueSubmitRef();
 }
 
 /* Writes the render state for drawing the texture at texBase onto the frame at frameBase, then one full-screen
  * alpha-blended sprite sampling the whole texture, and submits the queue. */
-void func_001ADE78(u32 texBase, u32 frameBase) {
-    u64 *p;
-    u64 *start;
+void pxyPacketQueueTextureBlend(u32 texBase, u32 frameBase) {
+    u64 *queue;
+    u64 *queueStart;
     s32 count;
 
     nmlPacketGsInit();
     count = xglDirectQueueCount;
-    p = (u64 *) &xglDirectQueueBuffer[count];
-    start = p;
-    GS_PUT(p, GS_FRAME_1, GS_SET_FRAME(frameBase, (s16) (gRenderStateBlock.frame_width / 64), gRenderStateBlock.psm, 0));
-    GS_PUT(p, GS_TEXFLUSH, 0);
-    GS_PUT(p, GS_CLAMP_1, 0);
-    GS_PUT(p, GS_TEST_1, GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 1));
-    GS_PUT(p, GS_ALPHA_2, GS_SET_ALPHA(0, 2, 2, 1, 128));
-    GS_PUT(p, GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, GS_Q_ONE));
-    GS_PUT(p, GS_TEX0_1, GS_SET_TEX0(texBase << 5, 8, 0, 9, 9, 1, 0, 0, 0, 0, 0, 1));
-    GS_PUT(p, GS_TEX1_1, 0);
-    GS_PUT(p, GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 1, 0, 1, 0, 0));
-    GS_PUT(p, GS_UV, 0);
-    GS_PUT(p, GS_XYZF2, XY(GS_ORIGIN - RENDER_HALF_WIDTH, GS_ORIGIN - RENDER_HALF_HEIGHT));
-    GS_PUT(p, GS_UV, GS_SET_UV(gRenderStateBlock.frame_width << 4, gRenderStateBlock.frame_height << 4));
-    GS_PUT(p, GS_XYZF2, XY(GS_ORIGIN + RENDER_HALF_WIDTH, GS_ORIGIN + RENDER_HALF_HEIGHT));
+    queue = (u64 *) &xglDirectQueueBuffer[count];
+    queueStart = queue;
+    GS_PUT(queue, GS_FRAME_1, GS_SET_FRAME(frameBase, (s16) (gRenderStateBlock.frame_width / 64), gRenderStateBlock.psm, 0));
+    GS_PUT(queue, GS_TEXFLUSH, 0);
+    GS_PUT(queue, GS_CLAMP_1, 0);
+    GS_PUT(queue, GS_TEST_1, GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 1));
+    GS_PUT(queue, GS_ALPHA_2, GS_SET_ALPHA(0, 2, 2, 1, 128));
+    GS_PUT(queue, GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, GS_Q_ONE));
+    GS_PUT(queue, GS_TEX0_1, GS_SET_TEX0(texBase << 5, 8, 0, 9, 9, 1, 0, 0, 0, 0, 0, 1));
+    GS_PUT(queue, GS_TEX1_1, 0);
+    GS_PUT(queue, GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 1, 0, 1, 0, 0));
+    GS_PUT(queue, GS_UV, 0);
+    GS_PUT(queue, GS_XYZF2, XY(GS_ORIGIN - RENDER_HALF_WIDTH, GS_ORIGIN - RENDER_HALF_HEIGHT));
+    GS_PUT(queue, GS_UV, GS_SET_UV(gRenderStateBlock.frame_width << 4, gRenderStateBlock.frame_height << 4));
+    GS_PUT(queue, GS_XYZF2, XY(GS_ORIGIN + RENDER_HALF_WIDTH, GS_ORIGIN + RENDER_HALF_HEIGHT));
     /* Byte distance divided by the entry size: keeps the runtime subtract/shift of the original. */
-    xglDirectQueueCount = count + (u32)((u8 *) p - (u8 *) start) / sizeof(XglDirectQueueEntry);
+    xglDirectQueueCount = count + (u32)((u8 *) queue - (u8 *) queueStart) / sizeof(XglDirectQueueEntry);
     xglDirectQueueSubmitRef();
 }
 
@@ -1762,40 +1800,40 @@ void func_001ADE78(u32 texBase, u32 frameBase) {
 /* Draws the shadow fade strip in three queue flushes: a coloured sprite strip across the top rows (darkened by the
  * camera fog level in draw mode 4, otherwise faded through alpha) together with the frame/texture state for the next
  * passes, then a textured sprite pair copying the strip, then a black outline of it. */
-void func_001AE090(u32 frameBase, PxyDrawPacket *packet) {
+void pxyPacketQueueShadowFade(u32 frameBase, PxyDrawPacket *packet) {
     s32 count;
     s32 first;
-    u64 *p;
-    u64 *start;
+    u64 *queue;
+    u64 *queueStart;
     s32 i;
     s32 level;
 
     nmlPacketGsInit();
     /* Codegen: a second name for the starting count indexes the buffer; the single-local form changes the code. */
     count = first = xglDirectQueueCount;
-    p = (u64 *) &xglDirectQueueBuffer[first];
-    start = p;
-    GS_PUT(p, GS_TEST_1, GS_SET_TEST(1, 0, 0, 1, 1, 0, 1, 1));
+    queue = (u64 *) &xglDirectQueueBuffer[first];
+    queueStart = queue;
+    GS_PUT(queue, GS_TEST_1, GS_SET_TEST(1, 0, 0, 1, 1, 0, 1, 1));
     /* `level` is computed in both branches, not hoisted above the test: as in the original. */
-    if (packet->drawMode == PXY_DRAW_MODE_FOG_STRIP) {
-        level = (s32) (packet->shadowAlpha * 128.0f * packet->circleShadowScale
+    if (packet->shadowMode == PXY_DRAW_MODE_FOG_STRIP) {
+        level = (s32) (packet->shadowAlpha * 128.0f * packet->mainAlpha
                        * (float) packet->cameraFog[pxyCachedCameraArg] / PXY_FOG_SCALE);
-        GS_PUT(p, GS_RGBAQ, GS_SET_RGBAQ(level, level, level, 0x80, GS_Q_ONE));
+        GS_PUT(queue, GS_RGBAQ, GS_SET_RGBAQ(level, level, level, 0x80, GS_Q_ONE));
     } else {
-        level = (s32) (packet->shadowAlpha * 128.0f * packet->circleShadowScale
+        level = (s32) (packet->shadowAlpha * 128.0f * packet->mainAlpha
                        * (float) packet->cameraFog[pxyCachedCameraArg] / PXY_FOG_SCALE);
-        GS_PUT(p, GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80 - level, GS_Q_ONE));
+        GS_PUT(queue, GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80 - level, GS_Q_ONE));
     }
-    GS_PUT(p, GS_PRIM, GS_PRIM_SPRITE);
-    GS_PUT(p, GS_XYZF2, XY(GS_ORIGIN - RENDER_HALF_WIDTH, GS_ORIGIN - RENDER_HALF_HEIGHT));
-    GS_PUT(p, GS_XYZF2, XY(GS_ORIGIN, GS_ORIGIN + STRIP_LAST_ROW - RENDER_HALF_HEIGHT));
-    GS_PUT(p, GS_FRAME_1, GS_SET_FRAME(frameBase, (s16) (gRenderStateBlock.frame_width / 64), gRenderStateBlock.psm, 0));
-    GS_PUT(p, GS_TEX0_1, GS_SET_TEX0(frameBase << 5, 8, 0, 9, 9, 1, 0, 0, 0, 0, 0, 1));
-    GS_PUT(p, GS_TEX1_1, GS_SET_TEX1(0, 0, 1, 1, 0, 0, 0));
-    GS_PUT(p, GS_TEST_1, GS_SET_TEST(1, 0, 0, 1, 0, 0, 1, 1));
-    GS_PUT(p, GS_CLAMP_1, 0);
-    GS_PUT(p, GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, GS_Q_ONE));
-    count += (u32) ((u8 *) p - (u8 *) start) / sizeof(XglDirectQueueEntry);
+    GS_PUT(queue, GS_PRIM, GS_PRIM_SPRITE);
+    GS_PUT(queue, GS_XYZF2, XY(GS_ORIGIN - RENDER_HALF_WIDTH, GS_ORIGIN - RENDER_HALF_HEIGHT));
+    GS_PUT(queue, GS_XYZF2, XY(GS_ORIGIN, GS_ORIGIN + STRIP_LAST_ROW - RENDER_HALF_HEIGHT));
+    GS_PUT(queue, GS_FRAME_1, GS_SET_FRAME(frameBase, (s16) (gRenderStateBlock.frame_width / 64), gRenderStateBlock.psm, 0));
+    GS_PUT(queue, GS_TEX0_1, GS_SET_TEX0(frameBase << 5, 8, 0, 9, 9, 1, 0, 0, 0, 0, 0, 1));
+    GS_PUT(queue, GS_TEX1_1, GS_SET_TEX1(0, 0, 1, 1, 0, 0, 0));
+    GS_PUT(queue, GS_TEST_1, GS_SET_TEST(1, 0, 0, 1, 0, 0, 1, 1));
+    GS_PUT(queue, GS_CLAMP_1, 0);
+    GS_PUT(queue, GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, GS_Q_ONE));
+    count += (u32) ((u8 *) queue - (u8 *) queueStart) / sizeof(XglDirectQueueEntry);
     xglDirectQueueCount = count;
     nmlPacketAddGsFlushWide();
 
@@ -1804,25 +1842,25 @@ void func_001AE090(u32 frameBase, PxyDrawPacket *packet) {
         nmlPacketGsInit();
         {
             s32 index;
-            u64 *p;
-            u64 *start;
+            u64 *queue;
+            u64 *queueStart;
 
             index = xglDirectQueueCount;
-            p = (u64 *) &xglDirectQueueBuffer[index];
-            start = p;
-            GS_PUT(p, GS_TEXFLUSH, 0);
-            GS_PUT(p, GS_PRIM, GS_SET_PRIM(GS_PRIM_SPRITE, 0, 1, 0, 0, 0, 1, 0, 0));
-            GS_PUT(p, GS_UV, GS_SET_UV(0x10, 0x10));
-            GS_PUT(p, GS_XYZF2, XY(GS_ORIGIN + 1, GS_ORIGIN + 1 - RENDER_HALF_HEIGHT));
-            GS_PUT(p, GS_UV, GS_SET_UV(0x7F0, 0x3F0));
-            GS_PUT(p, GS_XYZF2, XY(SHADOW_LAST, GS_ORIGIN + STRIP_LAST_ROW - RENDER_HALF_HEIGHT));
-            GS_PUT(p, GS_TEXFLUSH, 0);
-            GS_PUT(p, GS_PRIM, GS_SET_PRIM(GS_PRIM_SPRITE, 0, 1, 0, 0, 0, 1, 0, 0));
-            GS_PUT(p, GS_UV, GS_SET_UV((RENDER_HALF_WIDTH + 1) << 4, 0x10));
-            GS_PUT(p, GS_XYZF2, XY(GS_ORIGIN + 1 - RENDER_HALF_WIDTH, GS_ORIGIN + 1 - RENDER_HALF_HEIGHT));
-            GS_PUT(p, GS_UV, GS_SET_UV((RENDER_HALF_WIDTH + 0x7F) << 4, 0x3F0));
-            GS_PUT(p, GS_XYZF2, XY(SHADOW_LAST - RENDER_HALF_WIDTH, GS_ORIGIN + STRIP_LAST_ROW - RENDER_HALF_HEIGHT));
-            count = index + (u32) ((u8 *) p - (u8 *) start) / sizeof(XglDirectQueueEntry);
+            queue = (u64 *) &xglDirectQueueBuffer[index];
+            queueStart = queue;
+            GS_PUT(queue, GS_TEXFLUSH, 0);
+            GS_PUT(queue, GS_PRIM, GS_SET_PRIM(GS_PRIM_SPRITE, 0, 1, 0, 0, 0, 1, 0, 0));
+            GS_PUT(queue, GS_UV, GS_SET_UV(0x10, 0x10));
+            GS_PUT(queue, GS_XYZF2, XY(GS_ORIGIN + 1, GS_ORIGIN + 1 - RENDER_HALF_HEIGHT));
+            GS_PUT(queue, GS_UV, GS_SET_UV(0x7F0, 0x3F0));
+            GS_PUT(queue, GS_XYZF2, XY(SHADOW_LAST, GS_ORIGIN + STRIP_LAST_ROW - RENDER_HALF_HEIGHT));
+            GS_PUT(queue, GS_TEXFLUSH, 0);
+            GS_PUT(queue, GS_PRIM, GS_SET_PRIM(GS_PRIM_SPRITE, 0, 1, 0, 0, 0, 1, 0, 0));
+            GS_PUT(queue, GS_UV, GS_SET_UV((RENDER_HALF_WIDTH + 1) << 4, 0x10));
+            GS_PUT(queue, GS_XYZF2, XY(GS_ORIGIN + 1 - RENDER_HALF_WIDTH, GS_ORIGIN + 1 - RENDER_HALF_HEIGHT));
+            GS_PUT(queue, GS_UV, GS_SET_UV((RENDER_HALF_WIDTH + 0x7F) << 4, 0x3F0));
+            GS_PUT(queue, GS_XYZF2, XY(SHADOW_LAST - RENDER_HALF_WIDTH, GS_ORIGIN + STRIP_LAST_ROW - RENDER_HALF_HEIGHT));
+            count = index + (u32) ((u8 *) queue - (u8 *) queueStart) / sizeof(XglDirectQueueEntry);
             xglDirectQueueCount = count;
         }
         nmlPacketAddGsFlushWide();
@@ -1831,70 +1869,71 @@ void func_001AE090(u32 frameBase, PxyDrawPacket *packet) {
     nmlPacketGsInit();
     {
         s32 index;
-        u64 *p;
-        u64 *start;
+        u64 *queue;
+        u64 *queueStart;
 
         index = xglDirectQueueCount;
-        p = (u64 *) &xglDirectQueueBuffer[index];
-        start = p;
-        GS_PUT(p, GS_TEXFLUSH, 0);
-        GS_PUT(p, GS_TEST_1, GS_SET_TEST(1, 0, 0, 1, 0, 0, 1, 1));
-        GS_PUT(p, GS_RGBAQ, GS_SET_RGBAQ(0, 0, 0, 0x80, GS_Q_ONE));
-        GS_PUT(p, GS_PRIM, GS_SET_PRIM(2, 0, 0, 0, 0, 0, 0, 0, 0)); /* line strip */
-        GS_PUT(p, GS_XYZF2, XY(SHADOW_LAST - RENDER_HALF_WIDTH, GS_ORIGIN - RENDER_HALF_HEIGHT));
-        GS_PUT(p, GS_XYZF2, XY(GS_ORIGIN - RENDER_HALF_WIDTH, GS_ORIGIN - RENDER_HALF_HEIGHT));
-        GS_PUT(p, GS_XYZF2, XY(GS_ORIGIN - RENDER_HALF_WIDTH, GS_ORIGIN + STRIP_LAST_ROW - RENDER_HALF_HEIGHT));
-        GS_PUT(p, GS_XYZF2, XY(SHADOW_LAST - RENDER_HALF_WIDTH, GS_ORIGIN + STRIP_LAST_ROW - RENDER_HALF_HEIGHT));
-        GS_PUT(p, GS_XYZF2, XY(SHADOW_LAST - RENDER_HALF_WIDTH, GS_ORIGIN - RENDER_HALF_HEIGHT));
+        queue = (u64 *) &xglDirectQueueBuffer[index];
+        queueStart = queue;
+        GS_PUT(queue, GS_TEXFLUSH, 0);
+        GS_PUT(queue, GS_TEST_1, GS_SET_TEST(1, 0, 0, 1, 0, 0, 1, 1));
+        GS_PUT(queue, GS_RGBAQ, GS_SET_RGBAQ(0, 0, 0, 0x80, GS_Q_ONE));
+        GS_PUT(queue, GS_PRIM, GS_SET_PRIM(2, 0, 0, 0, 0, 0, 0, 0, 0)); /* line strip */
+        GS_PUT(queue, GS_XYZF2, XY(SHADOW_LAST - RENDER_HALF_WIDTH, GS_ORIGIN - RENDER_HALF_HEIGHT));
+        GS_PUT(queue, GS_XYZF2, XY(GS_ORIGIN - RENDER_HALF_WIDTH, GS_ORIGIN - RENDER_HALF_HEIGHT));
+        GS_PUT(queue, GS_XYZF2, XY(GS_ORIGIN - RENDER_HALF_WIDTH, GS_ORIGIN + STRIP_LAST_ROW - RENDER_HALF_HEIGHT));
+        GS_PUT(queue, GS_XYZF2, XY(SHADOW_LAST - RENDER_HALF_WIDTH, GS_ORIGIN + STRIP_LAST_ROW - RENDER_HALF_HEIGHT));
+        GS_PUT(queue, GS_XYZF2, XY(SHADOW_LAST - RENDER_HALF_WIDTH, GS_ORIGIN - RENDER_HALF_HEIGHT));
         /* Byte distance divided by the entry size: keeps the runtime subtract/shift of the original. */
-        count = index + (u32) ((u8 *) p - (u8 *) start) / sizeof(XglDirectQueueEntry);
+        count = index + (u32) ((u8 *) queue - (u8 *) queueStart) / sizeof(XglDirectQueueEntry);
         xglDirectQueueCount = count;
     }
     nmlPacketAddGsFlushWide();
 }
 
 /* Queues a full-screen GS local-to-local copy (PSMZ24) from the Z buffer to the page at unk_0E. */
-void func_001AE680(void) {
+void pxyPacketQueueZbufferSave(void) {
     s32 count;
-    u64 *p;
-    u64 *start;
+    u64 *queue;
+    u64 *queueStart;
 
     nmlPacketGsInit();
     count = xglDirectQueueCount;
-    p = (u64 *) &xglDirectQueueBuffer[count];
-    start = p;
-    GS_PUT(p, GS_BITBLTBUF,
+    queue = (u64 *) &xglDirectQueueBuffer[count];
+    queueStart = queue;
+    GS_PUT(queue, GS_BITBLTBUF,
            GS_SET_BITBLTBUF(gRenderStateBlock.zbuf_base << 5, 8, GS_PSMZ24, gRenderStateBlock.work_buffer_base << 5, 8, GS_PSMZ24));
-    GS_PUT(p, GS_TRXPOS, 0);
-    GS_PUT(p, GS_TRXREG, GS_SET_TRXREG(gRenderStateBlock.frame_width, gRenderStateBlock.frame_height));
-    GS_PUT(p, GS_TRXDIR, GS_TRXDIR_LOCAL_TO_LOCAL);
+    GS_PUT(queue, GS_TRXPOS, 0);
+    GS_PUT(queue, GS_TRXREG, GS_SET_TRXREG(gRenderStateBlock.frame_width, gRenderStateBlock.frame_height));
+    GS_PUT(queue, GS_TRXDIR, GS_TRXDIR_LOCAL_TO_LOCAL);
     /* Byte distance divided by the entry size: keeps the runtime subtract/shift of the original. */
-    xglDirectQueueCount = count + (u32)((u8 *) p - (u8 *) start) / sizeof(XglDirectQueueEntry);
+    xglDirectQueueCount = count + (u32)((u8 *) queue - (u8 *) queueStart) / sizeof(XglDirectQueueEntry);
     nmlPacketAddGsFlush();
 }
 
 /* Queues a full-screen GS local-to-local copy (PSMZ24) from the page at unk_0E back to the Z buffer. */
-void func_001AE748(void) {
+void pxyPacketQueueZbufferRestore(void) {
     s32 count;
-    u64 *p;
-    u64 *start;
+    u64 *queue;
+    u64 *queueStart;
 
     nmlPacketGsInit();
     count = xglDirectQueueCount;
-    p = (u64 *) &xglDirectQueueBuffer[count];
-    start = p;
-    GS_PUT(p, GS_BITBLTBUF,
+    queue = (u64 *) &xglDirectQueueBuffer[count];
+    queueStart = queue;
+    GS_PUT(queue, GS_BITBLTBUF,
            GS_SET_BITBLTBUF(gRenderStateBlock.work_buffer_base << 5, 8, GS_PSMZ24, gRenderStateBlock.zbuf_base << 5, 8, GS_PSMZ24));
-    GS_PUT(p, GS_TRXPOS, 0);
-    GS_PUT(p, GS_TRXREG, GS_SET_TRXREG(gRenderStateBlock.frame_width, gRenderStateBlock.frame_height));
-    GS_PUT(p, GS_TRXDIR, GS_TRXDIR_LOCAL_TO_LOCAL);
+    GS_PUT(queue, GS_TRXPOS, 0);
+    GS_PUT(queue, GS_TRXREG, GS_SET_TRXREG(gRenderStateBlock.frame_width, gRenderStateBlock.frame_height));
+    GS_PUT(queue, GS_TRXDIR, GS_TRXDIR_LOCAL_TO_LOCAL);
     /* Byte distance divided by the entry size: keeps the runtime subtract/shift of the original. */
-    xglDirectQueueCount = count + (u32)((u8 *) p - (u8 *) start) / sizeof(XglDirectQueueEntry);
+    xglDirectQueueCount = count + (u32)((u8 *) queue - (u8 *) queueStart) / sizeof(XglDirectQueueEntry);
     nmlPacketAddGsFlush();
 }
 
 void *memcpy(void *dest, const void *src, s32 size);
 
+/* Copies byteLength bytes into the packet at its write cursor, advances the cursor, and returns the start of the copy. */
 u8 *xglPacketCopyBytes(const void *packetSourceBytes, s32 byteLength) {
     XglPacket *packet;
     u8 *newCursor;
@@ -1907,7 +1946,7 @@ u8 *xglPacketCopyBytes(const void *packetSourceBytes, s32 byteLength) {
 }
 
 /* Appends a 64-byte matrix to the packet and returns where it was written. */
-u8 *func_001AE870(const void *matrix) {
+u8 *pxyPacketAppendMatrix(const void *matrix) {
     XglPacket *packet = xglPacketGetCurrent();
     u8 *dst = packet->cursor;
     u8 *start;
@@ -1920,6 +1959,7 @@ u8 *func_001AE870(const void *matrix) {
 
 void xglMemCopy64(u8 *dest, const void *src, s32 count);
 
+/* Copies sixtyFourByteBlockCount 64-byte blocks into the packet at its cursor and returns the start of the copy. */
 u8 *xglPacketCopy64(const void *packetSourceBytes, s32 sixtyFourByteBlockCount) {
     XglPacket *packet;
     s32 copiedBytes;
@@ -1935,6 +1975,7 @@ u8 *xglPacketCopy64(const void *packetSourceBytes, s32 sixtyFourByteBlockCount) 
 
 void xglMemCopy16(u8 *dest, const void *src, s32 count);
 
+/* Copies quadwordCount quadwords into the packet at its cursor and returns the start of the copy. */
 void *xglPacketCopy16(const void *packetSourceBytes, s32 quadwordCount) {
     XglPacket *packet;
     s32 copiedBytes;
@@ -1974,6 +2015,7 @@ void *xglPacketReserve(int quadwordCount)
     return cursor;
 }
 
+/* Rounds requestedCount up to a power of two for counts 3 to 0x800; counts below 3 give 2, counts above 0x800 give 1. */
 s32 xglPacketRoundUpToPowerOfTwo(s32 requestedCount) {
     if (!(requestedCount >= 3)) {
         return 2;
@@ -2011,6 +2053,7 @@ s32 xglPacketRoundUpToPowerOfTwo(s32 requestedCount) {
     return 1;
 }
 
+/* Returns ceil(log2(requestedCount)) for counts 3 to 0x800; counts below 3 and above 0x800 give 1. */
 s32 xglPacketCeilLogTwo(s32 requestedCount) {
     if (!(requestedCount >= 3)) {
         return 1;
@@ -2048,6 +2091,8 @@ s32 xglPacketCeilLogTwo(s32 requestedCount) {
     return 1;
 }
 
+/* Returns the buffer width in pages for byteLength in psm 0, 19 or 20, rounded up to an even count; */
+/* other formats give 1. */
 s32 xglPsmBufferWidthEven(s32 byteLength, s32 psm) {
     s32 result;
 
@@ -2096,6 +2141,8 @@ s32 xglPsmBufferWidth(s32 width, s32 psm) {
     return pageCount;
 }
 
+/* Starts a new direct-queue batch at the packet cursor: a zeroed tag entry, then a GIF A+D entry (register 0x0E) */
+/* with the value 0x1000000000008000. */
 void nmlPacketGsInit(void) {
     XglPacket *packet;
 
@@ -2110,17 +2157,21 @@ void nmlPacketGsInit(void) {
     xglDirectQueueBuffer[xglDirectQueueCount++].registerAddress = 14;
 }
 
-void func_001AECC0(u64 registerAddress, u64 registerValue) {
+/* Appends one direct-queue entry with the given register address and register value. */
+void xglDirectQueueAddRegister(u64 registerAddress, u64 registerValue) {
     xglDirectQueueBuffer[xglDirectQueueCount].registerValue = registerValue;
     xglDirectQueueBuffer[xglDirectQueueCount++].registerAddress = registerAddress;
 }
 
-void func_001AECF8(const XglDirectQueueEntry *entry) {
+/* Appends a copy of the direct-queue entry at entry. */
+void xglDirectQueueAddEntry(const XglDirectQueueEntry *entry) {
     xglDirectQueueBuffer[xglDirectQueueCount++] = *entry;
 }
 
 extern s32 pxySecondaryCount;
 
+/* Writes the queue's two header words, sends the queued entries through nmlModelDirectSendFull with sendFlag and */
+/* the secondary count, advances the packet cursor, and resets the queue and the secondary count. */
 void xglDirectQueueDefer(s32 sendFlag, s32 key) {
     XglPacket *packet;
 
@@ -2133,10 +2184,13 @@ void xglDirectQueueDefer(s32 sendFlag, s32 key) {
     pxySecondaryCount = 0;
 }
 
+/* Stores the secondary count that the next direct-queue reference sends. */
 void pxyPacketSetSecondCount(s32 secondaryCount) {
     pxySecondaryCount = secondaryCount;
 }
 
+/* Writes the queue's two header words, submits the queued entries as one VIF REF with the secondary count, */
+/* advances the packet cursor, and resets the queue and the secondary count. */
 void xglDirectQueueSubmitRef(void) {
     XglPacket *packet;
 
@@ -2149,10 +2203,12 @@ void xglDirectQueueSubmitRef(void) {
     pxySecondaryCount = 0;
 }
 
+/* Resets pxyPacketCount to zero. */
 void pxyPacketResetCount(void) {
     pxyPacketCount = 0;
 }
 
+/* Returns pxyPacketCount. */
 s32 pxyPacketGetCount(void) {
     return pxyPacketCount;
 }
@@ -2160,7 +2216,7 @@ s32 pxyPacketGetCount(void) {
 u32 sceVif1PkSize(const XglPacket *packet);
 
 /* Percentage of the packet buffer currently in use: the queued quadwords against the buffer span. */
-float func_001AEE50(void) {
+float xglPacketUsedPercentBySize(void) {
     XglPacket *packet;
     u32 usedBytes;
 
@@ -2170,7 +2226,7 @@ float func_001AEE50(void) {
 }
 
 /* Percentage of the packet buffer in use, measured from the write cursor against the limit. */
-float func_001AEF08(void) {
+float xglPacketUsedPercentByCursor(void) {
     XglPacket *packet;
     u32 usedBytes;
 
@@ -2193,7 +2249,7 @@ typedef struct PxyMarkerZSignsRecord {
 
 /* Draws the ground quad of the packet: four corners around the centre, projected through the camera and written as a
  * textured triangle strip into the direct queue. pxyDrawCircleShadows (nml_model_set.c) uses it for the circle shadow. */
-void func_001AEFD0(PxyDrawPacket *packet)
+void pxyDrawCircleShadowQuad(PxyDrawPacket *packet)
 {
     union { Vector4 v[4]; float f[4][4]; } worldCorner;
     union { Vector4 v[4]; float f[4][4]; s32 words[4][4]; } texCoord;
@@ -2208,8 +2264,8 @@ void func_001AEFD0(PxyDrawPacket *packet)
     int i;
     s32 count;
     float extent;
-    u64 *p;
-    u64 *start;
+    u64 *queue;
+    u64 *queueStart;
 
     camera = pxyCachedCamera;
     if (camera == 0) {
@@ -2258,61 +2314,61 @@ void func_001AEFD0(PxyDrawPacket *packet)
 
     nmlPacketGsInit();
     count = xglDirectQueueCount;
-    p = (u64 *) &xglDirectQueueBuffer[count];
-    start = p;
-    GS_PUT(p, GS_TEXFLUSH, 0);
-    GS_PUT(p, GS_TEX0_1,
+    queue = (u64 *) &xglDirectQueueBuffer[count];
+    queueStart = queue;
+    GS_PUT(queue, GS_TEXFLUSH, 0);
+    GS_PUT(queue, GS_TEX0_1,
            GS_SET_TEX0(gRenderStateBlock.texture_base << 5, 1, GS_PSMT8, 6, 6, 1, 0,
                        (gRenderStateBlock.texture_base << 5) + 128, 0, 0, 0, 1));
-    GS_PUT(p, GS_TEX1_1, GS_SET_TEX1(0, 0, 1, 1, 0, 0, 0));
-    GS_PUT(p, GS_TEST_1, GS_SET_TEST(1, 0, 0, 1, 0, 0, 1, 3));
-    GS_PUT(p, GS_CLAMP_1, 0);
-    GS_PUT(p, GS_ALPHA_1, GS_SET_ALPHA(1, 2, 0, 2, 0));
-    GS_PUT(p, GS_PRIM, GS_SET_PRIM(4, 1, 1, 0, 1, 0, 0, 0, 0));
-    GS_PUT(p, GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, screen.words[0][3]));
-    GS_PUT(p, GS_ST, GS_SET_ST(texCoord.words[0][0], texCoord.words[0][1]));
-    GS_PUT(p, texCoord.words[0][3], GS_SET_XYZ(screen.v[0].x, screen.v[0].y, (s32) ((float) screen.v[0].z * 1.01f)));
-    GS_PUT(p, GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, screen.words[1][3]));
-    GS_PUT(p, GS_ST, GS_SET_ST(texCoord.words[1][0], texCoord.words[1][1]));
-    GS_PUT(p, texCoord.words[1][3], GS_SET_XYZ(screen.v[1].x, screen.v[1].y, (s32) ((float) screen.v[1].z * 1.01f)));
-    GS_PUT(p, GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, screen.words[2][3]));
-    GS_PUT(p, GS_ST, GS_SET_ST(texCoord.words[2][0], texCoord.words[2][1]));
-    GS_PUT(p, texCoord.words[2][3], GS_SET_XYZ(screen.v[2].x, screen.v[2].y, (s32) ((float) screen.v[2].z * 1.01f)));
-    GS_PUT(p, GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, screen.words[3][3]));
+    GS_PUT(queue, GS_TEX1_1, GS_SET_TEX1(0, 0, 1, 1, 0, 0, 0));
+    GS_PUT(queue, GS_TEST_1, GS_SET_TEST(1, 0, 0, 1, 0, 0, 1, 3));
+    GS_PUT(queue, GS_CLAMP_1, 0);
+    GS_PUT(queue, GS_ALPHA_1, GS_SET_ALPHA(1, 2, 0, 2, 0));
+    GS_PUT(queue, GS_PRIM, GS_SET_PRIM(4, 1, 1, 0, 1, 0, 0, 0, 0));
+    GS_PUT(queue, GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, screen.words[0][3]));
+    GS_PUT(queue, GS_ST, GS_SET_ST(texCoord.words[0][0], texCoord.words[0][1]));
+    GS_PUT(queue, texCoord.words[0][3], GS_SET_XYZ(screen.v[0].x, screen.v[0].y, (s32) ((float) screen.v[0].z * 1.01f)));
+    GS_PUT(queue, GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, screen.words[1][3]));
+    GS_PUT(queue, GS_ST, GS_SET_ST(texCoord.words[1][0], texCoord.words[1][1]));
+    GS_PUT(queue, texCoord.words[1][3], GS_SET_XYZ(screen.v[1].x, screen.v[1].y, (s32) ((float) screen.v[1].z * 1.01f)));
+    GS_PUT(queue, GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, screen.words[2][3]));
+    GS_PUT(queue, GS_ST, GS_SET_ST(texCoord.words[2][0], texCoord.words[2][1]));
+    GS_PUT(queue, texCoord.words[2][3], GS_SET_XYZ(screen.v[2].x, screen.v[2].y, (s32) ((float) screen.v[2].z * 1.01f)));
+    GS_PUT(queue, GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, screen.words[3][3]));
     /* S is passed for T too (the other corners pass words 0 and 1): as in the original. */
-    GS_PUT(p, GS_ST, GS_SET_ST(texCoord.words[3][0], texCoord.words[3][0]));
-    GS_PUT(p, texCoord.words[3][3], GS_SET_XYZ(screen.v[3].x, screen.v[3].y, (s32) ((float) screen.v[3].z * 1.01f)));
-    xglDirectQueueCount = count + (u32) ((u8 *) p - (u8 *) start) / sizeof(XglDirectQueueEntry);
+    GS_PUT(queue, GS_ST, GS_SET_ST(texCoord.words[3][0], texCoord.words[3][0]));
+    GS_PUT(queue, texCoord.words[3][3], GS_SET_XYZ(screen.v[3].x, screen.v[3].y, (s32) ((float) screen.v[3].z * 1.01f)));
+    xglDirectQueueCount = count + (u32) ((u8 *) queue - (u8 *) queueStart) / sizeof(XglDirectQueueEntry);
     xglDirectQueueSubmitRef();
 }
 
 /* .bss, autobss: the uninitialized data of this file, in address order. */
-static Vector4 D_008E2670;
-static Matrix4 D_008E2680;
-static Vector4 D_008E26C0;
+static Vector4 sPxyUploadVector;
+static Matrix4 sPxyScratchMatrix;
+static Vector4 sPxyRotationState;
 
 /* .rodata after the last function: the marker's corner signs and the string stored after them. */
 const PxyMarkerZSignsRecord pxyMarkerZSignsRecord = { { { -1.0f, -1.0f, 1.0f, 1.0f } }, "PxyHeap" };
 
 /* .sdata: the small data of this file, in address order. */
 s32 pxyCachedCameraArg = 0;
-s32 pxyCacheValue = 0;
+s32 pxySecondPass = 0;
 XglCamera *pxyCachedCamera = 0;
 int xglPacketMode = -1;
 PxyDrawPacket *pxyMatrixCache = 0;
 TxyBlock *pxyTextureTableCache = 0;
 int pxyTextureChannelCache = -1;
 PxyDrawPacket *pxyUploadedPacket = 0;
-s32 D_00551270 = 0;
-s32 D_00551274 = 0;
+s32 gPxyLastUploadMode = 0;
+s32 gPxySelectedPartStyle = 0;
 s32 pxyPacketCount = 0;
 s32 pxySecondaryCount = 0;
-s32 pxyLastArgWasZero = 0;
-s32 D_00551284 = 0;
+s32 pxyTexturesOff = 0;
+s32 gPxyBlackFogFlag = 0;
 s32 pxyPendingEnabled = 0;
 s32 pxyModeThreeEnabled = 0;
 s32 pxyModeFourEnabled = 0;
-s32 pxyPendingIndex = 0x75;
-s32 pxyPendingValue = 0;
+s32 pxyAlphaRef = 0x75;
+s32 pxyRotationPaused = 0;
 int xglDirectQueueCount = 0;
 XglDirectQueueEntry *xglDirectQueueBuffer = 0;

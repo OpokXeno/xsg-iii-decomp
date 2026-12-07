@@ -2,7 +2,6 @@
 #include "shared.h"
 
 #include "quadword.h"
-/* Row-major 4x4 float matrix. */
 void vu0NormalizeVf20(void);
 void vu0CurMatrixMul(Matrix4 matrix);
 void vu0CurMatrixMulRight(Vector4 *rows);
@@ -24,7 +23,8 @@ typedef struct SefEffectSlot {
 
 SefEffectSlot *sefGetEffectSlot(s32 index);
 
-s32 countFlaggedSefEntries(SefEffectOwner *owner) {
+/* Not vector maths: counts the effect slots of owner that have an effect id and carry effect flag bit 0x2. */
+s32 sefCountFlaggedEffects(SefEffectOwner *owner) {
     short *idCursor;
     short effectSlotIndex;
     s32 flaggedCount;
@@ -48,7 +48,7 @@ s32 countFlaggedSefEntries(SefEffectOwner *owner) {
     return flaggedCount;
 }
 
-/* Copies the vector source into destination as one quadword, then sets its w to w. */
+/* Copies sourceVector into destinationVector as one quadword, then sets its w to w. */
 void vu0CopyVectorSetW(Vector4 *destinationVector, Vector4 *sourceVector, float w) {
     QuadwordCopyT0(destinationVector, sourceVector);
     destinationVector->w = w;
@@ -66,11 +66,13 @@ void vu0NormalizeVf20(void) {
         "vmulq.xyz vf20, vf20, Q\n" : : : "memory");
 }
 
+/* Loads vector into vf20 and normalizes it in place. */
 void vu0NormalizeVector(Vector4 *vector) {
     __asm__ __volatile__("lqc2 vf20, 0(%0)" : : "r"(vector) : "memory");
     vu0NormalizeVf20();
 }
 
+/* Current matrix = M x current matrix: the four rows of matrix are multiplied by vf26-vf29, the product is kept in vf26-vf29. */
 void vu0CurMatrixMul(Matrix4 matrix) {
     __asm__ __volatile__("lqc2 vf1, 0(%0)" : : "r"(matrix) : "memory");
     __asm__ __volatile__("lqc2 vf2, 16(%0)" : : "r"(matrix) : "memory");

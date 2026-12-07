@@ -1,15 +1,13 @@
 #include "common.h"
 #include "shared.h"
-#include "main/tu122.h"
-#include "main/tu132.h"
+#include "main/sdv.h"
+#include "main/sefGeometry.h"
 #include "main/xenoActor.h"
-#include "main/tu124.h"
 #include "main/Packet.h"
 #include "main/xgl_2.h"
 #include "vu0_macro.h"
 #include "quadword.h"
-#include "main/sef_135.h"
-#include "main/sv_get_image_item_142.h"
+#include "main/sv_get_image_item.h"
 #include "gs.h"
 #define SDV_KEY_END 0x1000        /* the sequence has ended */
 #define SDV_KEY_WAIT_HIT 0x4000   /* the row waits for the hit signal */
@@ -23,7 +21,7 @@ int sdvCheckSeqKey(SdvSequence *sequence)
 {
     int reachedRow = -1;
     short key = sequence->keys[sequence->position * sequence->stride];
-    SefLinkedContext *battleRequest = sefGetBattleData();
+    SefLinkedContext *battleRequest = sefGetRequestKeys();
     int hitFrame = key & SDV_KEY_FRAME_MASK;
 
     if ((key & SDV_KEY_WAIT_HIT) && gSdvHitReceived != 0 && sequence->elapsed >= hitFrame) {
@@ -62,7 +60,7 @@ int sdvProgressKey(short *keys, short *position, int stride, int elapsed)
 {
     int reachedRow = -1;
     int key = keys[*position * stride];
-    SefLinkedContext *battleRequest = sefGetBattleData();
+    SefLinkedContext *battleRequest = sefGetRequestKeys();
     int waitsForHit = key & SDV_KEY_WAIT_HIT;
 
     key &= SDV_KEY_FRAME_MASK;
@@ -85,40 +83,41 @@ int sdvProgressKey(short *keys, short *position, int stride, int elapsed)
     return reachedRow;
 }
 
-/* One row of a shadow key sequence: the flags pick the actor, the others are the shadow values. */
-typedef struct SdvShadowKey {
+/* One row of an actor sweep key sequence: the flags pick the actor, the others are the sweep values
+ * (the clip plane sweep of the actor, not a shadow). */
+typedef struct SdvSweepKey {
     unsigned char unmodeled_00[2];
     short actorFlags;            /* +0x02 */
-    signed char shadowCount; /* +0x04 */
+    signed char sweepActive; /* +0x04: 0 turns the sweep off */
     signed char moveState;      /* +0x05 */
     short velocity;         /* +0x06 tenths */
-    short shadowValue;      /* +0x08 hundredths */
-    short angle;            /* +0x0A hundredths */
-    short shadowValue3;     /* +0x0C hundredths */
-} SdvShadowKey;
+    short clipValue;        /* +0x08 hundredths */
+    short angle;            /* +0x0A hundredths: start value of the sweep phase */
+    short clipValue3;       /* +0x0C hundredths */
+} SdvSweepKey;
 
 #define SDV_KEY_SOURCE 0x100   /* the request's source actor */
 #define SDV_KEY_TARGET 0x200   /* the request's target actor */
 
-/* Steps a shadow key sequence and copies the row it reaches into the shadow fields of the
- * request's actor that the row's flags pick. */
-void sdvExecShadowSeq(SdvSequence *sequence)
+/* Steps an actor sweep key sequence and copies the row it reaches into the sweep and clip plane fields of the
+ * request's actor that the row's flags pick (the fields the actor update XenoActorUpdateClipSweep reads). */
+void sdvExecActorSweepSeq(SdvSequence *sequence)
 {
     unsigned int reachedRow;
     SefLinkedContext *battleRequest;
     XenoActor *actor;
-    SdvShadowKey *shadowKey;
+    SdvSweepKey *sweepKey;
     int actorFlags;
     int moveState;
-    int shadowCount;
-    int shadowValue3Hundredths;
+    int sweepActive;
+    int clipValue3Hundredths;
     int velocityTenths;
-    int shadowValueHundredths;
+    int clipValueHundredths;
     int angleHundredths;
     float velocity;
-    float shadowValue;
+    float clipValue;
     float angle;
-    float shadowValue3;
+    float clipValue3;
 
     if (sequence == 0 || sequence->keys == 0) {
         return;
@@ -127,20 +126,20 @@ void sdvExecShadowSeq(SdvSequence *sequence)
     if (reachedRow >= SDV_KEY_END) {
         return;
     }
-    battleRequest = sefGetBattleData();
+    battleRequest = sefGetRequestKeys();
     actor = 0;
-    shadowKey = (SdvShadowKey *)(sequence->keys + reachedRow * sequence->stride);
-    shadowValue3Hundredths = shadowKey->shadowValue3;
-    velocityTenths = shadowKey->velocity;
-    shadowValueHundredths = shadowKey->shadowValue;
-    angleHundredths = shadowKey->angle;
-    actorFlags = shadowKey->actorFlags;
-    moveState = shadowKey->moveState;
-    shadowCount = shadowKey->shadowCount;
+    sweepKey = (SdvSweepKey *)(sequence->keys + reachedRow * sequence->stride);
+    clipValue3Hundredths = sweepKey->clipValue3;
+    velocityTenths = sweepKey->velocity;
+    clipValueHundredths = sweepKey->clipValue;
+    angleHundredths = sweepKey->angle;
+    actorFlags = sweepKey->actorFlags;
+    moveState = sweepKey->moveState;
+    sweepActive = sweepKey->sweepActive;
     velocity = velocityTenths * 0.1f;
-    shadowValue = shadowValueHundredths * 0.01f;
+    clipValue = clipValueHundredths * 0.01f;
     angle = angleHundredths * 0.01f;
-    shadowValue3 = shadowValue3Hundredths * 0.01f;
+    clipValue3 = clipValue3Hundredths * 0.01f;
     if (actorFlags & SDV_KEY_TARGET) {
         actor = battleRequest->target;
     } else if (actorFlags & SDV_KEY_SOURCE) {
@@ -148,17 +147,17 @@ void sdvExecShadowSeq(SdvSequence *sequence)
     }
     if (actor != 0) {
         actor->sweepPhase = angle;
-        actor->shadowValue = shadowValue;
+        actor->clipValue = clipValue;
         actor->sweepSpeed = velocity;
-        actor->shadowCount = shadowCount;
-        actor->shadowValue3 = shadowValue3;
+        actor->sweepActive = sweepActive;
+        actor->clipValue3 = clipValue3;
         actor->moveState = moveState;
     }
 }
 
-void tiWindClearFirstSlot(void);
-void tiWindResetSlots(void);
-void tiWindReleaseSlots(int key, int subkey);
+void sdvWindClearFirstSlot(void);
+void sdvWindResetSlots(void);
+void sdvWindReleaseSlots(int key, int subkey);
 void tiWindDirSetEnabled(u32 index, int enabled);
 void tiWindPointSetEnabled(u32 index, int enabled);
 
@@ -171,17 +170,17 @@ typedef struct TiWindSlot {
     short windKind;
 } TiWindSlot;
 
-extern TiWindSlot tiWindSlots[4];
+extern TiWindSlot gSdvWindSlotArray[4];
 void *memset(void *destination, int value, unsigned int size);
 
 /* Stores key, subkey and windKind in the first empty wind slot (key 0) and returns
  * its index, or -1 when all four slots are in use. */
-int tiWindAcquireSlot(int key, unsigned short subkey, int windKind)
+int sdvWindAcquireSlot(int key, unsigned short subkey, int windKind)
 {
     TiWindSlot *windSlot;
     int i;
 
-    windSlot = tiWindSlots;
+    windSlot = gSdvWindSlotArray;
     for (i = 0; i < 4; i++) {
         if (windSlot->key == 0) {
             windSlot->key = key;
@@ -196,12 +195,12 @@ int tiWindAcquireSlot(int key, unsigned short subkey, int windKind)
 
 /* Releases every wind slot owned by key and subkey (key 0 matches all slots):
  * each one is disabled and cleared. */
-void tiWindReleaseSlots(int key, int subkey)
+void sdvWindReleaseSlots(int key, int subkey)
 {
     TiWindSlot *windSlot;
     int i;
 
-    windSlot = tiWindSlots;
+    windSlot = gSdvWindSlotArray;
     for (i = 0; i < 4; i++) {
         if (key == 0 || (windSlot->key == key && windSlot->subkey == (subkey & 0xFFFF))) {
             tiWindDirSetEnabled(i, 0);
@@ -215,12 +214,12 @@ void tiWindReleaseSlots(int key, int subkey)
 }
 
 /* Index of the wind slot whose key and subkey match, or -1. */
-int tiWindFindSlot(int key, unsigned short subkey)
+int sdvWindFindSlot(int key, unsigned short subkey)
 {
     TiWindSlot *windSlot;
     int i;
 
-    windSlot = tiWindSlots;
+    windSlot = gSdvWindSlotArray;
     for (i = 0; i < 4; i++) {
         if (windSlot->key == key && windSlot->subkey == subkey) {
             return i;
@@ -231,16 +230,16 @@ int tiWindFindSlot(int key, unsigned short subkey)
 }
 
 /* Clears the first wind slot only (sizeof of one entry). */
-void tiWindClearFirstSlot(void)
+void sdvWindClearFirstSlot(void)
 {
-    memset(tiWindSlots, 0, sizeof(tiWindSlots[0]));
+    memset(gSdvWindSlotArray, 0, sizeof(gSdvWindSlotArray[0]));
 }
 
 /* Releases all wind slots and clears the first one. */
-void tiWindResetSlots(void)
+void sdvWindResetSlots(void)
 {
-    tiWindReleaseSlots(0, 0);
-    tiWindClearFirstSlot();
+    sdvWindReleaseSlots(0, 0);
+    sdvWindClearFirstSlot();
 }
 
 typedef struct TiWindKey {
@@ -287,7 +286,7 @@ Vector4 *MMathNormalizeVector2(Vector4 *destination, const Vector4 *source);
  * to the wind slot of key and subkey, acquiring one when needed: the point or directional wind
  * of the table's kind is placed, given its speed, range and radius and enabled; a radius of 0
  * or TIWIND_RADIUS_OFF and beyond disables it and releases the slot. */
-void tiWindUpdateKeyframes(SdvSequence *sequence, int effectKey, unsigned short effectSubkey)
+void sdvWindUpdateKeys(SdvSequence *sequence, int effectKey, unsigned short effectSubkey)
 {
     TiWindKey blendedKey;
     SdvVectorView windVector;
@@ -353,9 +352,9 @@ void tiWindUpdateKeyframes(SdvSequence *sequence, int effectKey, unsigned short 
     if (found == 0) {
         return;
     }
-    windSlotIndex = tiWindFindSlot(effectKey, effectSubkey);
+    windSlotIndex = sdvWindFindSlot(effectKey, effectSubkey);
     if (windSlotIndex < 0) {
-        windSlotIndex = tiWindAcquireSlot(effectKey, effectSubkey, windKind);
+        windSlotIndex = sdvWindAcquireSlot(effectKey, effectSubkey, windKind);
         if (windSlotIndex < 0) {
             return;
         }
@@ -384,7 +383,7 @@ void tiWindUpdateKeyframes(SdvSequence *sequence, int effectKey, unsigned short 
             tiWindPointSetEnabled(windSlotIndex, 1);
         } else {
             tiWindPointSetEnabled(windSlotIndex, 0);
-            tiWindReleaseSlots(effectKey, effectSubkey);
+            sdvWindReleaseSlots(effectKey, effectSubkey);
         }
     } else {
         tiWindPointSetEnabled(windSlotIndex, 0);
@@ -411,7 +410,7 @@ void tiWindUpdateKeyframes(SdvSequence *sequence, int effectKey, unsigned short 
             tiWindDirSetEnabled(windSlotIndex, 1);
         } else {
             tiWindDirSetEnabled(windSlotIndex, 0);
-            tiWindReleaseSlots(effectKey, effectSubkey);
+            sdvWindReleaseSlots(effectKey, effectSubkey);
         }
     }
 }
@@ -425,13 +424,13 @@ typedef struct CameraRequest {
 
 /* A 64-bit state word; bit 4 set makes the selection return 0. */
 extern unsigned long long gCameraSelectFlags[];
-int func_0030DD10(void);
+int xglRandomNext(void);
 int scGetImmAdrImmIdx2(int scriptBase, unsigned short *cameraEntryTable, int index);
 short scGetImmNumIdx(unsigned short *cameraEntryTable, int index);
 
 /* Picks one camera script by a random roll weighted by the four weights, or the override camera when the request
- * search bits or override id select it; loads its four key channels into schedule and returns the camera (0 when
- * none). */
+ * search bits select it (the override id list below holds only its terminator, so cameraRequest->overrideId never
+ * selects it); loads its four key channels into schedule and returns the camera (0 when none). */
 int sdvSelectCamera(SdvCameraSchedule *schedule, int scriptBase, unsigned short *cameraEntryTable, CameraRequest *cameraRequest)
 {
     int cameraWeights[5];
@@ -446,7 +445,7 @@ int sdvSelectCamera(SdvCameraSchedule *schedule, int scriptBase, unsigned short 
     unsigned short *cameraChannelTable;
 
     selectedCamera = 0;
-    cameraRoll = func_0030DD10() % 100;
+    cameraRoll = xglRandomNext() % 100;
     if (cameraEntryTable == 0 || scriptBase == 0) {
         return 0;
     }
@@ -459,7 +458,7 @@ int sdvSelectCamera(SdvCameraSchedule *schedule, int scriptBase, unsigned short 
     if (searchFlagBits == 0x300 || searchFlagBits == 0x200 || searchFlagBits == 0x100) {
         useOverrideCamera = 1;
     }
-    /* The id list is terminated by its first non-positive entry; it starts with -1. */
+    /* The id list is terminated by its first non-positive entry and starts with -1, so the loop below never runs. */
     overrideIds[0] = -1;
     for (i = 0; overrideIds[i] > 0; i++) {
         if (cameraRequest->overrideId == overrideIds[i]) {
@@ -516,7 +515,7 @@ void sdvBuildCameraPoint(SdvCameraPoint *point, int positionKind, short *placeme
     SefLinkedContext *battleRequest;
     float partScale;
 
-    battleRequest = sefGetBattleData();
+    battleRequest = sefGetRequestKeys();
     placementIsTens = (placementFlags >> 1) & 1;
     placementFlags &= 1;
     partScale = 1.0f;
@@ -549,24 +548,25 @@ void sdvBuildCameraPoint(SdvCameraPoint *point, int positionKind, short *placeme
 }
 
 int sdvProgressKey(short *keys, short *position, int stride, int elapsed);
-void cameraIndexedApply(int cameraHandle, int cameraValue, int cameraValueIndex);
-void cameraIndexedUpdate(int cameraHandle, int cameraValue, int cameraValueIndex);
-void cameraIndexedSample(int cameraHandle, int cameraValue, int cameraValueIndex);
-void cameraIndexedBlend(int cameraHandle, int cameraValueIndex, float weight);
-void cameraIndexedFade(int cameraHandle, int cameraValueIndex, float amount);
+void cameraIndexedLookAt(int cameraHandle, int cameraValue, int cameraValueIndex);
+void cameraIndexedPosition(int cameraHandle, int cameraValue, int cameraValueIndex);
+void cameraIndexedOrbit(int cameraHandle, int cameraValue, int cameraValueIndex);
+void cameraIndexedFov(int cameraHandle, int cameraValueIndex, float weight);
+void cameraIndexedRoll(int cameraHandle, int cameraValueIndex, float amount);
 void cameraWaveSlotStart(int wave, int value, Vector4 *amplitude, Vector4 *phase, int cycles, int remaining);
 void cameraWaveSlotUpdate(int wave, int value, Vector4 *amplitude, Vector4 *phase, int cycles, int remaining);
 
 /* sdvBuildCameraPoint takes four parameters; the callers below also pass a fifth argument, a zero word the callee ignores. */
 typedef void (*SdvCameraPointBuilder)(SdvCameraPoint *point, int kind, short *placement, int flags, int zero);
 
-const AlignedVector4 D_0053E920 = { 0.0f, 0.0f, -1.0f, 1.0f };
+/* Constant vectors read by the alters: gSdvForwardAxis and gSdvDefaultDelta are (0,0,-1,1), gSdvUpAxisVector is (0,1,0,1), gSdvSignFlipVector is (-1,-1,1,1). */
+const AlignedVector4 gSdvForwardAxis = { 0.0f, 0.0f, -1.0f, 1.0f };
 
-const AlignedVector4 D_0053E930 = { 0.0f, 0.0f, -1.0f, 1.0f };
+const AlignedVector4 gSdvDefaultDelta = { 0.0f, 0.0f, -1.0f, 1.0f };
 
-const AlignedVector4 D_0053E940 = { 0.0f, 1.0f, 0.0f, 1.0f };
+const AlignedVector4 gSdvUpAxisVector = { 0.0f, 1.0f, 0.0f, 1.0f };
 
-const AlignedVector4 D_0053E950 = { -1.0f, -1.0f, 1.0f, 1.0f };
+const AlignedVector4 gSdvSignFlipVector = { -1.0f, -1.0f, 1.0f, 1.0f };
 
 /* Plays the key row of one camera channel at frame: kinds 0 and 1 apply camera points (the row and the next one), kind 2
  * applies the two blend angles, kind 3 applies up to three wave entries. Returns 0 when the channel is at its end row,
@@ -611,35 +611,35 @@ int sdvCameraChannelPlay(int channelKind, SdvScheduleChannel *channel, float fra
     if (channelKind == 1) {
         if (keyRowIndex == 0) {
             ((SdvCameraPointBuilder) sdvBuildCameraPoint)(&point, key[7], key + 4, key[3], 0);
-            cameraIndexedApply((int) &point, 0, 0);
+            cameraIndexedLookAt((int) &point, 0, 0);
         }
         if (remaining != 0) {
             ((SdvCameraPointBuilder) sdvBuildCameraPoint)(&nextPoint, key[7], nextKey + 4, key[3], 0);
-            cameraIndexedApply((int) &nextPoint, remaining, key[1] & 0xFF);
+            cameraIndexedLookAt((int) &nextPoint, remaining, key[1] & 0xFF);
         }
     } else if (channelKind == 0) {
         if (keyRowIndex == 0) {
             ((SdvCameraPointBuilder) sdvBuildCameraPoint)(&point, key[7], key + 4, key[3], 0);
-            cameraIndexedUpdate((int) &point, 0, 0);
+            cameraIndexedPosition((int) &point, 0, 0);
         }
         if (remaining != 0) {
             ((SdvCameraPointBuilder) sdvBuildCameraPoint)(&nextPoint, key[7], nextKey + 4, key[3], 0);
             if ((unsigned short) key[1] & 0x100) {
-                cameraIndexedSample((int) &nextPoint, remaining, (unsigned short) key[1] & 0xFF);
+                cameraIndexedOrbit((int) &nextPoint, remaining, (unsigned short) key[1] & 0xFF);
             } else {
-                cameraIndexedUpdate((int) &nextPoint, remaining, (unsigned short) key[1] & 0xFF);
+                cameraIndexedPosition((int) &nextPoint, remaining, (unsigned short) key[1] & 0xFF);
             }
         }
     } else if (channelKind == 2) {
         if (keyRowIndex == 0) {
             float piValue = 3.14159265f;
-            cameraIndexedBlend(0, 0, (float) key[2] / 180.0f * piValue);
-            cameraIndexedFade(0, 0, (float) key[3] / 180.0f * piValue);
+            cameraIndexedFov(0, 0, (float) key[2] / 180.0f * piValue);
+            cameraIndexedRoll(0, 0, (float) key[3] / 180.0f * piValue);
         }
         if (remaining != 0) {
             float piValue = 3.14159265f;
-            cameraIndexedBlend(remaining, key[1] & 0xFF, (float) nextKey[2] / 180.0f * piValue);
-            cameraIndexedFade(remaining, key[1] & 0xFF, (float) nextKey[3] / 180.0f * piValue);
+            cameraIndexedFov(remaining, key[1] & 0xFF, (float) nextKey[2] / 180.0f * piValue);
+            cameraIndexedRoll(remaining, key[1] & 0xFF, (float) nextKey[3] / 180.0f * piValue);
         }
     } else if (channelKind == 3) {
         int waveTable[18] = {1, 2, 3, 11, 12, 13, 4, 5, 6, 2, 4, 8, 18, 20, 24, 34, 36, 40};
@@ -714,7 +714,7 @@ void sbStudioCameraReset(void);
 
 typedef struct SdvCameraFlags {
     u32 active : 1;
-    u32 done : 1;
+    u32 playing : 1;
     u32 unused : 30;
 } SdvCameraFlags;
 
@@ -733,9 +733,10 @@ typedef struct SdvStudioBlock {
 /* The studio flags word (gSbStudioBlock) as bit fields. */
 #define gSbStudioBlockView (*(SdvStudioBlock *)(*(unsigned long long (*)[])&gSbStudioBlock))
 
-/* Runs the four camera channels of schedule at frame: channels 0 to 2 OR their done results into the return value.
- * Does nothing while the studio block is in mode 2 or not ready, or when the schedule has no camera. Marks the studio
- * block changed when it is on and a channel is active. */
+/* Runs the camera channels of schedule at frame: channels 0 and 1 run only when channel 1 has keys, channel 2 and 3 run
+ * when they have keys. The return value is the OR of the results of channels 0 to 2, each 1 while its track plays and 0
+ * at its end row (channel 3 does not contribute). Does nothing while the studio block is in mode 2 or not ready, or when
+ * the schedule has no camera. Marks the studio block changed when it is on and a channel is active. */
 int sdvCameraScheduleUpdate(SdvCameraSchedule *cameraSchedule, float frame) {
     SdvCameraFlags channelFlags;
 
@@ -748,15 +749,15 @@ int sdvCameraScheduleUpdate(SdvCameraSchedule *cameraSchedule, float frame) {
     }
     if (cameraSchedule->channels[1].keys != 0) {
         channelFlags.active = 1;
-        channelFlags.done = sdvCameraChannelPlay(0, &cameraSchedule->channels[0], frame);
+        channelFlags.playing = sdvCameraChannelPlay(0, &cameraSchedule->channels[0], frame);
         if (cameraSchedule->channels[1].keys != 0) {
             channelFlags.active = 1;
-            channelFlags.done |= sdvCameraChannelPlay(1, &cameraSchedule->channels[1], frame);
+            channelFlags.playing |= sdvCameraChannelPlay(1, &cameraSchedule->channels[1], frame);
         }
     }
     if (cameraSchedule->channels[2].keys != 0) {
         channelFlags.active = 1;
-        channelFlags.done |= sdvCameraChannelPlay(2, &cameraSchedule->channels[2], frame);
+        channelFlags.playing |= sdvCameraChannelPlay(2, &cameraSchedule->channels[2], frame);
     }
     if (cameraSchedule->channels[3].keys != 0) {
         channelFlags.active = 1;
@@ -765,7 +766,7 @@ int sdvCameraScheduleUpdate(SdvCameraSchedule *cameraSchedule, float frame) {
     if (gSbStudioBlockView.enabled && channelFlags.active) {
         gSbStudioBlockView.changed = 1;
     }
-    return channelFlags.done;
+    return channelFlags.playing;
 }
 
 struct XglPacket;
@@ -865,7 +866,7 @@ typedef struct PartTransform {
     short scaled;
 } PartTransform;
 
-extern const AlignedVector4 D_0053E9C0;
+extern const AlignedVector4 gSdvOriginPoint;
 extern StudioCamera *xglStudioGetActiveCamera(void);
 extern void sefGetCameraPos(ApM4*);
 extern void MMathMulMatrix(ApM4*,ApM4*,ApM4*);
@@ -876,6 +877,7 @@ extern void MMathScaleMatrixRotS(ApM4*,ApM4*,float);
 extern void MMathScaleMatrix(ApM4*,ApM4*,AlignedVector4*);
 extern int MMathRotTransPersClip(ScreenVertex*,StudioCamera*,ApM4*,AlignedVector4*);
 
+/* Copies one vector of four ints with a quadword load and store through $8. */
 static inline void apIntVectorCopy(ApI4 *outInts, ApI4 *inInts) {
     __asm__ __volatile__("lq $8,0(%5)\n sq $8,0(%4)"
                          : "=m"(outInts->x), "=m"(outInts->y), "=m"(outInts->z), "=m"(outInts->w)
@@ -883,18 +885,21 @@ static inline void apIntVectorCopy(ApI4 *outInts, ApI4 *inInts) {
                          : "$8");
 }
 
+/* out.xyz = lhs.xyz + rhs.xyz on VU0 (vadd.xyz); the w lane is lhs.w. */
 static inline void apVectorAdd(AlignedVector4 *outVector, AlignedVector4 *lhsVector, AlignedVector4 *rhsVector) {
     __asm__ __volatile__("lqc2 vf1,0(%4)\n lqc2 vf2,0(%5)\n vadd.xyz vf1,vf1,vf2\n sqc2 vf1,0(%3)"
                          : "=m"(outVector->x), "=m"(outVector->y), "=m"(outVector->z)
                          : "r"(outVector), "r"(lhsVector), "r"(rhsVector));
 }
 
+/* out.xyz = lhs.xyz - rhs.xyz on VU0 (vsub.xyz); the w lane is lhs.w. */
 static inline void apVectorSub(AlignedVector4 *outVector, AlignedVector4 *lhsVector, AlignedVector4 *rhsVector) {
     __asm__ __volatile__("lqc2 vf1,0(%4)\n lqc2 vf2,0(%5)\n vsub.xyz vf1,vf1,vf2\n sqc2 vf1,0(%3)"
                          : "=m"(outVector->x), "=m"(outVector->y), "=m"(outVector->z)
                          : "r"(outVector), "r"(lhsVector), "r"(rhsVector));
 }
 
+/* out.xyz = in.xyz * scale on VU0; the float scale is moved through $8 into vf2.x. */
 static inline void apVectorScale(AlignedVector4 *outVector, AlignedVector4 *inVector, float scale) {
     __asm__ __volatile__(
         "lqc2 vf1,0(%4)\n mfc1 $8,%5\n qmtc2.ni $8,vf2\n vmulx.xyz vf1,vf1,vf2x\n sqc2 vf1,0(%3)"
@@ -903,18 +908,21 @@ static inline void apVectorScale(AlignedVector4 *outVector, AlignedVector4 *inVe
         : "$8");
 }
 
+/* out = the translation row matrix->rows[3] with w set to 1 (from vf0). */
 static inline void apVectorFromMatrixTranslation(AlignedVector4 *outVector, ApM4 *matrix) {
     __asm__ __volatile__("lqc2 vf1,48(%5)\n vmove.w vf1,vf0\n sqc2 vf1,0(%4)"
                          : "=m"(outVector->x), "=m"(outVector->y), "=m"(outVector->z), "=m"(outVector->w)
                          : "r"(outVector), "r"(matrix));
 }
 
+/* matrix->rows[3] = inVector with w set to 1 (from vf0). */
 static inline void apMatrixTranslationSet(ApM4 *matrix, AlignedVector4 *inVector) {
     __asm__ __volatile__("lqc2 vf1,0(%5)\n vmove.w vf1,vf0\n sqc2 vf1,48(%4)"
                          : "=m"(matrix->rows[3].x), "=m"(matrix->rows[3].y), "=m"(matrix->rows[3].z), "=m"(matrix->rows[3].w)
                          : "r"(matrix), "r"(inVector));
 }
 
+/* out = float(inInts): every int lane is converted by vitof0 with no fixed-point scale. */
 static inline void apIntToFloatVector(AlignedVector4 *outVector, ApI4 *inInts) {
     __asm__ __volatile__("lqc2 vf1,0(%5)\n vitof0.xyzw vf1,vf1\n sqc2 vf1,0(%4)"
                          : "=m"(outVector->x), "=m"(outVector->y), "=m"(outVector->z), "=m"(outVector->w)
@@ -962,7 +970,7 @@ int sdvProjectEffectPoint(ScreenVertex *screenVertex, ApI4 *intPoint, int positi
         return 1;
     }
     camera = xglStudioGetActiveCamera();
-    scaleKeys = (PartScaleKeys *) sefGetBattleData();
+    scaleKeys = (PartScaleKeys *) sefGetRequestKeys();
     scheduler = sefGetNowScheduler();
     viewMatrix = &camera->matrix;
     schedulerEffectFlag = scheduler != 0 ? scheduler->flags & 0x1000000 : 0;
@@ -1005,7 +1013,7 @@ int sdvProjectEffectPoint(ScreenVertex *screenVertex, ApI4 *intPoint, int positi
         }
     }
     MMathApplyMatrix(&modelView.rows[3], viewMatrix, &worldPos);
-    if (MMathRotTransPersClip(screenVertex, camera, &modelView, &D_0053E9C0) != 0) {
+    if (MMathRotTransPersClip(screenVertex, camera, &modelView, &gSdvOriginPoint) != 0) {
         return 0;
     }
     MMathRotTransPersClip(&secondVertex, camera, &modelView, screenSize);
@@ -1122,8 +1130,8 @@ void sdvReleaseOwnerSpecials(SdvSlotOwner *owner) {
 }
 
 
-void *func_002046F8(void *buffer, const void *table, int mode);
-void func_00206058(AlignedVector4 *out, void *in, int zero, int selector);
+void *sefResolveKindPoint(void *buffer, const void *table, int mode);
+void sefGetEmissionOffset(AlignedVector4 *out, void *in, int zero, int selector);
 extern const Matrix4 MMathUnitMatrix;
 
 /* A vector seen as its aligned quadword or as four floats. */
@@ -1195,7 +1203,7 @@ void sdvSetupEffectEntry(EffectEntry *effectEntry) {
     if (effectEntry->key != 0) {
         tableSelector = effectEntry->key->tableSelector;
         transform = effectEntry->key->transform;
-        tableMatrix = func_002046F8(&keyVector.vector, (*(char (*)[]) & D_0053E9C0), tableSelector);
+        tableMatrix = sefResolveKindPoint(&keyVector.vector, (*(char (*)[]) & gSdvOriginPoint), tableSelector);
         if (tableMatrix != 0) {
             effectEntry->matrixFound = 1;
             effectCopyMatrix(&effectEntry->matrix, tableMatrix);
@@ -1207,7 +1215,7 @@ void sdvSetupEffectEntry(EffectEntry *effectEntry) {
             keyVector.floats[0] = effectEntry->key->vectorX;
             keyVector.floats[1] = effectEntry->key->vectorY;
             keyVector.floats[2] = effectEntry->key->vectorZ;
-            func_00206058(&transformed, &keyVector.vector, 0, transform);
+            sefGetEmissionOffset(&transformed, &keyVector.vector, 0, transform);
             effectVectorToInt(&effectEntry->intVector, &transformed);
         } else {
             sefMemZero(&effectEntry->intVector, 16);
@@ -1362,13 +1370,13 @@ int sdvCheckSeqKey(SdvSequence *sequence);
    effect, then every owned record is stepped by sdvStepSpecialTrack. base is the scratchpad base of the key lookup. */
 void sdvFeedOwnerSpecials(SdvSlotOwner *owner, s32 base) {
     s32 i;
-    u32 t;
+    u32 sequenceTime;
 
     if (owner == 0 || owner->keys == 0) {
         return;
     }
-    t = sdvStepSequence((SdvSequence *) owner);
-    while (t < 0x1000) {
+    sequenceTime = sdvStepSequence((SdvSequence *) owner);
+    while (sequenceTime < 0x1000) {
         for (i = 0; i < 6; i++) {
             if (owner->specialIds[i] <= 0) {
                 owner->specialIds[i] = sdvFindFreeSpecialWork();
@@ -1376,7 +1384,7 @@ void sdvFeedOwnerSpecials(SdvSlotOwner *owner, s32 base) {
                 if (owner->specialIds[i] > 0) {
                     SdvSpecialSlot *slot = specialSlotAtSigned(owner->specialIds[i]);
 
-                    slot->keyTable = ((void *(*) (s32, s16 *, s32)) scGetImmAdrImmIdx2)(base, owner->keys + t * owner->stride, 1);
+                    slot->keyTable = ((void *(*) (s32, s16 *, s32)) scGetImmAdrImmIdx2)(base, owner->keys + sequenceTime * owner->stride, 1);
                     sdvSetupEffectEntry((EffectEntry *) slot);
                     break;
                 }
@@ -1385,7 +1393,7 @@ void sdvFeedOwnerSpecials(SdvSlotOwner *owner, s32 base) {
         if (i == 6) {
             break;
         }
-        t = sdvCheckSeqKey((SdvSequence *) owner);
+        sequenceTime = sdvCheckSeqKey((SdvSequence *) owner);
     }
     for (i = 0; i < owner->count; i++) {
         if (i >= 6) {
@@ -1395,17 +1403,18 @@ void sdvFeedOwnerSpecials(SdvSlotOwner *owner, s32 base) {
     }
 }
 
-extern s32 D_0055109C;
+extern s32 gSefRecordKeyLatch;
 
-/* 1 while the address in D_0055109C lies in the window 0x1013FFFF < address <= 0x1014D003, else 0. */
-s32 sdvAddressInWindow(void) {
-    s32 addressIsInWindow;
+/* 1 while the effect key of the running record (latched in gSefRecordKeyLatch by sefRunEffectRecords, so not an
+ * address) lies in the window 0x1013FFFF < key <= 0x1014D003, else 0. */
+s32 sdvEffectKeyInWindow(void) {
+    s32 keyIsInWindow;
 
-    addressIsInWindow = 0;
-    if (D_0055109C <= 0x1014D003) {
-        addressIsInWindow = D_0055109C > 0x1013FFFF;
+    keyIsInWindow = 0;
+    if (gSefRecordKeyLatch <= 0x1014D003) {
+        keyIsInWindow = gSefRecordKeyLatch > 0x1013FFFF;
     }
-    return addressIsInWindow;
+    return keyIsInWindow;
 }
 
 /* One effect record of a slot event: entries[] start at +0x0C, 32 bytes each, the first halfword is the frame the
@@ -1433,7 +1442,7 @@ typedef struct SdvSlotEvent {
     int offset[3];           /* +0x70 added to the event position */
 } SdvSlotEvent;
 
-extern short D_00408090[];
+extern short gSdvSizeThresholds[];
 int slotSetupMode0(int slot, int opcode, int *setup);
 int slotUpdateMode1(int slot, int opcode, int *setup);
 void sefGetMatrixPoint(Vector4 *destination, Vector4 *source, int mode);
@@ -1445,12 +1454,14 @@ void xglVectorMulMat(Vector4 *destination, Matrix4 matrix, const Vector4 *vector
 void xglVectorScaleXYZ(Vector4 *destination, const Vector4 *source, float scale);
 XglCamera *xglStudioSelectGetActiveCamera(int index);
 
+/* Normalizes direction in place through MMathNormalizeVector2. */
 static inline void normalizeInPlace(Vector4 *direction)
 {
     MMathNormalizeVector2(direction, direction);
 }
 
-const AlignedVector4 D_0053E9C0 = { 0.0f, 0.0f, 0.0f, 1.0f };
+/* The origin point (0,0,0,1) of the perspective clip and of the table transform. */
+const AlignedVector4 gSdvOriginPoint = { 0.0f, 0.0f, 0.0f, 1.0f };
 
 /* SdvSlotData.mode: the event arguments are absolute coordinates, not scaled to the located target. */
 #define SDV_ALTER_MODE_SINGLE 8
@@ -1500,7 +1511,7 @@ void sdvApplySlotEvent(signed char *slot, SdvSlotEvent *event, int update)
     argumentMode = effectData->mode;
     opcode = kindWord & 0xFF;
     targetId = (short) kindWord >> 8;
-    windowActive = sdvAddressInWindow();
+    windowActive = sdvEffectKeyInWindow();
     if (event->windowed != 0 && windowActive != 0) {
         window = event->window;
     } else {
@@ -1531,8 +1542,8 @@ void sdvApplySlotEvent(signed char *slot, SdvSlotEvent *event, int update)
         setup[4] = eventArgs[5];
         sizeOrDepth = 1;
         for (tableIndex = 0; tableIndex < 9; tableIndex++) {
-            if (D_00408090[tableIndex] >= eventArgs[6]) {
-                sizeOrDepth = D_00408090[tableIndex];
+            if (gSdvSizeThresholds[tableIndex] >= eventArgs[6]) {
+                sizeOrDepth = gSdvSizeThresholds[tableIndex];
                 break;
             }
         }
@@ -1917,7 +1928,7 @@ typedef struct SdvAlterRequest {
     short timeBase;      /* +0x5A */
     short timeStep;      /* +0x5C */
     unsigned char unmodeled_5E[2];
-    float scale60;               /* +0x60 */
+    float drift;               /* +0x60: downward drift of every sample per step */
     unsigned short unmodeled_64; /* +0x64 */
     unsigned char unmodeled_66[2];
 } SdvAlterRequest;
@@ -1946,19 +1957,19 @@ typedef struct SdvAlterEvent {
     unsigned short timeStep;     /* +0x32 */
     short minDelta;              /* +0x34 in 1/1000 */
     unsigned short unmodeled_36; /* +0x36 */
-    float scale38;               /* +0x38 */
+    float drift;                 /* +0x38 downward drift per step (times 0.01 in the request) */
     short scriptEntry;           /* +0x3C */
 } SdvAlterEvent;
 
 
-int sdvAllocAlter(SdvAlterRequest *alterRequest, int specialTag, int unused);
+int sdvAllocAlter(SdvAlterRequest *alterRequest, int specialTag, int partArg);
 int sefGetLinkedFlag(int linkedPart);
-extern unsigned short D_004080A8[];
-extern unsigned short D_004080E8[];
+extern unsigned short gSdvLinkedPartsFirst[];
+extern unsigned short gSdvLinkedPartsSecond[];
 
 /* Starts the alters of one sequence: each key of the sequence fills an SdvAlterRequest from its SdvAlterEvent and
-   starts it through sdvAllocAlter. Keys whose first part is 321 or 322 start once per linked part of D_004080A8 or
-   D_004080E8 instead. */
+   starts it through sdvAllocAlter. Keys whose first part is 321 or 322 start once per linked part of gSdvLinkedPartsFirst or
+   gSdvLinkedPartsSecond instead. */
 void sdvStartSequenceAlters(SdvSequence *sequence, struct SdvSefRequest *sefRequest, int layer, int owner,
                    int scriptBase) {
     SdvAlterRequest alterRequest;
@@ -2013,7 +2024,7 @@ void sdvStartSequenceAlters(SdvSequence *sequence, struct SdvSefRequest *sefRequ
         alterRequest.timeBase = keyEvent->timeBase;
         alterRequest.timeStep = keyEvent->timeStep;
         alterRequest.minDelta = keyEvent->minDelta * 0.001f;
-        alterRequest.scale60 = keyEvent->scale38 * 0.01f;
+        alterRequest.drift = keyEvent->drift * 0.01f;
         alterRequest.unmodeled_64 = keyEvent->unmodeled_36;
         if (alterRequest.follow != 0 && alterRequest.maxSamples > 32) {
             alterRequest.maxSamples = 32;
@@ -2036,7 +2047,7 @@ void sdvStartSequenceAlters(SdvSequence *sequence, struct SdvSefRequest *sefRequ
         }
         firstPartId = keyEvent->parts[0];
         if ((unsigned int) (firstPartId - 321) < 2) {
-            partIds = (short) firstPartId == 321 ? D_004080A8 : D_004080E8;
+            partIds = (short) firstPartId == 321 ? gSdvLinkedPartsFirst : gSdvLinkedPartsSecond;
             for (partIndex = 0; partIds[partIndex] != 0; partIndex++) {
                 if (sefGetLinkedFlag(partIds[partIndex] - 257) != 0) {
                     alterRequest.parts[0] = partIds[partIndex];
@@ -2049,6 +2060,7 @@ void sdvStartSequenceAlters(SdvSequence *sequence, struct SdvSefRequest *sefRequ
     }
 }
 
+/* Zeroes one alter record. */
 void sdvInitAlter(SdvAlter *alter)
 {
     sefMemZero(alter, sizeof(*alter));
@@ -2086,15 +2098,15 @@ typedef struct SdvAlterSpawnView {
     signed char specialSlot; /* +0xE1E: the special record sdvClearSpecialRecord clears */
     signed char ownedSlot;   /* +0xE1F: first argument of slotReleaseChecked in sdvDestroyAlter */
     unsigned char unmodeled_E20[0xE60 - 0xE20];
-    unsigned char unusedFlag; /* +0xE60 */
+    unsigned char partArg; /* +0xE60: the partArg argument of sdvAllocAlter */
     unsigned char unmodeled_E61[0xE70 - 0xE61];
 } SdvAlterSpawnView;
 
 extern SdvAlterSpawnView gSdvAlters_1F1220[];
 extern int sdvAlterSerial;
-extern const AlignedVector4 D_0053E920;
-extern const AlignedVector4 D_0053E930;
-extern const AlignedVector4 D_0053E950;
+extern const AlignedVector4 gSdvForwardAxis;
+extern const AlignedVector4 gSdvDefaultDelta;
+extern const AlignedVector4 gSdvSignFlipVector;
 float sefRandf(void);
 SefEffectRecord *sefGetScheduler(void);
 void sefNoiseNextVector(Vector4 *dest);
@@ -2102,7 +2114,7 @@ Matrix4 *MMathRotateMatrixXYZ(Matrix4 *out, Matrix4 *matrix, const Vector4 *angl
 void xglMatrix2Quaternion(Vector4 *dest, Matrix4 matrix);
 Vector4 *sevGetPtAllocator2(int index);
 int MMathQuatBetweenVectors(Vector4 *destination, const Vector4 *from, const Vector4 *to);
-int func_002050A8(Vector4 *position, unsigned int *anchor, int part, int unused);
+int sefGetPartKindPoint(Vector4 *position, unsigned int *anchor, int part, int partArg);
 
 #define SdvCopyQuadword(destination, source) \
     __asm__ __volatile__("lq $8, 0(%1)\nsq $8, 0(%0)\n" \
@@ -2125,6 +2137,7 @@ int func_002050A8(Vector4 *position, unsigned int *anchor, int part, int unused)
 
 #define SEF_RECORD_BUILDS_MATRIX 0x01000000
 
+/* The special record at slot, or null when slot is SDV_SPECIAL_COUNT or more. */
 static inline SdvSpecialRecord *specialRecordAt(unsigned int slot) {
     SdvSpecialRecord *specialRecord = 0;
 
@@ -2135,8 +2148,9 @@ static inline SdvSpecialRecord *specialRecordAt(unsigned int slot) {
 }
 
 /* Claims a free alter slot for alterRequest and returns (serial << 16) | slot, or -1 when all SDV_ALTER_COUNT slots are
-   busy. Alters with follow set also get their start position, orientation, heading and sample ring here. */
-int sdvAllocAlter(SdvAlterRequest *alterRequest, int specialTag, int unused) {
+   busy. partArg is stored at +0xE60 and passed to sefGetPartKindPoint. Alters with follow set also get their start
+   position, orientation, heading and sample ring here. */
+int sdvAllocAlter(SdvAlterRequest *alterRequest, int specialTag, int partArg) {
     AlignedVector4 position;
     Matrix4 matrix;
     AlignedVector4 normal;
@@ -2167,7 +2181,7 @@ int sdvAllocAlter(SdvAlterRequest *alterRequest, int specialTag, int unused) {
             alter->alterHeader.frame = 0;
             alter->alterHeader.index = 0;
             alter->progress = 0.0f;
-            alter->unusedFlag = unused;
+            alter->partArg = partArg;
             if (specialTag != 0) {
                 alter->specialSlot = sdvFindFreeSpecialWork();
             } else {
@@ -2183,7 +2197,7 @@ int sdvAllocAlter(SdvAlterRequest *alterRequest, int specialTag, int unused) {
                 maxSamples = alterRequest->maxSamples;
                 radius = sefRandf() * SDV_ALTER_RADIUS_RANDOM;
                 if (hasTarget != 0) {
-                    func_002050A8(&position, &alterRequest->anchor, alterRequest->parts[0], unused);
+                    sefGetPartKindPoint(&position, &alterRequest->anchor, alterRequest->parts[0], partArg);
                     effect = &sefGetScheduler()[alterRequest->owner];
                     if ((effect->ownerGroupFlags & SEF_RECORD_BUILDS_MATRIX) != 0) {
                         sefBuildEffectMatrix(
@@ -2210,15 +2224,15 @@ int sdvAllocAlter(SdvAlterRequest *alterRequest, int specialTag, int unused) {
                     QuadwordCopyT0(&alter->heading, &tangent);
                     QuadwordCopyT0(&alter->lastDelta, &tangent);
                     for (k = 0; k < SDV_SPECIAL_COUNT; k++) {
-                        SdvMulVectorXYZ(&alter->quats[k], &alter->quats[k], &D_0053E950);
+                        SdvMulVectorXYZ(&alter->quats[k], &alter->quats[k], &gSdvSignFlipVector);
                         MMathQuatBetweenVectors(&alter->quats[k], &alter->quats[k], &tangent);
                     }
                 } else {
-                    QuadwordCopyT0(&alter->heading, &D_0053E920);
-                    SdvCopyQuadword(&alter->lastDelta, &D_0053E930);
+                    QuadwordCopyT0(&alter->heading, &gSdvForwardAxis);
+                    SdvCopyQuadword(&alter->lastDelta, &gSdvDefaultDelta);
                     for (k = 0; k < SDV_SPECIAL_COUNT; k++) {
-                        SdvMulVectorXYZ(&alter->quats[k], &alter->quats[k], &D_0053E950);
-                        MMathQuatBetweenVectors(&alter->quats[k], &alter->quats[k], &D_0053E920);
+                        SdvMulVectorXYZ(&alter->quats[k], &alter->quats[k], &gSdvSignFlipVector);
+                        MMathQuatBetweenVectors(&alter->quats[k], &alter->quats[k], &gSdvForwardAxis);
                     }
                 }
                 angle = sefRandf() * SDV_PI;
@@ -2241,6 +2255,7 @@ int sdvAllocAlter(SdvAlterRequest *alterRequest, int specialTag, int unused) {
     return -1;
 }
 
+/* Releases the alter's owned slot and special record, then zeroes the alter. */
 void sdvDestroyAlter(SdvAlter *alter)
 {
     slotReleaseChecked(alter->ownedSlot, 0);
@@ -2346,8 +2361,8 @@ typedef struct SdvAlterBody {
     AlignedVector4 position;
     AlignedVector4 previousPosition;
     SdvAlterEmitterRequest request;
-    float sampleStep;
-    short sampleMode;
+    float drift;     /* +0xB00 downward drift of every sample per step */
+    short driftMode; /* +0xB04 0 lets the drift accumulate */
     unsigned char unmodeled_B06[2];
     float texturePhases[64];
     float progress;
@@ -2355,7 +2370,7 @@ typedef struct SdvAlterBody {
     unsigned char unmodeled_C8C[4];
     float radii[32];
     unsigned char unmodeled_D10[4];
-    float sampleValues[64];
+    float driftValues[64];
     short frame;
     unsigned short index;
     unsigned short active;
@@ -2363,7 +2378,7 @@ typedef struct SdvAlterBody {
     short serial;
     signed char specialSlot;
     signed char ownedSlot;
-    unsigned char slotFlags[64];
+    unsigned char segmentSubdivisions[64]; /* +0xE20 Hermite sub steps per segment */
     signed char effectTarget;
     unsigned char unmodeled_E61[0xF];
 } SdvAlterBody;
@@ -2377,12 +2392,13 @@ typedef struct KeyframeStepBlock {
 
 extern KeyframeStepBlock sefKeyframeStepBlock;
 void sefMergeMatrixPos(Matrix4 *destination, Matrix4 *source, AlignedVector4 *position);
-void func_002018E8(int a, int b, int c, int d, int e, int f);
+void sefFillRequestKeyBlock(int a, int b, int c, int d, int e, int f);
 void vu0VectorSlerp(AlignedVector4 *destination, AlignedVector4 *source, AlignedVector4 *delta, float scale);
 void MMathQuatToMatrix(Matrix4 *destination, AlignedVector4 *quaternion);
 float MMathCalcLength(AlignedVector4 *vector);
 float MMathVectorDotProduct(AlignedVector4 *first, AlignedVector4 *second);
 
+/* Maps a negative index back into a ring of 64 entries. */
 static inline int wrapIndex(int index) {
     if (index < 0) {
         index += 64;
@@ -2390,15 +2406,18 @@ static inline int wrapIndex(int index) {
     return index;
 }
 
+/* The shared step block (sefKeyframeStepBlock) holding the step limit and the step delta. */
 static inline KeyframeStepBlock *keyframeStepBlock(void) {
     return &sefKeyframeStepBlock;
 }
 
+/* Normalizes destination->vector in place through MMathNormalizeVector2. */
 static inline void normalizeVector(VectorUnion *destination) {
     ((AlignedVector4 * (*) (AlignedVector4 * destination, AlignedVector4 * s)) MMathNormalizeVector2)(&destination->vector,
                                                                                             &destination->vector);
 }
 
+/* destination.xyz = left.xyz - third.xyz on VU0 (vsub.xyz); the w lane is left.w. */
 static inline void vuSubXYZ(void *destination, const void *left, const void *third) {
     __asm__ __volatile__("lqc2 vf1, 0(%5)\n"
                          "lqc2 vf2, 0(%6)\n"
@@ -2410,6 +2429,7 @@ static inline void vuSubXYZ(void *destination, const void *left, const void *thi
                          : "memory");
 }
 
+/* destination.xyz = left.xyz * third.xyz on VU0 (vmul.xyz); the w lane is left.w. */
 static inline void vuMulXYZ(void *destination, const void *left, const void *third) {
     __asm__ __volatile__("lqc2 vf1, 0(%5)\n"
                          "lqc2 vf2, 0(%6)\n"
@@ -2421,6 +2441,7 @@ static inline void vuMulXYZ(void *destination, const void *left, const void *thi
                          : "memory");
 }
 
+/* Stores the VU0 origin register vf0 to destination. */
 static inline void vuStoreOrigin(void *destination) {
     __asm__ __volatile__("sqc2 vf0, 0(%4)\n"
                          : "=m"(((float *) (destination))[0]), "=m"(((float *) (destination))[1]), "=m"(((float *) (destination))[2]),
@@ -2429,6 +2450,7 @@ static inline void vuStoreOrigin(void *destination) {
                          : "memory");
 }
 
+/* Copies one 16-byte quadword from left to destination (lq/sq through $8). */
 static inline void copyQuadword(void *destination, const void *left) {
     __asm__ __volatile__("lq $8, 0(%5)\n"
                          "sq $8, 0(%4)\n"
@@ -2438,10 +2460,12 @@ static inline void copyQuadword(void *destination, const void *left) {
                          : "$8", "memory");
 }
 
+/* 1 when x, y or z of the vector is nonzero, else 0; the w lane is not tested. */
 static inline int vecNonZero(AlignedVector4 *vector) {
     return (((int *) vector)[2] | ((long long *) vector)[0]) != 0;
 }
 
+/* Sets matrix to the unit matrix (MMathUnitMatrix) with its translation row set to point (w = 1). */
 static inline void setTranslationMatrix(Matrix4 *matrix, AlignedVector4 *point) {
     __asm__ __volatile__("lqc2 $vf1, 0(%1)\n"
                          "vmove.w $vf1, $vf0\n"
@@ -2461,7 +2485,7 @@ void sdvStepAlter(SdvAlterBody *alter);
 
 /* Advances one alter through the sample steps of keyframeStepBlock(). It returns at once when its owner record is stopped or
    flagged 0x400000, and destroys the alter when its life is spent and no frames remain. Otherwise it moves the sample
-   count, records the part positions along the ring and updates the texture phases and slot flags. */
+   count, records the part positions along the ring and updates the texture phases and the sub step count of each segment. */
 void sdvStepAlter(SdvAlterBody *alter) {
     AlignedVector4 delta;
     Matrix4 localMatrix;
@@ -2538,21 +2562,21 @@ void sdvStepAlter(SdvAlterBody *alter) {
         }
         if (alter->frame > 0) {
             sefRequest = alterRequest->sefRequest;
-            sefBuffer = ((SdvSefRequestWords * (*) (void) ) sefGetBattleData)();
+            sefBuffer = ((SdvSefRequestWords * (*) (void) ) sefGetRequestKeys)();
             sefBuffer->words[0] = sefRequest->words[0];
             sefBuffer->words[1] = sefRequest->words[1];
             sefBuffer->words[2] = sefRequest->words[2];
             sefBuffer->words[3] = sefRequest->words[3];
             sefBuffer->words[4] = sefRequest->words[4];
             sefBuffer->words[5] = sefRequest->words[5];
-            func_002018E8(sefRequest->words[0], sefRequest->words[1], sefRequest->words[2], sefRequest->words[3],
+            sefFillRequestKeyBlock(sefRequest->words[0], sefRequest->words[1], sefRequest->words[2], sefRequest->words[3],
                           sefRequest->words[4], sefRequest->words[5]);
             if (follow) {
                 position = &alter->position;
                 previousPosition = &alter->previousPosition;
                 copyQuadword(previousPosition, position);
                 if (hasEmitter) {
-                    func_002050A8(
+                    sefGetPartKindPoint(
                         position, &alterRequest->emitterKey, alterRequest->parts[0], alter->effectTarget);
                     followRecord = ((SdvSchedRecord * (*) ()) sefGetScheduler)() + alterRequest->owner;
                     if (followRecord->flags & 0x1000000) {
@@ -2587,9 +2611,9 @@ void sdvStepAlter(SdvAlterBody *alter) {
                 for (i = 32; i > 0; i--) {
                     QuadwordCopyT0(&alter->quats[i], &alter->quats[i - 1]);
                 }
-                vuMulXYZ(&delta, &alter->heading, &D_0053E950);
+                vuMulXYZ(&delta, &alter->heading, &gSdvSignFlipVector);
                 MMathQuatBetweenVectors(&alter->quats[0], &delta,
-                                                                             &D_0053E920);
+                                                                             &gSdvForwardAxis);
                 Vu0Sin(sinFirst.f[0], alter->angles[0]);
                 length = sinFirst.f[0] * alter->radii[0];
                 pointFloats = &alter->points[1][0].vector.y;
@@ -2610,12 +2634,12 @@ void sdvStepAlter(SdvAlterBody *alter) {
                             sampleSlot += 64;
                         }
                     }
-                    if (alter->sampleMode == 0) {
-                        alter->sampleValues[sampleSlot] += alter->sampleStep * keyframeStepBlock()->delta;
+                    if (alter->driftMode == 0) {
+                        alter->driftValues[sampleSlot] += alter->drift * keyframeStepBlock()->delta;
                     } else {
-                        alter->sampleValues[sampleSlot] = alter->sampleStep * keyframeStepBlock()->delta;
+                        alter->driftValues[sampleSlot] = alter->drift * keyframeStepBlock()->delta;
                     }
-                    alter->points[0][sampleSlot].f[1] -= alter->sampleValues[sampleSlot];
+                    alter->points[0][sampleSlot].f[1] -= alter->driftValues[sampleSlot];
                 }
             } else {
                 partCount = 2;
@@ -2630,7 +2654,7 @@ void sdvStepAlter(SdvAlterBody *alter) {
                     }
                     for (i = 0; i < partCount; i++) {
                         ((void (*)(AlignedVector4 *destination, int *alterRequest, int part,
-                                   int slot)) func_002050A8)(&alter->points[i][alter->index].vector,
+                                   int slot)) sefGetPartKindPoint)(&alter->points[i][alter->index].vector,
                                                              &alterRequest->emitterKey, alterRequest->parts[i],
                                                              alter->effectTarget);
                         if (emitterRecord->flags & 0x1000000) {
@@ -2638,12 +2662,12 @@ void sdvStepAlter(SdvAlterBody *alter) {
                                              &alter->points[i][alter->index].vector);
                         }
                     }
-                    alter->sampleValues[alter->index] = 0.0f;
+                    alter->driftValues[alter->index] = 0.0f;
                 } else {
                     for (i = 0; i < partCount; i++) {
                         sefGetPosition(&alter->points[i][alter->index].vector, 0, alterRequest->parts[i]);
                     }
-                    alter->sampleValues[alter->index] = 0.0f;
+                    alter->driftValues[alter->index] = 0.0f;
                 }
                 for (i = 0; i < alter->frame; i++) {
                     {
@@ -2653,13 +2677,13 @@ void sdvStepAlter(SdvAlterBody *alter) {
                             sampleSlot += 64;
                         }
                     }
-                    if (alter->sampleMode == 0) {
-                        alter->sampleValues[sampleSlot] += alter->sampleStep * keyframeStepBlock()->delta;
+                    if (alter->driftMode == 0) {
+                        alter->driftValues[sampleSlot] += alter->drift * keyframeStepBlock()->delta;
                     } else {
-                        alter->sampleValues[sampleSlot] = alter->sampleStep * keyframeStepBlock()->delta;
+                        alter->driftValues[sampleSlot] = alter->drift * keyframeStepBlock()->delta;
                     }
-                    alter->points[0][sampleSlot].f[1] -= alter->sampleValues[sampleSlot];
-                    alter->points[1][sampleSlot].f[1] -= alter->sampleValues[sampleSlot];
+                    alter->points[0][sampleSlot].f[1] -= alter->driftValues[sampleSlot];
+                    alter->points[1][sampleSlot].f[1] -= alter->driftValues[sampleSlot];
                 }
             }
             if (alterRequest->mode >= 3 && alterRequest->mode <= 7) {
@@ -2728,20 +2752,20 @@ void sdvStepAlter(SdvAlterBody *alter) {
                     alignment = dot;
                 }
                 if (alignment >= 1.0f) {
-                    alter->slotFlags[prevPrevIndex] = alter->slotFlags[prevIndex] = 1;
+                    alter->segmentSubdivisions[prevPrevIndex] = alter->segmentSubdivisions[prevIndex] = 1;
                 } else if (alignment > 0.95f) {
-                    alter->slotFlags[prevPrevIndex] = alter->slotFlags[prevIndex] = 3;
+                    alter->segmentSubdivisions[prevPrevIndex] = alter->segmentSubdivisions[prevIndex] = 3;
                 } else if (alignment > 0.85f) {
-                    alter->slotFlags[prevPrevIndex] = alter->slotFlags[prevIndex] = 6;
+                    alter->segmentSubdivisions[prevPrevIndex] = alter->segmentSubdivisions[prevIndex] = 6;
                 } else if (alignment > 0.3f) {
-                    alter->slotFlags[prevPrevIndex] = alter->slotFlags[prevIndex] = 8;
+                    alter->segmentSubdivisions[prevPrevIndex] = alter->segmentSubdivisions[prevIndex] = 8;
                 } else if (alignment != 0.0f || vecNonZero(&axisA.vector)) {
-                    alter->slotFlags[prevPrevIndex] = alter->slotFlags[prevIndex] = 8;
+                    alter->segmentSubdivisions[prevPrevIndex] = alter->segmentSubdivisions[prevIndex] = 8;
                 } else {
-                    alter->slotFlags[prevPrevIndex] = alter->slotFlags[prevIndex] = 1;
+                    alter->segmentSubdivisions[prevPrevIndex] = alter->segmentSubdivisions[prevIndex] = 1;
                 }
             }
-            if (alter->sampleStep == 0.0f || !(alterRequest->life <= 0.0f)) {
+            if (alter->drift == 0.0f || !(alterRequest->life <= 0.0f)) {
                 alter->index++;
             }
             if (alter->index >= 64) {
@@ -2816,7 +2840,7 @@ typedef struct SdvAlterDrawRequest {
     short timeBase;        /* +0x5A */
     short timeStep;        /* +0x5C */
     unsigned char unmodeled_5E[2];
-    float lifeFade; /* +0x60 nonzero: the strip fades by the alterRequest life */
+    float drift; /* +0x60 nonzero: the strip fades by the alterRequest life */
     unsigned char unmodeled_64[4];
 } SdvAlterDrawRequest;
 
@@ -2843,7 +2867,7 @@ typedef struct SdvAlterDraw {
     SdvAlterDrawHeader alterHeader;
     signed char specialSlot; /* +0xE1E: the special record sdvClearSpecialRecord clears */
     signed char ownedSlot;   /* +0xE1F: first argument of slotReleaseChecked in sdvDestroyAlter */
-    unsigned char segmentPackets[0xE70 - 0xE20]; /* +0xE20 packets per segment */
+    unsigned char segmentSubdivisions[0xE70 - 0xE20]; /* +0xE20 Hermite sub steps per segment */
 } SdvAlterDraw;
 
 /* GIF tag and the GS state registers that sdvDrawAlter loads for each strip. */
@@ -2877,8 +2901,8 @@ typedef union SdvAlterQuad {
 #define SDV_UNCACHED 0x20000000
 
 extern SdvAlterEnvironment sdvAlterEnvironment;
-extern unsigned char D_00001B70[];
-extern unsigned char D_00001BD0[];
+extern unsigned char gSdvVu1SegmentEntry[];
+extern unsigned char gSdvVu1FlushEntry[];
 extern const u64 sdvAlphaBlendTable[4];
 extern unsigned short gRenderStateBlock[];
 void *xglPacketReserve(int drawnSegments);
@@ -2906,6 +2930,7 @@ void MMathCalcHermitePrm(Vector4 *tangent_start, Vector4 *tangent_end, const Vec
 float *MMathCalcHermite(float *outPoint, Vector4 *tangent_first, Vector4 *tangent_second, const Vector4 *point_a,
                         const Vector4 *point_b, float parameter);
 
+/* Copies one vector of four floats with a quadword load and store through $8. */
 static inline void sdvCopyVector(float *outVector, float *inVector) {
     __asm__ __volatile__("lq $8, 0(%5)\n"
                          "sq $8, 0(%4)\n"
@@ -2915,14 +2940,17 @@ static inline void sdvCopyVector(float *outVector, float *inVector) {
                          : "$8");
 }
 
+/* 1 when the alter follows a line (SDV_ALTER_FOLLOW_LINE), else 0. */
 static inline int sdvAlterIsFlat(const SdvAlterDrawRequest *alterRequest) {
     return alterRequest->follow == SDV_ALTER_FOLLOW_LINE;
 }
 
+/* 1 when the follow code is SDV_ALTER_FOLLOW_LINE, else 0. */
 static inline int sdvFollowIsFlat(int follow) {
     return follow == SDV_ALTER_FOLLOW_LINE;
 }
 
+/* The special record at specialIndex viewed as a slot event, or null when the index is 32 or more. */
 static inline SdvSlotEvent *sdvSpecialEventAt(int specialIndex) {
     SdvSlotEvent *event = 0;
 
@@ -2999,7 +3027,7 @@ void sdvAlterDraw(SdvAlterDraw *alter) {
         return;
     }
     for (i = 0; i < segmentCount; i++) {
-        reserveSize += alter->segmentPackets[i] * 6 + 9;
+        reserveSize += alter->segmentSubdivisions[i] * 6 + 9;
     }
     buffer = xglPacketReserve(reserveSize);
     stripHeader = (SdvStripHeader *) ((unsigned int) buffer + SDV_UNCACHED);
@@ -3013,7 +3041,7 @@ void sdvAlterDraw(SdvAlterDraw *alter) {
     color.rgba[1] = (unsigned int) ((float) color.rgba[1] * record->colorScale[1]);
     color.rgba[2] = (unsigned int) ((float) color.rgba[2] * record->colorScale[2]);
     MMathClampVectorXYZ(&color.vector, &color.vector, 0.0f, 255.0f);
-    if (alterRequest->lifeFade != 0.0f && alterRequest->life < 0.0f) {
+    if (alterRequest->drift != 0.0f && alterRequest->life < 0.0f) {
         return;
     }
     alpha = 0.0f;
@@ -3062,7 +3090,7 @@ void sdvAlterDraw(SdvAlterDraw *alter) {
         sceVif1PkCloseUpkCode(packet);
         sceVif1PkCnt(packet, 0);
         sceVif1PkAddCode(packet, SDV_VIF_CODE_FLUSH);
-        sceVif1PkAddCode(packet, ((unsigned int) D_00001BD0 >> 3) | 0x14000000);
+        sceVif1PkAddCode(packet, ((unsigned int) gSdvVu1FlushEntry >> 3) | 0x14000000);
         sefPacketFlush();
     }
     vertexCount = 0;
@@ -3072,7 +3100,7 @@ void sdvAlterDraw(SdvAlterDraw *alter) {
     vertex = (SdvAlterQuad *) (stripHeader + 1);
     sceVif1PkCnt(packet, 0);
     sceVif1PkAddCode(packet, SDV_VIF_CODE_FLUSH);
-    sceVif1PkAddCode(packet, ((unsigned int) D_00001B70 >> 3) | 0x14000000);
+    sceVif1PkAddCode(packet, ((unsigned int) gSdvVu1SegmentEntry >> 3) | 0x14000000);
     if (follow != 0) {
         for (i = 0; i < segmentCount; i++) {
             MMathQuatToMatrix(heading, &alter->quats[i]);
@@ -3084,10 +3112,10 @@ void sdvAlterDraw(SdvAlterDraw *alter) {
         int currentPoint;
         int isFlat;
 
-        packets = alter->segmentPackets[segmentCount - 2 - i];
+        packets = alter->segmentSubdivisions[segmentCount - 2 - i];
         parameterStep = 1.0f / (float) packets;
         alphaValue = (float) alter->request.rgba[3] * record->colorScale[3];
-        if (alterRequest->lifeFade != 0.0f) {
+        if (alterRequest->drift != 0.0f) {
             int halfSamples = alterRequest->maxSamples / 2;
             if (alterRequest->life < (float) halfSamples) {
                 alphaValue = alphaValue * alterRequest->life / (float) halfSamples;
@@ -3215,6 +3243,7 @@ void sdvAlterDraw(SdvAlterDraw *alter) {
     }
 }
 
+/* Zeroes every alter of gSdvAlters. */
 void sdvInitAlters(void)
 {
     SdvAlter *alter;
@@ -3227,6 +3256,7 @@ void sdvInitAlters(void)
     }
 }
 
+/* Destroys every alter of gSdvAlters. */
 void sdvDestroyAlters(void)
 {
     SdvAlter *alter;
@@ -3239,6 +3269,7 @@ void sdvDestroyAlters(void)
     }
 }
 
+/* Steps every active alter of gSdvAlters. */
 void sdvExecAlters(void)
 {
     int i;
@@ -3256,6 +3287,7 @@ typedef struct SdvOwnerWork {
     short ownerId;             /* +0x13E compared with SdvAlter.owner */
 } SdvOwnerWork;
 
+/* Steps the active alters whose owner id equals ownerWork->ownerId. */
 void sdvExecOwnerAlters(SdvOwnerWork *ownerWork) {
     SdvAlter *alter;
     s32 i;
@@ -3321,19 +3353,22 @@ void sdvAlterDrawOwned(s32 owner) {
 }
 
 /* Per-part key tables of the slot effects. */
-short D_00408090[] = {
+/* Size thresholds (2^n - 1, then zeros) searched by the slot event sizeOrDepth. */
+short gSdvSizeThresholds[] = {
     1, 3, 7, 15, 31, 63, 127, 255,
     511, 0, 0, 0
 };
 
-unsigned short D_004080A8[] = {
+/* Linked part ids (260..287, then zeros) used by the sequence alters of first part 321. */
+unsigned short gSdvLinkedPartsFirst[] = {
     260, 261, 262, 263, 264, 265, 266, 267,
     268, 269, 270, 271, 272, 273, 274, 275,
     276, 277, 278, 279, 280, 281, 282, 283,
     284, 285, 286, 287, 0, 0, 0, 0
 };
 
-unsigned short D_004080E8[] = {
+/* Linked part ids (262..278, then zeros) used by the sequence alters of first part 322. */
+unsigned short gSdvLinkedPartsSecond[] = {
     262, 264, 265, 266, 267, 268, 269, 270,
     271, 272, 273, 274, 275, 276, 277, 278,
     0, 0, 0, 0
@@ -3352,7 +3387,7 @@ SdvAlterEnvironment sdvAlterEnvironment = {
 
 int sdvAlterSerial = 0;
 
-TiWindSlot tiWindSlots[4];
+TiWindSlot gSdvWindSlotArray[4];
 
 SdvSpecialRecord gSdvSpecialRecords[32];
 

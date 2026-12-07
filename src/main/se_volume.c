@@ -4,7 +4,7 @@
 /* Sound levels run from 0 to SOUND_LEVEL_MAX. */
 #define SOUND_LEVEL_MAX 0x7F
 
-#include "main/tu018.h"
+#include "main/se_volume.h"
 
 int seVolumeCurve(int level);
 int seVolumeRampSet(VolumeRamp *ramp, int level, int levelPerStep);
@@ -12,6 +12,8 @@ int seVolumeRampStep(VolumeRamp *ramp);
 
 extern short seVolumeCurveTable[36];
 
+/* Maps a sound level to a volume: interpolates linearly between the points of seVolumeCurveTable (one per
+ * four levels) below SOUND_LEVEL_MAX, and gives 0 at SOUND_LEVEL_MAX and above. */
 int seVolumeCurve(int level)
 {
     int fraction = level & 3;

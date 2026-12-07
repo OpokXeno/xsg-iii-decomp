@@ -23,16 +23,16 @@
 #include "ov04/menus.h"
 #include "ov04/transform_pool.h"
 #include "ov04/hud.h"
-#include "ov04/edge_lights.h"
+#include "ov04/lights.h"
 #include "ov04/helpers.h"
 #include "ov04/options.h"
 #include "ov04/work_area.h"
 #include "ov04/voice.h"
 #include "main/sound_driver.h"
-#include "main/tu065.h"
-#include "main/xgl_debug_file_004.h"
+#include "main/gameLoop.h"
+#include "main/xglDebugFile.h"
 #include "main/xgl_font.h"
-#include "ov04/background.h"
+#include "ov04/backgroundModel.h"
 #include "ov04/board_script.h"
 
 /* The values the messages show: "PHOTO MODE!" sets the photo bit of the options, "DEBUG MODE!" is master code 1. */
@@ -200,15 +200,6 @@ s16 gSpawnDelayMaximums[SPAWN_DELAY_TABLE_COUNT] = {
     60, 30, 0, 0
 };
 
-/* Screen modes: the values of ScreenModeControl.screenMode that the screen functions below run for. Screens 0 to 5,
- * 22 and 38 are named by the comments of screen_modes.c; the others by the handler they run. The values that share one
- * handler (6, 7, 11, 12, 15, 16, 19, 20, 28, 29, 30, 31) stay literal. */
-/* Bit of ScreenModeControl.modeBits set by the soft reset; the exit then calls sefFlagSetBit26. */
-
-/* Used only in this file. */
-/* Memory pool of minigameStart: at 0x00E00000, 0x01200000 bytes. */
-/* The text table of minigame_main.h (gTextOffsets) is read at these word offsets, which address its four arrays. */
-
 /* Entry of the overlay: the memory pool at 0x00E00000 (0x01200000 bytes), the CD read queue and the load
  * tables are cleared, then minigameMainLoop runs. */
 void minigameStart(void) {
@@ -240,11 +231,11 @@ void minigameMainLoop(void)
         gScreenModeControlStorage.stageCacheLoaded[i] = 0;
     }
     optionStateLoad();
-    movieBegin();
-    gsFlagBlockAClear();
-    gsFlagBlockBClear();
-    soundSongSelect(3);
-    soundMasterVolumeSet(0x8000);
+    messageSystemBegin();
+    gsLetterboxFadeClear();
+    gsMenuDimFadeClear();
+    soundLayoutModeSelect(3);
+    soundEffectReturnSet(0x8000);
     messageLogInit();
     initPlacedRecordTable();
     soundBankLoad(4, 0, 0);
@@ -295,7 +286,7 @@ void minigameMainLoop(void)
         gScreenModeControlStorage.cameraFocus.vector.z = 9.5f;
         gScreenModeControlStorage.cameraFocus.vector.w = 1.0f;
         gScreenModeControlStorage.cameraSmoothedFocus = gScreenModeControlStorage.cameraFocus;
-        gScreenModeControlStorage.liftTravel = 7;
+        gScreenModeControlStorage.liftStrokeFrames = 7;
         gScreenModeControlStorage.cameraFocusTarget.vector.x = 9.5f;
         gScreenModeControlStorage.cameraFocusTarget.vector.y = 3.5f;
         gScreenModeControlStorage.cameraFocusTarget.vector.z = 9.5f;
@@ -321,13 +312,13 @@ void minigameMainLoop(void)
         transformPoolInit();
         initPlacedRecordTable();
         Vibration_Stop();
-        backgroundColorReset();
+        backgroundNetColorReset();
         boardLoadStageFile(0, 99);
         boardModelsCreate(0);
-        backgroundGridReset();
+        backgroundNetReset();
         savedMenuCursorsClear();
         edgeBuffersReset();
-        scratchpadSetValueEnd(60);
+        screenFadeFromBlack(60);
         soundWorkSource(0, 0xA2E392, soundWorkBufferSize(2));
         poolBlockWalkReport();
         screenModeClear();
@@ -401,7 +392,7 @@ void minigameMainLoop(void)
                 screenCountdownTick();
                 break;
             case SCREEN_TITLE:
-                screenModePadDisplayUpdate();
+                titleScreenUpdate();
                 break;
             case SCREEN_MAIN_MENU:
                 mainMenuUpdate();
@@ -498,22 +489,22 @@ void minigameMainLoop(void)
                 }
                 break;
             }
-            gBackgroundGridColor[0] = floatApproach(gBackgroundGridColor[0], gBackgroundGridColorTarget[0], 12.0f);
-            gBackgroundGridColor[1] = floatApproach(gBackgroundGridColor[1], gBackgroundGridColorTarget[1], 12.0f);
-            gBackgroundGridColor[2] = floatApproach(gBackgroundGridColor[2], gBackgroundGridColorTarget[2], 12.0f);
+            gBackgroundNetColor[0] = floatApproach(gBackgroundNetColor[0], gBackgroundNetColorTarget[0], 12.0f);
+            gBackgroundNetColor[1] = floatApproach(gBackgroundNetColor[1], gBackgroundNetColorTarget[1], 12.0f);
+            gBackgroundNetColor[2] = floatApproach(gBackgroundNetColor[2], gBackgroundNetColorTarget[2], 12.0f);
             boardLoadUpdate();
             lightSetApproachTarget();
             backgroundFadeUpdate();
             boardCameraUpdate();
             if (gMasterCodeActive == MASTER_CODE_DEBUG) {
-                actorTableNoopReset();
+                debugDrawReset();
             }
-            backgroundGridDraw();
+            backgroundNetDraw();
             transformPoolUpdateDraw();
             actorTableUpdate();
             XenoActorDoit();
             XenoActorDisp();
-            movieStepIfActive();
+            messageSystemStep();
             gRenderStateBlock.finalPacketCallbacks[FINAL_PACKET_CALLBACK_PLACED_RECORDS] = (XglRenderFadeCallback) placedRecordsDraw;
             cdReadSlotsUpdate();
             messageLogUpdate();
@@ -547,9 +538,9 @@ void minigameMainLoop(void)
     xglPacketInitDoubleBuffer(0xB00000, 0x180000, 50.0f);
     xglSleep();
     xglSleep();
-    movieShutdown();
+    messageSystemShutdown();
     if (gScreenModeControlStorage.modeBits & SCREEN_MODE_SOFT_RESET) {
-        sefFlagSetBit26();
+        gameAbortRequest();
     }
 }
 
@@ -559,22 +550,22 @@ void loadingScreenRun(void)
 {
     struct CdFileRequest fileRequest;
     char stagePath[] = "mg1\\com\\Stage\\Stage_0000.BMP";
-    s16 cueOrder[CUE_ORDER_COUNT];
+    s16 characterOrder[LOADING_VOICE_COUNT];
     s16 fileIndex = 2;
     s16 loadSection = 0;
     s16 readWait = 0;
     s16 boardEntry = -1;
     unsigned char *stageFileBoard = (unsigned char *) gSpareBoard;
     BoardImage *stageBoard;
-    s16 cuesPlayed;
+    s16 voicesPlayed;
     s32 keepLoading;
     s32 i;
     s32 unlockReady;
 
-    cameraActiveIndexSet(0);
+    globalFadeStart(0);
     gOptionWords.flags |= 0x200;
     xglCdFileRequestClear(&fileRequest);
-    cuesPlayed = 0;
+    voicesPlayed = 0;
     for (i = 0; i < RESOURCE_COUNT; i++) {
         gLoadedResources[i] = 0;
     }
@@ -606,16 +597,16 @@ void loadingScreenRun(void)
     while (xglCdReadQueuedCount(0) != 0) {
         xglSleep();
     }
-    for (i = 0; i < CUE_ORDER_COUNT; i++) {
-        cueOrder[i] = i;
+    for (i = 0; i < LOADING_VOICE_COUNT; i++) {
+        characterOrder[i] = i;
     }
-    for (i = 0; i < CUE_ORDER_COUNT; i++) {
+    for (i = 0; i < LOADING_VOICE_COUNT; i++) {
         s16 pickA = Get_Rnd(0, 3);
         s16 pickB = Get_Rnd(0, 3);
-        s16 swapValue = cueOrder[pickA];
+        s16 swapValue = characterOrder[pickA];
 
-        cueOrder[pickA] = cueOrder[pickB];
-        cueOrder[pickB] = swapValue;
+        characterOrder[pickA] = characterOrder[pickB];
+        characterOrder[pickB] = swapValue;
     }
     keepLoading = 1;
     messageLogAddEntry(0x1BB);
@@ -645,9 +636,9 @@ void loadingScreenRun(void)
                     stagePath[20] = fileIndex / 100 + '0';
                     stagePath[21] = fileIndex / 10 % 10 + '0';
                     stagePath[23] = fileIndex % 10 + '0';
-                    if (fileIndex % 45 == 0 && cuesPlayed < CUE_ORDER_COUNT) {
-                        soundCueByKind(cueOrder[cuesPlayed], Get_Rnd(1, 10));
-                        cuesPlayed++;
+                    if (fileIndex % 45 == 0 && voicesPlayed < LOADING_VOICE_COUNT) {
+                        characterVoicePlay(characterOrder[voicesPlayed], Get_Rnd(1, 10));
+                        voicesPlayed++;
                     }
                     if (xglCdGetFileSize(stagePath) <= 0) {
                         fileIndex++;
@@ -816,15 +807,16 @@ void loadingScreenRun(void)
             }
             gScreenModeControlStorage.elapsedFrames++;
         }
+        /* Get_Rnd(0, 0) is always 0: the placed record is rescaled on every frame of the loading screen. */
         if (Get_Rnd(0, 0) == 0) {
             placedRecordSetScale(Get_Rnd(0, 12) + 16, Get_Rnd(70, 200) / 200.0f, 4.0f);
         }
         messageLogUpdate();
         placedRecordsDraw();
-        movieStepIfActive();
+        messageSystemStep();
         xglSleep();
     } while (keepLoading);
-    gEffectRecordBase = gLoadedResources[2];
+    gWorldTable = gLoadedResources[2]; /* World.Dat, the stage group table */
 }
 
 /* Loads sound bank `bank` + 0x100 from OV04 file `fileNumber` (or, when `useLoadedBank` is set, from the data already at
@@ -933,7 +925,7 @@ void boardPlayUpdate(void)
         recordTextShowEntry(0x389, 58, 408, 378, 16, 0.5f, 0, -1);
         recordTextShowEntry(0x38A, 63, 408, 398, 16, 0.5f, 0, -1);
         recordTextShowEntry(0x38B, 68, 400, 418, 16, 0.5f, 0, -1);
-        hudChangeRemainingCount(-gScreenModeControlStorage.remainingCharacters);
+        hudChangeCharacterStock(-gScreenModeControlStorage.characterStock);
         actorTableRemoveRange(-1, -1);
         stageCheckGameOver();
     }
@@ -977,7 +969,7 @@ void boardPlayUpdate(void)
             }
             gScreenModeControlStorage.resultRows[0] = bestTimeInsert(gScreenModeControlStorage.stageNumber, gScreenModeControlStorage.elapsedFrames);
             gScreenModeControlStorage.resultRows[1] = bestScoreInsert(gScreenModeControlStorage.stageNumber,
-                gScreenModeControlStorage.remainingCharacters + gScreenModeControlStorage.progressCount);
+                gScreenModeControlStorage.characterStock + gScreenModeControlStorage.progressCount);
             messageCloseKind(0x1D);
             resultMenuOpen();
             menuCursorInit(0);
@@ -1067,9 +1059,9 @@ int messageShow(char *text, s16 messageKind, s16 x, s16 y, s16 actor, s16 transf
         (&gScreenModeControlStorage.messageTable.messages[messageSlot].step)->textFlags |= 0x300;
     }
     stepStateSetup(&gScreenModeControlStorage.messageTable.messages[messageSlot].step, text, 0);
-    stepStateSetBaseScale(&gScreenModeControlStorage.messageTable.messages[messageSlot].step, scale);
+    textStepSetSortKey(&gScreenModeControlStorage.messageTable.messages[messageSlot].step, scale);
     if (color != -1) {
-        stepStateSetFirstTag(&gScreenModeControlStorage.messageTable.messages[messageSlot].step, color);
+        textStepSetColourText(&gScreenModeControlStorage.messageTable.messages[messageSlot].step, color);
     }
     if (actor == -1 && transform == -1 && world == 0 && screen == 0) {
         (&gScreenModeControlStorage.messageTable.messages[messageSlot].step)->textFlags |= 2;
@@ -1162,7 +1154,7 @@ void messageSlotsReset(s16 selection)
         selectedTo = selection;
     }
     for (messageSlot = selectedFrom; messageSlot <= selectedTo; messageSlot++) {
-        blendStateResetMode(&gScreenModeControlStorage.messageTable.messages[messageSlot].step, 0);
+        textStepBeginClose(&gScreenModeControlStorage.messageTable.messages[messageSlot].step, 0);
         gScreenModeControlStorage.messageTable.messageActive[messageSlot] = 0;
     }
 }
@@ -1175,7 +1167,7 @@ void messageCloseKind(s16 messageKind)
     for (messageSlot = 0; messageSlot <= 32; messageSlot++) {
         if (gScreenModeControlStorage.messageTable.messageKind[messageSlot] == messageKind
             && gScreenModeControlStorage.messageTable.messageActive[messageSlot] == 1) {
-            blendStateResetMode(&gScreenModeControlStorage.messageTable.messages[messageSlot].step, 0);
+            textStepBeginClose(&gScreenModeControlStorage.messageTable.messages[messageSlot].step, 0);
             gScreenModeControlStorage.messageTable.messageActive[messageSlot] = 0;
         }
     }
@@ -1289,13 +1281,13 @@ void messageLogUpdate(void)
         if (line->top + line->scaleY < gScreenModeControlStorage.messageLogScroll + 1.0f) {
             fade = 1.0f - (gScreenModeControlStorage.messageLogScroll + 1.0f - (line->top + line->scaleY));
         }
-        stepStateSetSecondaryScale(&line->step, fade);
+        textStepSetVisibility(&line->step, fade);
         stepStateSetRectFixed(&line->step, position[0], position[1], position[0] + width, position[1] + height);
         if (gOptionWords.flags & 0x200) {
             if (gOptionWords.flags & 0x400) {
-                stepStateSetFirstTag(&line->step, 0x363F3F5F);
+                textStepSetColourText(&line->step, 0x363F3F5F);
             } else {
-                stepStateSetFirstTag(&line->step, 0x6C3F3F5F);
+                textStepSetColourText(&line->step, 0x6C3F3F5F);
             }
             textStepUpdateFrame(&line->step);
         }
@@ -1325,9 +1317,9 @@ void messageLogAdd(char *text)
     }
     line->step.textFlags |= 1;
     stepStateSetup(&line->step, line->text, 0);
-    stepStateSetBaseScale(&line->step, 4.0f);
+    textStepSetSortKey(&line->step, 4.0f);
     textStepGetScaledOffset(&line->extent.x, &line->extent.y, &line->step);
-    stepStateSetFirstTag(&line->step, 0x6C3F3F5F);
+    textStepSetColourText(&line->step, 0x6C3F3F5F);
     line->extent.w = 4.0f;
     line->rowTo = 3.0f;
     line->rowStep = 0;
@@ -1398,7 +1390,7 @@ void messageLogInit(void)
 
 /* Zero-initialized storage of OV04 (0xAA9320..0xABD110), in address order. */
 ScreenModeControl gScreenModeControlStorage = { 0 };
-EffectRecordTable *gEffectRecordBase = 0;
+WorldTable *gWorldTable = 0;
 OptionState gOptionWords = { 0 };
 CdFileReadSlot xglCdReadFileTable[4] = { 0 };
 int *gTextOffsets = 0;

@@ -1,7 +1,7 @@
 #include "common.h"
 #include "shared.h"
 #include "main/assert_fail.h"
-#include "main/tu007.h"
+#include "main/xgl_pad.h"
 #include "main/xenoActor.h"
 #include "main/xgl_2.h"
 
@@ -19,15 +19,15 @@ typedef struct CullingTestPathTable {
 extern PadRecord PadData[2];
 XenoActor *XenoActorAlloc(void);
 int XenoActorRebuildBuffers(XenoActor *actor);
-void func_0019C538(int rsrc);
+void xglCullingMapLoad(int rsrc);
 void XenoActorDoit(void);
 void XenoActorDisp(void);
 void XenoActorPoolInitDefault(void);
 void XenoActorReleaseAll(void);
 void XenoActorSetHoldFlag(void);
 void XenoActorClearHoldFlag(void);
-void XenoActorEnableChannel(XenoActor *actor);
-void XenoActorSetChannelValue(XenoActor *actor, float value);
+void XenoActorRequestLocalBlend(XenoActor *actor);
+void XenoActorSetBlendFrames(XenoActor *actor, float value);
 void XenoActorSetMode(XenoActor *actor, u32 mode);
 void xglStudioReset(void);
 void xglStudioMainCameraInit(void);
@@ -38,7 +38,7 @@ void xglSleep(void);
 u32 xglSRand(void);
 void setCurrentStudio(int studio);
 void studioCameraAt(XglCamera **camera, int index);
-void pxySetHeaderScanEnabled(int enabled);
+void pxySetFieldMode(int enabled);
 int testLoadFile(int *loadAddr, const char *path);
 
 /* Culling test: loads the test map and two actors, then runs the pad loop until SELECT+START. */
@@ -109,21 +109,21 @@ void cullingTestMain(void) {
     }
 
     xglCullingMapClear();
-    func_0019C538(mapActor->rsrc[XAct_Rsrc_MDL]);
+    xglCullingMapLoad(mapActor->rsrc[XAct_Rsrc_MDL]);
     if ((PadData[0].heldAndPressed & (PAD_SELECT | (PAD_START << 16))) != (PAD_SELECT | (PAD_START << 16))) {
         do {
             studioCameraAt(&camera, 0);
-            pxySetHeaderScanEnabled(1);
+            pxySetFieldMode(1);
             if (PadData[0].repeated & 0x10) {
                 OffsetTable *xapModeTable = actors[0]->rsrc[XAct_Rsrc_XAP];
-                XenoActorSetChannelValue(actors[0], 10.0f);
-                XenoActorEnableChannel(actors[0]);
+                XenoActorSetBlendFrames(actors[0], 10.0f);
+                XenoActorRequestLocalBlend(actors[0]);
                 XenoActorSetMode(actors[0], xglSRand() % xapModeTable->count);
             }
             if (PadData[0].repeated & 0x40) {
                 OffsetTable *xapModeTable = actors[1]->rsrc[XAct_Rsrc_XAP];
-                XenoActorSetChannelValue(actors[1], 20.0f);
-                XenoActorEnableChannel(actors[1]);
+                XenoActorSetBlendFrames(actors[1], 20.0f);
+                XenoActorRequestLocalBlend(actors[1]);
                 XenoActorSetMode(actors[1], xglSRand() % xapModeTable->count);
             }
             if (PadData[0].pressed & 0x1000) {

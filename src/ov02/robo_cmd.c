@@ -69,17 +69,17 @@ void queueClearCommands(BattleActor *commandUnit) {
 
 s32 roboDeadseqIsDone(void *unit);
 void roboCommandSubmitFromHome(BattleActor *commandUnit);
-void queueRunPrimaryAction();
-void queueRunSecondaryAction();
+void queueRunQueuedAttack();
+void queueRunLookupAttack();
 void queueCommitWithMode(BattleActor *commandUnit, s32 commitMode);
-void queueCommitWithEvent(BattleActor *commandUnit);
+void queueCommitCharge(BattleActor *commandUnit);
 void queueSkipCurrent(BattleActor *commandUnit);
-void queueRunTertiaryAction(BattleActor *commandUnit);
-void queueCommitAndActivate(BattleActor *commandUnit);
+void queueRunItemAttack(BattleActor *commandUnit);
+void queueCommitEscape(BattleActor *commandUnit);
 
 /* Runs the current command of the unit's queue once an execution is requested. Command ids 6 to 11 go to the target path
  * (the primary action, or the home submit once the target unit is done); the others go to their commit, skip or secondary
- * handler. */
+ * handler (id 4 is Escape, id 5 is Charge). */
 void queueExecuteCurrent(BattleActor *commandUnit) {
     extern s32 roboBattleFlowSetState(s32, const char *, s32);
     void *targetRobo;
@@ -99,11 +99,11 @@ void queueExecuteCurrent(BattleActor *commandUnit) {
     }
     if (commandUnit->commandCount <= 0) {
         assertFailedWithFormat(gQueueCommandCountAssert, queueSourceFile, 62, gQueueNoInputFormat,
-                      commandUnit->messageParam);
+                      commandUnit->name);
     }
     commandId = queueGetCurrent(commandUnit);
     if ((u32) (commandId - 6) < 6) {
-        targetRobo = roboBattleUnitGet(commandUnit->unitIndex, queueSourceFile, 67);
+        targetRobo = roboBattleUnitGet(commandUnit->targetSlot, queueSourceFile, 67);
         if (targetRobo == 0) {
             assertFailed(gQueueTargetName, queueSourceFile, 69);
         }
@@ -111,7 +111,7 @@ void queueExecuteCurrent(BattleActor *commandUnit) {
             if (roboDeadseqIsDone(targetRobo) == 0) {
                 return;
             }
-            commandUnit->unitIndex = commandUnit->unk_270;
+            commandUnit->targetSlot = commandUnit->unk_270;
             commandUnit->unk_270 = -1;
             commandUnit->unk_26C = 0;
             roboCommandSubmitFromHome(commandUnit);
@@ -119,21 +119,21 @@ void queueExecuteCurrent(BattleActor *commandUnit) {
             debugLogSourcePosition(queueSourceFile, 82, gQueueTargetSetMessage);
             return;
         }
-        queueRunPrimaryAction(commandUnit);
+        queueRunQueuedAttack(commandUnit);
         return;
     }
     switch ((u32) commandId) {
     case 5:
-        queueCommitWithEvent(commandUnit);
+        queueCommitCharge(commandUnit);
         return;
     case 15:
-        queueRunSecondaryAction(commandUnit, 0);
+        queueRunLookupAttack(commandUnit, 0);
         return;
     case 16:
-        queueRunSecondaryAction(commandUnit, 1);
+        queueRunLookupAttack(commandUnit, 1);
         return;
     case 17:
-        queueRunSecondaryAction(commandUnit, 2);
+        queueRunLookupAttack(commandUnit, 2);
         return;
     case 12:
         queueCommitWithMode(commandUnit, 1);
@@ -148,14 +148,14 @@ void queueExecuteCurrent(BattleActor *commandUnit) {
         queueSkipCurrent(commandUnit);
         return;
     case 18:
-        queueRunTertiaryAction(commandUnit);
+        queueRunItemAttack(commandUnit);
         return;
     case 4:
-        queueCommitAndActivate(commandUnit);
+        queueCommitEscape(commandUnit);
         return;
     default:
         assertFailedWithFormat(gQueueZeroName, queueSourceFile, 132, gQueueInvalidPushFormat,
-                      commandUnit->messageParam, commandId);
+                      commandUnit->name, commandId);
         return;
     }
 }
@@ -198,7 +198,7 @@ void queuePush(BattleActor *commandUnit, s32 commandId) {
 
     if (commandUnit->commandCount >= (s32) (sizeof(commandUnit->commands) / sizeof(commandUnit->commands[0]))) {
         assertFailedWithFormat(gQueueCommandLimitAssert, queueSourceFile, 0xA8, gQueueCommandLimitAssertFormat,
-                      commandUnit->messageParam, commandId);
+                      commandUnit->name, commandId);
     }
     if (commandUnit->execRequested != 0) {
         /* JP: すでにbExecRequestが来ています。入力をスキップしました
@@ -211,13 +211,13 @@ void queuePush(BattleActor *commandUnit, s32 commandId) {
         if (info.hasTech == 0) {
             /* JP: %s cmd:%d 対応する技を持っていません。入力をスキップしました
              * EN: %s cmd:%d: the unit has no matching technique; the input was skipped. */
-            debugLogSourcePosition(queueSourceFile, 0xB4, "%s cmd:%d \302\320\261\376\244\271\244\353\265\273\244\362\273\375\244\303\244\306\244\244\244\336\244\273\244\363\241\243\306\376\316\317\244\362\245\271\245\255\245\303\245\327\244\267\244\336\244\267\244\277", commandUnit->messageParam, commandId);
+            debugLogSourcePosition(queueSourceFile, 0xB4, "%s cmd:%d \302\320\261\376\244\271\244\353\265\273\244\362\273\375\244\303\244\306\244\244\244\336\244\273\244\363\241\243\306\376\316\317\244\362\245\271\245\255\245\303\245\327\244\267\244\336\244\267\244\277", commandUnit->name, commandId);
             return;
         }
         if (info.affordable == 0) {
             /* JP: %s %s cost:%d エネルギーが足りません。入力をスキップしました
              * EN: %s %s cost:%d: not enough energy; the input was skipped. */
-            debugLogSourcePosition(queueSourceFile, 0xB9, "%s %s cost:%d \245\250\245\315\245\353\245\256\241\274\244\254\302\255\244\352\244\336\244\273\244\363\241\243\306\376\316\317\244\362\245\271\245\255\245\303\245\327\244\267\244\336\244\267\244\277", commandUnit->messageParam, info.name,
+            debugLogSourcePosition(queueSourceFile, 0xB9, "%s %s cost:%d \245\250\245\315\245\353\245\256\241\274\244\254\302\255\244\352\244\336\244\273\244\363\241\243\306\376\316\317\244\362\245\271\245\255\245\303\245\327\244\267\244\336\244\267\244\277", commandUnit->name, info.name,
                           info.cost);
             return;
         }
@@ -274,7 +274,8 @@ s32 queueIsExhausted(BattleActor *commandUnit)
 
 s32 roboCommandSubmitQueued();
 
-void queueRunPrimaryAction(void) {
+/* Submits the queued command to the attack sequence (roboCommandSubmitQueued), then sets flow state 2. */
+void queueRunQueuedAttack(void) {
     extern s32 roboBattleFlowSetState(s32, const char *, s32);
     roboCommandSubmitQueued();
     roboBattleFlowSetState(2, queueSourceFile, 0xF2);
@@ -282,20 +283,22 @@ void queueRunPrimaryAction(void) {
 
 s32 roboCommandSubmitLookup();
 
-void queueRunSecondaryAction(void) {
+/* Submits the weapon command looked up by index to the attack sequence (roboCommandSubmitLookup), then sets flow state 2. */
+void queueRunLookupAttack(void) {
     extern s32 roboBattleFlowSetState(s32, const char *, s32);
     roboCommandSubmitLookup();
     roboBattleFlowSetState(2, queueSourceFile, 0xFA);
 }
 
 void roboActorModeStart(void *, s32);
-void armedTriggerSetMode(s32, void *, void *, const char *, s32);
+void battleCameraShotSet(s32, void *, void *, const char *, s32);
 
+/* Commits the Anima mode commands (ids 12 to 14): camera shot 0x16, voice 0x24, mode start, then flow state 3. */
 void queueCommitWithMode(BattleActor *commandUnit, s32 commitMode) {
     extern void roboBattleFlowSetState(s32, const char *, s32);
     void *primaryUnit;
-    primaryUnit = roboBattleUnitGet(commandUnit->unitIndex, queueSourceFile, 0x100);
-    armedTriggerSetMode(0x16, commandUnit, primaryUnit, queueSourceFile, 0x100);
+    primaryUnit = roboBattleUnitGet(commandUnit->targetSlot, queueSourceFile, 0x100);
+    battleCameraShotSet(0x16, commandUnit, primaryUnit, queueSourceFile, 0x100);
     seStartDefaultVoice(0x24);
     roboActorModeStart(commandUnit, commitMode);
     publishEntryRecords();
@@ -303,15 +306,15 @@ void queueCommitWithMode(BattleActor *commandUnit, s32 commitMode) {
     queueAdvance(commandUnit);
 }
 
-/* Queue commit that plays voice 0x25, spawns the actor event 0x13, starts motion 3 and sets flow state 6. */
-void queueCommitWithEvent(BattleActor *commandUnit) {
+/* The Charge command (id 5): plays voice 0x25, spawns the actor event 0x13, starts motion 3 and sets flow state 6. */
+void queueCommitCharge(BattleActor *commandUnit) {
     extern s32 roboBattleFlowSetState(s32, const char *, s32);
     void *primaryUnit;
 
     seStartDefaultVoice(0x25);
-    primaryUnit = roboBattleUnitGet(commandUnit->unitIndex, queueSourceFile, 0x112);
-    armedTriggerSetMode(0x16, commandUnit, primaryUnit, queueSourceFile, 0x112);
-    battleActorSetDispatchMode(commandUnit, 1);
+    primaryUnit = roboBattleUnitGet(commandUnit->targetSlot, queueSourceFile, 0x112);
+    battleCameraShotSet(0x16, commandUnit, primaryUnit, queueSourceFile, 0x112);
+    battleActorFaceHome(commandUnit, 1);
     battleActorSpawnEvent(commandUnit, commandUnit, ROBO_EFFECT_CATEGORY, 0x13);
     battleActorStateSet(commandUnit, 3, 0, 0);
     roboBattleFlowSetState(6, queueSourceFile, 0x11B);
@@ -326,19 +329,21 @@ void queueSkipCurrent(BattleActor *commandUnit) {
 
 s32 roboCommandSubmitSlot(void *);
 
-void queueRunTertiaryAction(BattleActor *commandUnit) {
+/* Takes one item from the inventory, submits the item slot command to the attack sequence and sets flow state 2. */
+void queueRunItemAttack(BattleActor *commandUnit) {
     extern s32 roboBattleFlowSetState(s32, const char *, s32);
     battleInventoryTakeOne(1, commandUnit->commandTargetIndex);
     roboCommandSubmitSlot(commandUnit);
     roboBattleFlowSetState(2, queueSourceFile, 0x131);
 }
 
-void queueCommitAndActivate(BattleActor *commandUnit) {
+/* The Escape command (id 4): sets camera shot 0x1B and flow state 0xC, then moves the queue on. */
+void queueCommitEscape(BattleActor *commandUnit) {
     extern void roboBattleFlowSetState(s32, const char *, s32);
     void *primaryUnit;
-    primaryUnit = roboBattleUnitGet(commandUnit->unitIndex, queueSourceFile, 0x137);
-    armedTriggerSetMode(0x1B, commandUnit, primaryUnit, queueSourceFile, 0x137);
-    battleActorSetDispatchMode(commandUnit, 1);
+    primaryUnit = roboBattleUnitGet(commandUnit->targetSlot, queueSourceFile, 0x137);
+    battleCameraShotSet(0x1B, commandUnit, primaryUnit, queueSourceFile, 0x137);
+    battleActorFaceHome(commandUnit, 1);
     roboBattleFlowSetState(0xC, queueSourceFile, 0x13B);
     queueAdvance(commandUnit);
 }
@@ -391,7 +396,7 @@ s32 queueGetTechNumber(BattleActor *commandUnit, s32 commandId) {
     EquipRecord *weapon;
 
     techIndex = -1;
-    normalTechs = roboParamTouchKey(commandUnit);
+    normalTechs = roboKeyTableEntryGet(commandUnit);
     if (normalTechs == 0) {
         assertFailed("pNorm", queueSourceFile, 0x166);
     }
@@ -399,7 +404,7 @@ s32 queueGetTechNumber(BattleActor *commandUnit, s32 commandId) {
         if (queueIsValidSlot(commandUnit->battleKey, commandId) != 0) {
             slotValue = queueGetSlotValue(commandUnit, commandId);
             if (slotValue != 0) {
-                weapon = battleTemplateEntryGet(slotValue);
+                weapon = battleWeaponEntryGet(slotValue);
                 if (weapon == 0) {
                     assertFailed("pWpnData", queueSourceFile, 0x170);
                 }
@@ -423,7 +428,7 @@ s32 roboCommandWeaponFirstGet(BattleActor *unusedActor) {
     return ROBO_COMMAND_WEAPON_FIRST;
 }
 
-s32 roboModeRollWait(BattleActor *commandUnit, CombatCommand *touchEntry);
+s32 roboTechEnCost(BattleActor *commandUnit, CombatCommand *touchEntry);
 extern const char gQueueUnknownNameText[];
 extern const char gQueueOrzName[];
 
@@ -445,11 +450,11 @@ void queueGetCommandInfo(BattleActor *commandUnit, int commandId, RoboCommandInf
     }
     sumCost = 0;
     for (queueIndex = 0; queueIndex < commandUnit->commandCount; queueIndex++) {
-        sumCost += roboModeRollWait(
-            commandUnit, roboParamTouchEntry(queueGetTechNumber(commandUnit, commandUnit->commands[queueIndex])));
+        sumCost += roboTechEnCost(
+            commandUnit, roboTechGet(queueGetTechNumber(commandUnit, commandUnit->commands[queueIndex])));
     }
     commandDetails->hasTech = 1;
-    commandDetails->cost = roboModeRollWait(commandUnit, roboParamTouchEntry(queueGetTechNumber(commandUnit, commandId)));
+    commandDetails->cost = roboTechEnCost(commandUnit, roboTechGet(queueGetTechNumber(commandUnit, commandId)));
     totalCost = sumCost + commandDetails->cost;
     unitSide = commandUnit->battleUnit;
     unitRecord = unitSide != 0 ? unitSide->stats : 0;
@@ -463,7 +468,7 @@ void queueGetCommandInfo(BattleActor *commandUnit, int commandId, RoboCommandInf
         if (weaponEntryId == 0) {
             return;
         }
-        commandDetails->name = battleTemplateEntryTextGet(weaponEntryId, 0);
+        commandDetails->name = battleWeaponEntryTextGet(weaponEntryId, 0);
         commandDetails->secondText = battleChunkedEntryTextGet(techNumber, 0);
     } else if (queueIsSlotEightCommand(commandUnit->battleKey, commandId) != 0) {
         switch ((u32) commandUnit->battleKey) {

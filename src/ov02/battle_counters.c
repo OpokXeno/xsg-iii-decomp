@@ -1,12 +1,13 @@
 /*
- * OV02 original TU 57: 0x00a96e70..0x00a975d8 (9 functions)
+ * The battle counters: statistics of all battles (battles fought, escapes, uses of each ether, tech attack and special attack,
+ * boosts, charges), kept in gBattleCounters and filled at the end of a battle; they are not part of the save image.
  */
 #include "common.h"
-#include "main/tu060.h"
+#include "main/gameLoopRuntime.h"
 #include "ov02/battle_counters.h"
 #include "ov02/exp_record.h"
 #include "ov02/robo_battle.h"
-#include "ov02/mons_slot.h"
+#include "ov02/battleMapRecord.h"
 #include "ov02/battle_advance.h"
 #include "main/battle_shared.h"
 #include "ov02/robo.h"
@@ -36,7 +37,7 @@ typedef struct BattleIdList {
 
 extern const BattleIdList gBossFormationIds;
 
-/* Counts one battle in mode modeIndex (0: monsters, 1: E.S.), its frames and turns; a battle whose advance block
+/* Counts one battle in mode battleMode (0: character battle, 1: E.S. battle), its frames and turns; a battle whose advance block
  * entry is in gBossFormationIds also counts as a boss battle. */
 void battleCountersAddBattle(s32 battleMode) {
     BattleIdList bossIds;
@@ -65,10 +66,10 @@ void battleCountersAddBattle(s32 battleMode) {
     }
 
     if (battleMode == 0) {
-        frameCount = monsReadyCountGet();
+        frameCount = battleSceneFrameCountGet();
         turnCount = advanceBlockGet()->roundCount + 1;
     } else {
-        frameCount = roboFlagGet();
+        frameCount = roboBattleFrameCountGet();
         turnCount = roboSerialGet();
     }
 
@@ -116,7 +117,7 @@ void battleCountersAddAction(BattleUnit *actorUnit, CombatCommand *command, s32 
     }
 }
 
-/* How many item, slot and action key numbers the owner has a flag for. */
+/* How many ethers, tech attacks and special attacks the owner has learned. */
 s32 counterCountOwnerSlots(s32 owner) {
     s32 itemNumber;
     s32 slotNumber;
@@ -131,7 +132,7 @@ s32 counterCountOwnerSlots(s32 owner) {
     do {
         itemNumber = itemScan;
         itemScan += 1;
-        if (battleItemFlagIsSet(owner, itemNumber) != 0) {
+        if (techAttackIsLearned(owner, itemNumber) != 0) {
             matchingSlotCount = matchingSlotCount + 1;
         }
     } while (itemScan < ITEM_NUMBER_COUNT);
@@ -139,7 +140,7 @@ s32 counterCountOwnerSlots(s32 owner) {
     do {
         slotNumber = slotScan;
         slotScan += 1;
-        if (slotFlagIsSet(owner, slotNumber) != 0) {
+        if (etherIsLearned(owner, slotNumber) != 0) {
             matchingSlotCount = matchingSlotCount + 1;
         }
     } while (slotScan < SLOT_NUMBER_COUNT);
@@ -147,7 +148,7 @@ s32 counterCountOwnerSlots(s32 owner) {
     do {
         actionKeyNumber = actionKeyScan;
         actionKeyScan += 1;
-        if (battleActionKeyIsHeld(owner, actionKeyNumber) != 0) {
+        if (specialAttackIsLearned(owner, actionKeyNumber) != 0) {
             matchingSlotCount = matchingSlotCount + 1;
         }
     } while (actionKeyScan < ACTION_KEY_NUMBER_COUNT);
@@ -205,17 +206,17 @@ void battleCountersCollect(void)
     counterRecord->gold = itemCountGet(10, 0);
     for (id = 1; id < 0x11; id++) {
         for (j = 0; j < ITEM_NUMBER_COUNT; j++) {
-            if (battleItemFlagIsSet(id, j + 1) != 0) {
+            if (techAttackIsLearned(id, j + 1) != 0) {
                 counterRecord->body.artsUses[j] |= BATTLE_COUNTER_OWNED_FLAG;
             }
         }
         for (j = 0; j < SLOT_NUMBER_COUNT; j++) {
-            if (slotFlagIsSet(id, j + 1) != 0) {
+            if (etherIsLearned(id, j + 1) != 0) {
                 counterRecord->body.etherUses[j] |= BATTLE_COUNTER_OWNED_FLAG;
             }
         }
         for (j = 0; j < ACTION_KEY_NUMBER_COUNT; j++) {
-            if (battleActionKeyIsHeld(id, j + 1) != 0) {
+            if (specialAttackIsLearned(id, j + 1) != 0) {
                 counterRecord->body.specialUses[j] |= BATTLE_COUNTER_OWNED_FLAG;
             }
         }

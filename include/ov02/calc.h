@@ -5,7 +5,7 @@
 #include "main/battle_shared.h"
 #include "shared.h"
 #include "ov02/robo.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 
 void battleEntryClearPools(void);
 void calcPara2Org(void);

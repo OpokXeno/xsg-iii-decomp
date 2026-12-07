@@ -135,10 +135,10 @@ static unsigned int gifStateNumPacket;
 #define STATEPACKET_MAX 0x40
 
 /* Scaffold u16 words at 0x004C8390 (no config name): the frame-buffer pages of the render state, in 32-word
- * units (tu119 reads the same words as outlinePage +0x0E, glowSourcePage +0x12 and screenPage +0x16). */
+ * units (filter.c reads the same words as workBase +0x0E, frameBase +0x12 and displayBase +0x16). */
 extern u16 gRenderStateBlock[];
 
-#define GIF_PAGE_OUTLINE gRenderStateBlock[7]
+#define GIF_PAGE_WORK gRenderStateBlock[7]
 #define GIF_PAGE_GLOW_SOURCE gRenderStateBlock[9]
 #define GIF_PAGE_SCREEN gRenderStateBlock[11]
 /* The render state block at gRenderStateBlock, read as the struct (its page slots are the GIF_PAGE_* indices above). */
@@ -248,7 +248,7 @@ void gifStateDrawRing(XglPacket *packet)
     if (gifStatus.ratio == 0.0f) {
         return;
     }
-    if (gifStatus.subWindow[0] == 0) {
+    if (gifStatus.modeParams[0] == 0) {
         trailAlpha = gifStatus.ratio * gifStatus.effectAlpha;
         ringAlpha = 0;
     } else {
@@ -256,9 +256,9 @@ void gifStateDrawRing(XglPacket *packet)
         trailAlpha = 0;
     }
     gifStatus.ratio -= gifStatus.ratioStep;
-    outerRadius = gifStatus.subWindow[1];
-    trailSpan = gifStatus.subWindow[2];
-    innerSpan = gifStatus.subWindow[3];
+    outerRadius = gifStatus.modeParams[1];
+    trailSpan = gifStatus.modeParams[2];
+    innerSpan = gifStatus.modeParams[3];
     if (gifStatus.ratio < 0.0f) {
         gifStatus.ratio = 0.0f;
     }
@@ -491,7 +491,7 @@ void gifStateDrawRadialBlur(XglPacket *packet) {
     fanVertexCount = 1;
     edgePos = 0;
     gifStateSetupContext(packet, gifStatus.effectAlpha * gifStatus.ratio);
-    edgeSpacing = gifStatus.subWindow[0];
+    edgeSpacing = gifStatus.modeParams[0];
     if (edgeSpacing < GIF_BLUR_MIN_STEP) {
         edgeSpacing = GIF_BLUR_MIN_STEP;
     }
@@ -609,7 +609,7 @@ void gifStateDrawCameraQuad(XglPacket *packet)
     xglCurMulRotateZ(camera->travel.rotation.z);
     xglCurMatrixGet(matrix.rows);
     xglMatrixInverse(&matrix, &matrix);
-    xglVectorScale(&blurVector, &gifStatus.mulColor, gifStatus.blur);
+    xglVectorScale(&blurVector, &gifStatus.blurDirection, gifStatus.blur);
     xglVectorMulMat(&blurOffset, matrix.rows, &blurVector);
     shiftX = -blurOffset.x;
     shiftY = blurOffset.y;
@@ -819,8 +819,8 @@ void gifStateDrawFadeQuad(XglPacket *packet)
     cursor[1] = 0;
     cursor[2] = 0;
     cursor[3] = 0;
-    cursor[4] = (gifStateOriginX + gifStatus.subWindow[0] * gifStatus.ratio) * 16.0f - 8.0f;
-    cursor[5] = (gifStateOriginY + gifStatus.subWindow[1] * gifStatus.ratio) * 16.0f - 9.0f;
+    cursor[4] = (gifStateOriginX + gifStatus.modeParams[0] * gifStatus.ratio) * 16.0f - 8.0f;
+    cursor[5] = (gifStateOriginY + gifStatus.modeParams[1] * gifStatus.ratio) * 16.0f - 9.0f;
     cursor[6] = gifStatus.depth;
     cursor[7] = 0;
     cursor += 8;
@@ -829,8 +829,8 @@ void gifStateDrawFadeQuad(XglPacket *packet)
     cursor[1] = 0;
     cursor[2] = 0;
     cursor[3] = 0;
-    cursor[4] = (gifStateOriginX + (GIF_STATE_WIDTH - 1) + gifStatus.subWindow[0] * gifStatus.ratio) * 16.0f - 8.0f;
-    cursor[5] = (gifStateOriginY + gifStatus.subWindow[1] * gifStatus.ratio) * 16.0f - 9.0f;
+    cursor[4] = (gifStateOriginX + (GIF_STATE_WIDTH - 1) + gifStatus.modeParams[0] * gifStatus.ratio) * 16.0f - 8.0f;
+    cursor[5] = (gifStateOriginY + gifStatus.modeParams[1] * gifStatus.ratio) * 16.0f - 9.0f;
     cursor[6] = gifStatus.depth;
     cursor[7] = 0;
     cursor += 8;
@@ -839,8 +839,8 @@ void gifStateDrawFadeQuad(XglPacket *packet)
     cursor[1] = (GIF_STATE_HEIGHT - 1) << 4;
     cursor[2] = 0;
     cursor[3] = 0;
-    cursor[4] = (gifStateOriginX + gifStatus.subWindow[2] * gifStatus.ratio) * 16.0f - 8.0f;
-    cursor[5] = (gifStateOriginY + (GIF_STATE_HEIGHT - 1) + gifStatus.subWindow[3] * gifStatus.ratio) * 16.0f - 9.0f;
+    cursor[4] = (gifStateOriginX + gifStatus.modeParams[2] * gifStatus.ratio) * 16.0f - 8.0f;
+    cursor[5] = (gifStateOriginY + (GIF_STATE_HEIGHT - 1) + gifStatus.modeParams[3] * gifStatus.ratio) * 16.0f - 9.0f;
     cursor[6] = gifStatus.depth;
     cursor[7] = 0;
     cursor += 8;
@@ -849,8 +849,8 @@ void gifStateDrawFadeQuad(XglPacket *packet)
     cursor[1] = (GIF_STATE_HEIGHT - 1) << 4;
     cursor[2] = 0;
     cursor[3] = 0;
-    cursor[4] = (gifStateOriginX + (GIF_STATE_WIDTH - 1) + gifStatus.subWindow[2] * gifStatus.ratio) * 16.0f - 8.0f;
-    cursor[5] = (gifStateOriginY + (GIF_STATE_HEIGHT - 1) + gifStatus.subWindow[3] * gifStatus.ratio) * 16.0f - 9.0f;
+    cursor[4] = (gifStateOriginX + (GIF_STATE_WIDTH - 1) + gifStatus.modeParams[2] * gifStatus.ratio) * 16.0f - 8.0f;
+    cursor[5] = (gifStateOriginY + (GIF_STATE_HEIGHT - 1) + gifStatus.modeParams[3] * gifStatus.ratio) * 16.0f - 9.0f;
     cursor[6] = gifStatus.depth;
     cursor[7] = 0;
     vertexCount++;
@@ -866,6 +866,7 @@ void gifStateDrawFadeQuad(XglPacket *packet)
     gifStatus.ratio -= gifStatus.ratioStep;
 }
 
+/* Draw routine of effect mode 5 (the last entry of gifStateEffectDraws): draws nothing. */
 void gifStateDrawNone(XglPacket *packet) {
 }
 
@@ -875,6 +876,7 @@ extern int gifStateEchoPattern;
 extern int gifStateEchoAlphaBase;
 extern int gifStateEchoPassCount;
 
+/* Restores the echo timings to their defaults: pattern 0, alpha base 90, pass count 6. */
 void gifStateResetTimings(void)
 {
     gifStateEchoAlphaBase = 90;
@@ -882,6 +884,7 @@ void gifStateResetTimings(void)
     gifStateEchoPattern = 0;
 }
 
+/* Sets the echo pattern and alpha base; a pass count of zero or less becomes 1. */
 void gifStateSetTimings(int echoPattern, int echoAlphaBase, int echoPassCount)
 {
     gifStateEchoPattern = echoPattern;
@@ -904,7 +907,7 @@ void gifStateDrawQuad(XglPacket *packet, unsigned int width, unsigned int height
     gifStateAddReg(GS_CLAMP_1, GS_SET_CLAMP(2, 2, 100, width + 99, 100, height + 99));
     gifStateAddReg(GS_ALPHA_1, GIF_BLEND_FIXED_ALPHA(alpha));
     gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_GLOW_SOURCE));
-    gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_OUTLINE));
+    gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_WORK));
     gifStateAddReg(GS_RGBAQ, GIF_RGBAQ_NEUTRAL);
     gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 1, 0, 1, 0, 0));
     gifStateAddReg(GS_UV, GS_SET_UV(offsetX * 16 + 1600, offsetY * 16 + 1600));
@@ -926,7 +929,7 @@ void gifStateDrawPageQuadInset(XglPacket *packet, unsigned int width, unsigned i
     gifStateAddReg(GS_CLAMP_1, GS_SET_CLAMP(2, 2, 100, width + 100, 100, height + 100));
     gifStateAddReg(GS_ALPHA_1, GIF_BLEND_FIXED_ALPHA(alpha));
     gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_GLOW_SOURCE));
-    gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_OUTLINE));
+    gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_WORK));
     gifStateAddReg(GS_RGBAQ, GIF_RGBAQ_NEUTRAL);
     gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 1, 0, 1, 0, 0));
     gifStateAddReg(GS_UV, GS_SET_UV(offsetX * 16 + 1600, offsetY * 16 + 1600));
@@ -947,7 +950,7 @@ void gifStateRestorePageBorder(XglPacket *packet, int width, int height)
     gifStateAddReg(GS_TEXFLUSH, 0);
     gifStateAddReg(GS_CLAMP_1, GS_SET_CLAMP(2, 2, 0, GIF_QUARTER_WIDTH, 0, GIF_QUARTER_HEIGHT));
     gifStateAddReg(GS_ALPHA_1, GIF_BLEND_FIXED_ALPHA(0x80));
-    gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_OUTLINE));
+    gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_WORK));
     gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_GLOW_SOURCE));
     gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 0, 0, 0, 0, 0, 0, 0));
     gifStateAddReg(GS_RGBAQ, GIF_RGBAQ_BLACK);
@@ -1001,7 +1004,7 @@ void gifStateDrawEchoBlur(XglPacket *packet)
     gifStateAddReg(GS_ALPHA_1, GIF_BLEND_FIXED_ALPHA(0x80));
     gifStateAddReg(GS_TEX1_1, GS_SET_TEX1(0, 0, 0, 0, 0, 0, 0));
     gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_SCREEN));
-    gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_OUTLINE));
+    gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_WORK));
     gifStateAddReg(GS_RGBAQ, GIF_RGBAQ_NEUTRAL);
     gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 1, 0, 1, 0, 0));
     for (stripOrPass = 0; stripOrPass < GIF_STATE_WIDTH; stripOrPass += 64) {
@@ -1023,14 +1026,14 @@ void gifStateDrawEchoBlur(XglPacket *packet)
     gifStateAddReg(GS_TEXFLUSH, 0);
     gifStateAddReg(GS_ALPHA_1, GIF_BLEND_FIXED_ALPHA(0x80));
     gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_GLOW_SOURCE));
-    gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_OUTLINE));
+    gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_WORK));
     gifStateAddReg(GS_RGBAQ, GIF_RGBAQ_NEUTRAL);
     gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 0, 0, 1, 0, 0));
     gifStateAddReg(GS_UV, GS_SET_UV(camera->screen.window.vector.x * 16.0f, camera->screen.window.vector.y * 16.0f));
     gifStateAddReg(GS_XYZF2, GS_SET_XYZ(GIF_X(0), GIF_Y(0), 0));
     gifStateAddReg(GS_UV, GS_SET_UV(camera->screen.window.vector.z * 16.0f, camera->screen.window.vector.w * 16.0f));
     gifStateAddReg(GS_XYZF2, GS_SET_XYZ(GIF_X(fullWidth), GIF_Y(fullHeight), 0));
-    gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_OUTLINE));
+    gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_WORK));
     gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_GLOW_SOURCE));
     gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 0, 0, 0, 0, 0, 0, 0));
     gifStateAddReg(GS_RGBAQ, GIF_RGBAQ_BLACK);
@@ -1054,7 +1057,7 @@ void gifStateDrawEchoBlur(XglPacket *packet)
     gifStateReset();
     gifStateAddReg(GS_ALPHA_1, GIF_BLEND_FIXED_ALPHA(40 / gifStateEchoDarkenDivisor));
     gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_GLOW_SOURCE));
-    gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_OUTLINE));
+    gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_WORK));
     gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 0, 0, 0, 0, 0, 0, 0));
     gifStateAddReg(GS_RGBAQ, GIF_RGBAQ_BLACK);
     gifStateAddReg(GS_XYZF2, GS_SET_XYZ(GIF_X(0), GIF_Y(0), 0));
@@ -1243,9 +1246,9 @@ void gifStateDrawEchoBlur(XglPacket *packet)
 }
 
 /*
- * Five GIF direct packets: the screen is copied into the outline page, a black quad is drawn at the far depth
- * and a white quad at depth = ratio * 0xFFFFFF, the outline page is blended back onto the screen, and the last
- * packet restores the screen frame.
+ * A depth of field (not a fade), in five GIF direct packets: the screen is copied into the work page at half size, a
+ * black quad is drawn at the far depth and a white quad at depth = ratio * 0xFFFFFF, the work page is blended back onto
+ * the screen where the alpha MSB is still 0, and the last packet restores the screen frame.
  */
 void gifStateDrawDepthFade(XglPacket *packet, float ratio) {
     u32 depth = ratio * 16777215.0f;
@@ -1260,7 +1263,7 @@ void gifStateDrawDepthFade(XglPacket *packet, float ratio) {
     gifStateAddReg(GS_TEST_1, GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 1));
     gifStateAddReg(GS_ALPHA_1, GIF_BLEND_FIXED_ALPHA(0x80));
     gifStateAddReg(GS_TEX1_1, GS_SET_TEX1(0, 0, 1, 1, 0, 0, 0));
-    gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_OUTLINE));
+    gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_WORK));
     gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_SCREEN));
     gifStateAddReg(GS_RGBAQ, GIF_RGBAQ_NEUTRAL);
     gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 0, 0, 1, 0, 0));
@@ -1309,7 +1312,7 @@ void gifStateDrawDepthFade(XglPacket *packet, float ratio) {
     gifStateAddReg(GS_ALPHA_1, GS_SET_ALPHA(0, 1, 2, 1, 0x80));
     gifStateAddReg(GS_TEX1_1, GS_SET_TEX1(0, 0, 1, 1, 0, 0, 0));
     gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_SCREEN));
-    gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_OUTLINE));
+    gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_WORK));
     gifStateAddReg(GS_RGBAQ, GIF_RGBAQ_NEUTRAL);
     gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 1, 0, 1, 0, 0));
     gifStateAddReg(GS_UV, GS_SET_UV(0, 0));
@@ -1328,7 +1331,7 @@ void gifStateDrawDepthFade(XglPacket *packet, float ratio) {
 }
 
 /*
- * Glow copy in passCount passes: pass p shrinks the glow source into the outline page at 1/(p + 2) of the
+ * Glow copy in passCount passes: pass p shrinks the glow source into the work page at 1/(p + 2) of the
  * state size and copies it back, then one blended copy at depth = ratio * 0xFFFFFF closes the sequence.
  */
 void gifStateDrawGlowPasses(XglPacket *packet, int passCount, float ratio) {
@@ -1362,7 +1365,7 @@ void gifStateDrawGlowPasses(XglPacket *packet, int passCount, float ratio) {
         sceVif1PkOpenDirectHLCode(packet, 0);
         gifStateReset();
         gifStateAddReg(GS_TEXFLUSH, 0);
-        gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_OUTLINE));
+        gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_WORK));
         gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_GLOW_SOURCE));
         gifStateAddReg(GS_RGBAQ, GIF_RGBAQ_NEUTRAL);
         gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 0, 0, 1, 0, 0));
@@ -1378,7 +1381,7 @@ void gifStateDrawGlowPasses(XglPacket *packet, int passCount, float ratio) {
         gifStateReset();
         gifStateAddReg(GS_TEXFLUSH, 0);
         gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_GLOW_SOURCE));
-        gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_OUTLINE));
+        gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_WORK));
         gifStateAddReg(GS_RGBAQ, GIF_RGBAQ_NEUTRAL);
         gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 0, 0, 1, 0, 0));
         gifStateAddReg(GS_UV, GS_SET_UV(0, 0));
@@ -1448,7 +1451,7 @@ void gifStateDrawCustomEchoBlur(XglPacket *packet, int echoPattern, int echoAlph
     sceVif1PkOpenDirectHLCode(packet, 0);
     gifStateReset();
     gifStateAddReg(GS_ALPHA_1, GIF_BLEND_FIXED_ALPHA(40 / gifStateEchoDarkenDivisor));
-    gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_OUTLINE));
+    gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_WORK));
     gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_GLOW_SOURCE));
     gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 0, 0, 0, 0, 0, 0, 0));
     gifStateAddReg(GS_RGBAQ, GIF_RGBAQ_BLACK);
@@ -1486,7 +1489,7 @@ void gifStateDrawCustomEchoBlur(XglPacket *packet, int echoPattern, int echoAlph
             gifStateAddReg(GS_TEXFLUSH, 0);
             gifStateAddReg(GS_ALPHA_1, GIF_BLEND_FIXED_ALPHA(0x80));
             gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_GLOW_SOURCE));
-            gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_OUTLINE));
+            gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_WORK));
             gifStateAddReg(GS_RGBAQ, GIF_RGBAQ_NEUTRAL);
             gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 0, 0, 1, 0, 0));
             gifStateAddReg(GS_UV, GS_SET_UV(0, 0));
@@ -1518,7 +1521,7 @@ void gifStateDrawCustomEchoBlur(XglPacket *packet, int echoPattern, int echoAlph
             gifStateAddReg(GS_TEXFLUSH, 0);
             gifStateAddReg(GS_ALPHA_1, GIF_BLEND_FIXED_ALPHA(0x80));
             gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_GLOW_SOURCE));
-            gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_OUTLINE));
+            gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_WORK));
             gifStateAddReg(GS_RGBAQ, GIF_RGBAQ_NEUTRAL);
             gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 0, 0, 1, 0, 0));
             gifStateAddReg(GS_UV, GS_SET_UV(0, 0));
@@ -1550,7 +1553,7 @@ void gifStateDrawCustomEchoBlur(XglPacket *packet, int echoPattern, int echoAlph
             gifStateAddReg(GS_TEXFLUSH, 0);
             gifStateAddReg(GS_ALPHA_1, GIF_BLEND_FIXED_ALPHA(0x80));
             gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_GLOW_SOURCE));
-            gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_OUTLINE));
+            gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_WORK));
             gifStateAddReg(GS_RGBAQ, GIF_RGBAQ_NEUTRAL);
             gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 0, 0, 1, 0, 0));
             gifStateAddReg(GS_UV, GS_SET_UV(0, 0));
@@ -1582,7 +1585,7 @@ void gifStateDrawCustomEchoBlur(XglPacket *packet, int echoPattern, int echoAlph
             gifStateAddReg(GS_TEXFLUSH, 0);
             gifStateAddReg(GS_ALPHA_1, GIF_BLEND_FIXED_ALPHA(0x80));
             gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_GLOW_SOURCE));
-            gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_OUTLINE));
+            gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_WORK));
             gifStateAddReg(GS_RGBAQ, GIF_RGBAQ_NEUTRAL);
             gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 0, 0, 1, 0, 0));
             gifStateAddReg(GS_UV, GS_SET_UV(0, 0));
@@ -1604,7 +1607,7 @@ void gifStateDrawCustomEchoBlur(XglPacket *packet, int echoPattern, int echoAlph
     gifStateAddReg(GS_CLAMP_1, GS_SET_CLAMP(2, 2, 0, GIF_QUARTER_WIDTH, 0, GIF_QUARTER_HEIGHT));
     gifStateAddReg(GS_ALPHA_1, GIF_BLEND_FIXED_ALPHA(0x80));
     gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_SCREEN));
-    gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_OUTLINE));
+    gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_WORK));
     gifStateAddReg(GS_RGBAQ, GIF_RGBAQ_NEUTRAL);
     gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 1, 0, 1, 0, 0));
     gifStateAddReg(GS_UV, GS_SET_UV(0, 0));
@@ -1677,7 +1680,8 @@ void gifStateDrawOffsetCopies(XglPacket *packet, f32 *offsetPerCopy, int maxCopy
 
 /*
  * Keeps the camera travel position as the previous one (gifStateCameraPrevPosition), rebuilds the camera rotation and its
- * inverse, then draws two packets: an outline-page copy (texture gRenderStateBlock[12]) and an alpha pass with gifStateTravelAlpha.
+ * inverse, then draws two packets: a work-page copy (texture gRenderStateBlock[12], the previous picture) and an alpha pass
+ * with gifStateTravelAlpha. A motion blur from camera travel.
  */
 void gifStateDrawCameraTravelBlur(XglPacket *packet) {
     extern XglCamera *xglStudioSelectGetActiveCamera(int studio_index);
@@ -1723,7 +1727,7 @@ void gifStateDrawCameraTravelBlur(XglPacket *packet) {
     gifStateAddReg(GS_TEST_1, GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 1));
     gifStateAddReg(GS_ALPHA_1, GIF_BLEND_FIXED_ALPHA(0x80));
     gifStateAddReg(GS_TEX1_1, GS_SET_TEX1(0, 0, 1, 1, 0, 0, 0));
-    gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_OUTLINE));
+    gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_WORK));
     gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(gRenderStateBlock[12]));
     gifStateAddReg(GS_RGBAQ, GIF_RGBAQ_NEUTRAL);
     gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 0, 0, 1, 0, 0));
@@ -1740,7 +1744,7 @@ void gifStateDrawCameraTravelBlur(XglPacket *packet) {
     gifStateAddReg(GS_TEXFLUSH, 0);
     gifStateAddReg(GS_ALPHA_1, GS_SET_ALPHA(0, 1, 2, 1, gifStateTravelAlpha));
     gifStateAddReg(GS_FRAME_1, GIF_PAGE_FRAME(GIF_PAGE_SCREEN));
-    gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_OUTLINE));
+    gifStateAddReg(GS_TEX0_1, GIF_PAGE_TEX0(GIF_PAGE_WORK));
     gifStateAddReg(GS_RGBAQ, GIF_RGBAQ_NEUTRAL);
     gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 1, 0, 1, 0, 0));
     gifStateAddReg(GS_UV, GS_SET_UV(0, 0));
@@ -1824,21 +1828,22 @@ void gifStateSetZBufFormat(void) {
 
 extern int gifStateGlowHold;
 
+/* Sets gifStateGlowHold: the next gifStateUpdateGlowCallback skips arming the echo blur and clears the hold. */
 void gifStateEnableFlag(void) {
     gifStateGlowHold = 1;
 }
 
 /*
- * Per-frame glow hook: with a glow pending and gifStateGlowHold clear it arms gifStateDrawEchoBlur as callback 0;
+ * Per-frame glow hook: with a glow pending and gifStateGlowHold clear it arms gifStateDrawEchoBlur as fade callback 0;
  * otherwise it clears final packet callback 2, draws the display page frame and clears gifStateGlowHold.
  */
 void gifStateUpdateGlowCallback(void) {
     XglPacket *packet;
     extern int pxyGlowPendingGet(void);
-    extern XglRenderFadeCallback D_004C83B4[7];
+    extern XglRenderFadeCallback gRenderFadeCallbacks[7];
 
     if (pxyGlowPendingGet() != 0 && gifStateGlowHold == 0) {
-        D_004C83B4[0] = gifStateDrawEchoBlur;
+        gRenderFadeCallbacks[0] = gifStateDrawEchoBlur;
         return;
     }
     packet = xglPacketGetCurrent();
@@ -1900,9 +1905,9 @@ int gifStateEchoPattern = 0;
 int gifStateEchoAlphaBase = 90;
 int gifStateEchoPassCount = 6;
 int gifStateEchoOffsetStep = 1;
-int D_00550D0C = 0;                     /* no reader */
+int gifStateEchoUnreadWord = 0;                     /* no reader */
 int gifStateEchoPassOffsetStep = 1;
 f32 gifStateTravelScale = 20.0f;
-int D_00550D18 = 16;                    /* no reader */
+int gifStateTravelUnreadWord = 16;                    /* no reader */
 int gifStateTravelAlpha = 42;
-int D_00550D20 = 0x319;                 /* no reader */
+int gFontDebugPrefixValue = 0x319;                 /* no reader */

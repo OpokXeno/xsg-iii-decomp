@@ -2,19 +2,22 @@
 
 #include "shared.h"
 #include "main/assert_fail.h"
-#include "main/tu007.h"
+#include "main/xgl_pad.h"
 #include "main/xenoActor.h"
 #include "main/xgl_2.h"
 
-int runWithStateBlockOnce(int mode);
+int battleResultRunOnce(int mode);
 
-void blendModeClear(void) {
-    runWithStateBlockOnce(0);
+/* Runs the result screen (battleResultRunOnce) with option 0. It touches no blend state; nothing calls it. */
+void resultScreenRunDefault(void) {
+    battleResultRunOnce(0);
 }
 
+/* Empty start hook (the BRAVE STORY launcher row uses the stop one); nothing calls it. */
 void blendNoopStart(void) {
 }
 
+/* Empty function: the action of the BRAVE STORY row of the debug launcher. */
 void blendNoopStop(void) {
 }
 
@@ -32,7 +35,7 @@ typedef struct BlendTestPathTable {
 } BlendTestPathTable;
 
 extern const char gTestSourceFileName[];
-extern const BlendTestPathTable D_00539F48;
+extern const BlendTestPathTable gBlendTestPathTable;
 extern PadRecord PadData[2];
 XenoActor *XenoActorAlloc(void);
 int XenoActorRebuildBuffers(XenoActor *actor);
@@ -42,8 +45,8 @@ void XenoActorPoolInitDefault(void);
 void XenoActorReleaseAll(void);
 void XenoActorSetHoldFlag(void);
 void XenoActorClearHoldFlag(void);
-void XenoActorEnableChannel(XenoActor *actor);
-void XenoActorSetChannelValue(XenoActor *actor, float value);
+void XenoActorRequestLocalBlend(XenoActor *actor);
+void XenoActorSetBlendFrames(XenoActor *actor, float value);
 void XenoActorSetMode(XenoActor *actor, u32 mode);
 void xglStudioReset(void);
 void xglStudioMainCameraInit(void);
@@ -55,10 +58,10 @@ void xglSleep(void);
 u32 xglSRand(void);
 void setCurrentStudio(int studio);
 void studioCameraAt(XglCamera **camera, int index);
-void pxySetHeaderScanEnabled(int enabled);
+void pxySetFieldMode(int enabled);
 int testLoadFile(int *loadAddr, const char *path);
 
-const BlendTestPathTable D_00539F48 = {
+const BlendTestPathTable gBlendTestPathTable = {
     {
         { gTestSourceFileName + 0x10, gTestSourceFileName + 0x38, gTestSourceFileName + 0x60, gTestSourceFileName + 0x88 },
         { gTestSourceFileName + 0xB8, gTestSourceFileName + 0xE8, gTestSourceFileName + 0x118, gTestSourceFileName + 0x88 },
@@ -76,7 +79,7 @@ void blendTestMain(void) {
     int holdMode;
 
     loadCursor = 0xE00000;
-    actorPathTable = D_00539F48;
+    actorPathTable = gBlendTestPathTable;
     holdMode = 0;
     XenoActorPoolInitDefault();
     xglStudioReset();
@@ -124,7 +127,7 @@ void blendTestMain(void) {
     if ((PadData[0].heldAndPressed & (PAD_SELECT | (PAD_START << 16))) != (PAD_SELECT | (PAD_START << 16))) {
         do {
             studioCameraAt(&camera, 0);
-            pxySetHeaderScanEnabled(1);
+            pxySetFieldMode(1);
             if (PadData[0].held & 0x8000) {
                 xglCameraSetWindow(xglStudioSelectGetActiveCamera(0), 0, 0, 512, 448);
             } else {
@@ -132,14 +135,14 @@ void blendTestMain(void) {
             }
             if (PadData[0].repeated & 0x10) {
                 OffsetTable *xapModeTable = actors[0]->rsrc[XAct_Rsrc_XAP];
-                XenoActorSetChannelValue(actors[0], 10.0f);
-                XenoActorEnableChannel(actors[0]);
+                XenoActorSetBlendFrames(actors[0], 10.0f);
+                XenoActorRequestLocalBlend(actors[0]);
                 XenoActorSetMode(actors[0], xglSRand() % xapModeTable->count);
             }
             if (PadData[0].repeated & 0x40) {
                 OffsetTable *xapModeTable = actors[1]->rsrc[XAct_Rsrc_XAP];
-                XenoActorSetChannelValue(actors[1], 20.0f);
-                XenoActorEnableChannel(actors[1]);
+                XenoActorSetBlendFrames(actors[1], 20.0f);
+                XenoActorRequestLocalBlend(actors[1]);
                 XenoActorSetMode(actors[1], xglSRand() % xapModeTable->count);
             }
             if (PadData[0].pressed & 0x1000) {

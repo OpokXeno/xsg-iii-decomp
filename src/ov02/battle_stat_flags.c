@@ -1,19 +1,18 @@
 /*
  * Battle unit stat flags: the status bits of a unit in two rows (set, reset, turn countdown, end-of-turn
- * drains and the stat delta of the untargetable units). Battle overlay, original 0x00a93ea0..0x00a947e8.
+ * drains and the auto-revive of the defeated units). Battle overlay, original 0x00a93ea0..0x00a947e8.
  */
 #include "common.h"
 #include "ov02/unit_cmd.h"
 #include "ov02/battle_stat_flags.h"
-#include "ov02/mons_slot.h"
+#include "ov02/battleMapRecord.h"
 #include "ov02/calc_hit.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 #include "ov02/robo.h"
 #include "ov02/boost_gauge.h"
 #include "ov02/battle_action_state.h"
 #include "ov02/battle_sef.h"
 #include "ov02/battle_data_records.h"
-#include "ov02/unit_tbl.h"
 
 /* The stat codes start at STAT_CODE_BASE; statNumber is the index from it. */
 #define STAT_CODE_BASE 0x7A
@@ -208,7 +207,7 @@ void unitRollRandomStat(BattleUnit *battleUnit)
     }
 }
 
-/* While bit 0x4000 of row 0 is set, takes 40% of the maximum HP. */
+/* While bit 0x4000 of row 0 is set, takes 40% of the maximum HP. No code calls it. */
 void battleUnitApplyFlagDamage(BattleUnit *battleUnit) {
     s32 damage;
 
@@ -281,36 +280,37 @@ void unitTurnEndDrains(BattleUnit *battleUnit, CombatTarget *attackTarget)
     }
 }
 
-/* Applies the stat delta of the untargetable units (row 1 bits 2 and 1), then resets those bits. */
-void battleUnitsApplyStatDelta(void)
+/* Auto-revive: every defeated (untargetable) unit with status 2 of row 1 comes back with its full maximum HP and every one
+ * with status 1 with half of it; the status is cleared, the untargetable flag removed and the healing is shown. */
+void battleUnitsAutoRevive(void)
 {
     BattleUnit **battleUnitPtrs;
-    BattleUnit *affectedUnit;
+    BattleUnit *revivedUnit;
     int battleUnitTotal;
     int i;
-    int statDelta;
+    int negativeHeal;
 
     battleUnitTotal = unitTblGet(2, &battleUnitPtrs);
     for (i = 0; i < battleUnitTotal; i++) {
-        statDelta = 0;
-        affectedUnit = battleUnitPtrs[i];
-        if (affectedUnit == 0) {
+        negativeHeal = 0;
+        revivedUnit = battleUnitPtrs[i];
+        if (revivedUnit == 0) {
             continue;
         }
-        if (affectedUnit->targetingFlags & BATTLE_UNIT_UNTARGETABLE) {
-            if (calcStatGet(affectedUnit, 1, 2) != 0) {
-                statDelta = -affectedUnit->stats->maxHp;
-                calcStatReset(affectedUnit, 1, 2);
-            } else if (calcStatGet(affectedUnit, 1, 1) != 0) {
-                statDelta = affectedUnit->stats->maxHp / 2;
-                statDelta = -statDelta;
-                calcStatReset(affectedUnit, 1, 1);
+        if (revivedUnit->targetingFlags & BATTLE_UNIT_UNTARGETABLE) {
+            if (calcStatGet(revivedUnit, 1, 2) != 0) {
+                negativeHeal = -revivedUnit->stats->maxHp;
+                calcStatReset(revivedUnit, 1, 2);
+            } else if (calcStatGet(revivedUnit, 1, 1) != 0) {
+                negativeHeal = revivedUnit->stats->maxHp / 2;
+                negativeHeal = -negativeHeal;
+                calcStatReset(revivedUnit, 1, 1);
             }
         }
-        if (statDelta != 0) {
-            affectedUnit->targetingFlags = (affectedUnit->targetingFlags & ~BATTLE_UNIT_UNTARGETABLE) | BATTLE_UNIT_COMMAND_ACTIVE;
-            calcHp(affectedUnit, -statDelta);
-            unitShowTurnDamage(affectedUnit, statDelta, 3);
+        if (negativeHeal != 0) {
+            revivedUnit->targetingFlags = (revivedUnit->targetingFlags & ~BATTLE_UNIT_UNTARGETABLE) | BATTLE_UNIT_COMMAND_ACTIVE;
+            calcHp(revivedUnit, -negativeHeal);
+            unitShowTurnDamage(revivedUnit, negativeHeal, 3);
         }
     }
 }

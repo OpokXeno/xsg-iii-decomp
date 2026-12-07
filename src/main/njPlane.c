@@ -11,7 +11,7 @@ typedef signed char s8;
 #include "main/xgl_render.h"
 #include "main/xgl_direct_queue.h"
 #include "gs.h"
-#include "main/tu162.h"
+#include "main/fontQueue.h"
 
 extern XglDirectQueueEntry *xglDirectQueueBuffer;
 extern XglRenderStateBlock gRenderStateBlock;
@@ -32,9 +32,9 @@ typedef struct NjPlane {
     f32 offset_y;           /* 0x04 */
     f32 tint[3];            /* 0x08, passed as a vector to njPlaneTintVectorSet */
     f32 level;              /* 0x14, clamped to 0..127 */
-    f32 origin_x;           /* 0x18 */
-    f32 origin_y;           /* 0x1C */
-    s32 color;              /* 0x20 */
+    f32 width;              /* 0x18 size in pixels (mode bit 0x2 copies it from the glyph cell) */
+    f32 height;             /* 0x1C */
+    s32 depth;              /* 0x20 GS Z value of the plane (also the font colour index) */
     s32 modeBits;           /* 0x24 */
     s32 bounds[4];          /* 0x28..0x37 */
     u8 unk_38[8];
@@ -47,7 +47,7 @@ typedef struct NjPlaneBuffer {
     u8 planeMatrix[0x40];    /* offset 0x80 */
 } NjPlaneBuffer;
 
-/* Plane mode bits (NjPlane.mode). */
+/* Plane mode bits (NjPlane.modeBits). */
 #define NJ_PLANE_MODE_CELL_SIZE 0x2
 #define NJ_PLANE_MODE_FLIP_X 0x4
 #define NJ_PLANE_MODE_FLIP_Y 0x8
@@ -66,12 +66,14 @@ const char gNjPlaneSourceFileName[16] = "njPlane.euc.c";
 s32 assertFailedWithFormat();
 s32 xglMatrixUnit(void *planeMatrix);
 void njPlaneSetOffset(NjPlane *plane, f32 x, f32 y);
-void njPlaneSetColor(NjPlane *plane, s32 color);
-void njPlaneSetOrigin(NjPlane *plane, f32 x, f32 y);
+void njPlaneSetColor(NjPlane *plane, s32 depth);
+void njPlaneSetSize(NjPlane *plane, f32 width, f32 height);
 void njPlaneSetTint(NjPlane *plane, f32 r, f32 g, f32 b);
 void njPlaneSetLevel(NjPlane *plane, f32 level);
 void njPlaneSetMode(NjPlane *plane, s32 mode);
 
+/* Initialises a plane: offset (0, 0), depth 0xFFFF00, size (0, 0), tint 128, level 128, mode 0, then
+ * xglMatrixUnit on the sub-record at offset 0x80 (plane + 1). */
 void njPlaneInit(NjPlane *plane) {
     if (plane == 0) {
         /* JP: >> Init 板ポリデータがありません
@@ -80,13 +82,14 @@ void njPlaneInit(NjPlane *plane) {
     }
     njPlaneSetOffset(plane, 0.0f, 0.0f);
     njPlaneSetColor(plane, 0xFFFF00);
-    njPlaneSetOrigin(plane, 0.0f, 0.0f);
+    njPlaneSetSize(plane, 0.0f, 0.0f);
     njPlaneSetTint(plane, 128.0f, 128.0f, 128.0f);
     njPlaneSetLevel(plane, 128.0f);
     njPlaneSetMode(plane, 0);
     xglMatrixUnit(plane + 1);
 }
 
+/* Stores the plane offset (x, y); asserts the plane pointer is not null (message SetPos). */
 void njPlaneSetOffset(NjPlane *plane, f32 x, f32 y) {
     if (plane == 0) {
         /* JP: >> SetPos 板ポリデータがありません
@@ -97,23 +100,25 @@ void njPlaneSetOffset(NjPlane *plane, f32 x, f32 y) {
     plane->offset_y = y;
 }
 
-void njPlaneSetColor(NjPlane *plane, s32 color) {
+/* Stores the plane depth (the GS Z value, not a colour); asserts the plane pointer is not null (message SetPos, as in the original). */
+void njPlaneSetColor(NjPlane *plane, s32 depth) {
     if (plane == 0) {
         /* JP: >> SetPos 板ポリデータがありません
          * EN: >> SetPos: no plate polygon data. */
         assertFailedWithFormat(gNjPlaneAssertCondition, gNjPlaneSourceFileName, 0x252, ">> SetPos \310\304\245\335\245\352\245\307\241\274\245\277\244\254\244\242\244\352\244\336\244\273\244\363");
     }
-    plane->color = color;
+    plane->depth = depth;
 }
 
-void njPlaneSetOrigin(NjPlane *plane, f32 x, f32 y) {
+/* Stores the plane size (width, height) in pixels, which NJ_PLANE_MODE_CELL_SIZE replaces by the glyph cell size; asserts the plane (message SetSize). */
+void njPlaneSetSize(NjPlane *plane, f32 width, f32 height) {
     if (plane == 0) {
         /* JP: >> SetSize 板ポリデータがありません
          * EN: >> SetSize: no plate polygon data. */
         assertFailedWithFormat(gNjPlaneAssertCondition, gNjPlaneSourceFileName, 0x261, ">> SetSize \310\304\245\335\245\352\245\307\241\274\245\277\244\254\244\242\244\352\244\336\244\273\244\363");
     }
-    plane->origin_x = x;
-    plane->origin_y = y;
+    plane->width = width;
+    plane->height = height;
 }
 
 extern const char gNjPlaneSetVecAssertMessage[40];
@@ -139,6 +144,7 @@ void njPlaneSetMatrix(NjPlane *plane, const NjMatrix *matrix) {
 
 s32 njPlaneTintVectorSet(f32 *tint, s32 r, s32 g, s32 b);
 
+/* Sets the plane tint (r, g, b) through njPlaneTintVectorSet; asserts the plane (message SetColor). */
 void njPlaneSetTint(NjPlane *plane, f32 r, f32 g, f32 b) {
     if (plane == 0) {
         assertFailedWithFormat(gNjPlaneAssertCondition, gNjPlaneSourceFileName, 0x282, gNjPlaneSetTintAssertMessage);
@@ -169,6 +175,7 @@ void njPlaneSetTintWord(NjPlane *plane, unsigned long long color) {
     njPlaneTintVectorSetRgba(plane->tint, red, green, blue, alpha);
 }
 
+/* Stores the plane level, clamped to 0..127; asserts the plane (message SetAlpha). */
 void njPlaneSetLevel(NjPlane *plane, f32 level) {
     if (plane == 0) {
         /* JP: >> SetAlpha 板ポリデータがありません
@@ -184,6 +191,7 @@ void njPlaneSetLevel(NjPlane *plane, f32 level) {
     plane->level = level;
 }
 
+/* Stores the plane mode bits (NJ_PLANE_MODE_*); asserts the plane (message SetFlag). */
 void njPlaneSetMode(NjPlane *plane, s32 modeBits) {
     if (plane == 0) {
         /* JP: >> SetFlag 板ポリデータがありません
@@ -193,6 +201,7 @@ void njPlaneSetMode(NjPlane *plane, s32 modeBits) {
     plane->modeBits = modeBits;
 }
 
+/* Stores the four texture trim bounds (x, y, width, height) used by NJ_PLANE_MODE_BOUNDS; asserts the plane (message SetTexTrim). */
 void njPlaneSetBounds(NjPlane *plane, s32 boundX, s32 boundY, s32 boundWidth, s32 boundHeight) {
     if (plane == 0) {
         /* JP: >> SetTexTrim 板ポリデータがありません
@@ -246,7 +255,7 @@ typedef struct NjFontCell {
 } NjFontCell;
 
 /* Queues one glyph sprite (assert Disp_2D_Tex): the 20-byte cell record of the glyph in cellGroup gives the rectangle;
- * mode bits flip it (0x4, 0x8), offset it by the plane bounds (0x10) and copy the cell size to the origin (0x2). */
+ * mode bits flip it (0x4, 0x8), offset it by the plane bounds (0x10) and copy the cell size to the plane size (0x2). */
 void njPlaneDrawGlyph(NjPlane *plane, s32 glyph, s32 cellGroup) {
     s32 planeMode;
     s32 screenLeft;
@@ -260,11 +269,11 @@ void njPlaneDrawGlyph(NjPlane *plane, s32 glyph, s32 cellGroup) {
     s32 blue;
     u64 fixedX;
     u64 fixedY;
-    s32 color;
+    s32 depth;
     f32 offsetX;
     f32 offsetY;
-    f32 originX;
-    f32 originY;
+    f32 planeWidth;
+    f32 planeHeight;
     u64 *queueStart;
     u64 *cursor;
     u64 xEnd;
@@ -305,8 +314,8 @@ void njPlaneDrawGlyph(NjPlane *plane, s32 glyph, s32 cellGroup) {
     if (planeMode & NJ_PLANE_MODE_CELL_SIZE) {
         NjFontCell *originCell = (NjFontCell *) (glyph * 20 + (u32) ((NjFontCell **) gNjFontCellGroups)[cellGroup]);
 
-        plane->origin_x = (f32) originCell->width;
-        plane->origin_y = (f32) originCell->height;
+        plane->width = (f32) originCell->width;
+        plane->height = (f32) originCell->height;
     }
     nmlPacketGsInit();
     queueIndex = xglDirectQueueCount;
@@ -343,14 +352,14 @@ void njPlaneDrawGlyph(NjPlane *plane, s32 glyph, s32 cellGroup) {
     fixedX = __fixunssfdi((offsetX + NJ_GS_ORIGIN_X) * 16.0f);
     offsetY = plane->offset_y;
     fixedY = __fixunssfdi((offsetY + NJ_GS_ORIGIN_Y) * 16.0f);
-    color = plane->color;
-    GS_PUT(cursor, 13, (u64) fixedX | ((u64) fixedY << 16) | ((u64) color << 32));
+    depth = plane->depth;
+    GS_PUT(cursor, 13, (u64) fixedX | ((u64) fixedY << 16) | ((u64) depth << 32));
     GS_PUT(cursor, 3, (u64) screenRight | ((u64) screenBottom << 16));
-    originX = plane->origin_x;
-    xEnd = __fixunssfdi((offsetX + originX + NJ_GS_ORIGIN_X) * 16.0f);
-    originY = plane->origin_y;
-    yEnd = __fixunssfdi((offsetY + originY + NJ_GS_ORIGIN_Y) * 16.0f);
-    GS_PUT(cursor, 5, (u64) xEnd | ((u64) yEnd << 16) | ((u64) color << 32));
+    planeWidth = plane->width;
+    xEnd = __fixunssfdi((offsetX + planeWidth + NJ_GS_ORIGIN_X) * 16.0f);
+    planeHeight = plane->height;
+    yEnd = __fixunssfdi((offsetY + planeHeight + NJ_GS_ORIGIN_Y) * 16.0f);
+    GS_PUT(cursor, 5, (u64) xEnd | ((u64) yEnd << 16) | ((u64) depth << 32));
     GS_PUT(cursor, 66, 0x8000000044ULL);
     xglDirectQueueCount = QUEUE_COUNT_AS_LONG + QUEUE_ENTRIES_BETWEEN(queueStart, cursor);
     xglDirectQueueSubmitRef();
@@ -362,7 +371,7 @@ void njPlaneQueueMatrixRows(NjPlane *plane) {
     s32 red;
     s32 green;
     s32 blue;
-    s32 color;
+    s32 depth;
     u64 *queueStart;
     u64 *cursor;
     int queueIndex;
@@ -392,23 +401,23 @@ void njPlaneQueueMatrixRows(NjPlane *plane) {
     {
         u64 fixedX = __fixunssfdi((plane->matrix.rows[0].v[0] + NJ_GS_ORIGIN_X) * 16.0f);
         u64 fixedY = __fixunssfdi((plane->matrix.rows[0].v[1] + NJ_GS_ORIGIN_Y) * 16.0f);
-        color = plane->color;
-        GS_PUT(cursor, 13, fixedX | fixedY << 16 | (u64) color << 32);
+        depth = plane->depth;
+        GS_PUT(cursor, 13, fixedX | fixedY << 16 | (u64) depth << 32);
     }
     {
         u64 fixedX = __fixunssfdi((plane->matrix.rows[1].v[0] + NJ_GS_ORIGIN_X) * 16.0f);
         u64 fixedY = __fixunssfdi((plane->matrix.rows[1].v[1] + NJ_GS_ORIGIN_Y) * 16.0f);
-        GS_PUT(cursor, 13, fixedX | fixedY << 16 | (u64) color << 32);
+        GS_PUT(cursor, 13, fixedX | fixedY << 16 | (u64) depth << 32);
     }
     {
         u64 fixedX = __fixunssfdi((plane->matrix.rows[2].v[0] + NJ_GS_ORIGIN_X) * 16.0f);
         u64 fixedY = __fixunssfdi((plane->matrix.rows[2].v[1] + NJ_GS_ORIGIN_Y) * 16.0f);
-        GS_PUT(cursor, 5, fixedX | fixedY << 16 | (u64) color << 32);
+        GS_PUT(cursor, 5, fixedX | fixedY << 16 | (u64) depth << 32);
     }
     {
         u64 fixedX = __fixunssfdi((plane->matrix.rows[3].v[0] + NJ_GS_ORIGIN_X) * 16.0f);
         u64 fixedY = __fixunssfdi((plane->matrix.rows[3].v[1] + NJ_GS_ORIGIN_Y) * 16.0f);
-        GS_PUT(cursor, 5, fixedX | fixedY << 16 | (u64) color << 32);
+        GS_PUT(cursor, 5, fixedX | fixedY << 16 | (u64) depth << 32);
     }
     GS_PUT(cursor, 66, 0x8000000044ULL);
     xglDirectQueueCount = QUEUE_COUNT_AS_LONG + QUEUE_ENTRIES_BETWEEN(queueStart, cursor);
@@ -425,29 +434,29 @@ typedef struct GsRegisterRecord {
 
 /*
  * Queues one font cell of a plane as a GS quad: the cell's 20-byte record gives the texture rectangle (the
- * mode bits flip it, 0x10 offsets it by the plane bounds, 0x2 copies the size to the origin); the four
+ * mode bits flip it, 0x10 offsets it by the plane bounds, 0x2 copies the cell size to the plane size); the four
  * corners of plane->matrix are converted to GS coordinates (NJ_GS_ORIGIN) and the packet is submitted.
  */
-void njPlaneDrawFontCellQuad(NjPlane *plane, s32 rowIndex, s32 tableIndex) {
+void njPlaneDrawFontCellQuad(NjPlane *plane, s32 rowIndex, s32 cellGroupIndex) {
     s32 uLeft;
     s32 uRight;
     s32 vTop;
     s32 vBottom;
-    GsRegisterRecord *record;
-    GsRegisterRecord *firstRecord;
+    GsRegisterRecord *queueRecord;
+    GsRegisterRecord *firstQueueRecord;
     u64 colour;
     f32 levelValue;
     u64 cornerX;
     u64 cornerY;
-    u64 corner0X;
-    u64 corner1X;
-    u64 corner2X;
-    u64 corner3X;
-    u64 corner0Y;
-    u64 corner1Y;
-    u64 corner2Y;
-    u64 corner3Y;
-    u64 colorWord;
+    u64 vertex0XWord;
+    u64 vertex1XWord;
+    u64 vertex2XWord;
+    u64 vertex3XWord;
+    u64 vertex0YWord;
+    u64 vertex1YWord;
+    u64 vertex2YWord;
+    u64 vertex3YWord;
+    u64 depthWord;
     s32 alpha;
     s32 tintRed;
     s32 tintGreen;
@@ -456,81 +465,81 @@ void njPlaneDrawFontCellQuad(NjPlane *plane, s32 rowIndex, s32 tableIndex) {
     if (plane == 0) {
         assertFailedWithFormat(gNjPlaneAssertCondition, gNjPlaneSourceFileName, 867, gNjPlaneDisp3DAssertMessage);
     }
-    if (plane->modeBits & 0x10) {
-        s32 *cellTable = ((s32 **) gNjFontCellGroups)[tableIndex];
+    if (plane->modeBits & NJ_PLANE_MODE_BOUNDS) {
+        s32 *cellTable = ((s32 **) gNjFontCellGroups)[cellGroupIndex];
         NjFontCell *cell = (NjFontCell *) (rowIndex * 20 + (s32) cellTable);
         uRight = (cell->x + plane->bounds[0] + plane->bounds[2]) * 16;
         vBottom = (cell->y + plane->bounds[1] + plane->bounds[3]) * 16;
         uLeft = (cell->x + plane->bounds[0]) * 16;
         vTop = (cell->y + plane->bounds[1]) * 16;
     } else {
-        s32 *cellTable = ((s32 **) gNjFontCellGroups)[tableIndex];
+        s32 *cellTable = ((s32 **) gNjFontCellGroups)[cellGroupIndex];
         NjFontCell *cell = (NjFontCell *) (rowIndex * 20 + (s32) cellTable);
         uRight = (cell->x + cell->width) * 16;
         vBottom = (cell->y + cell->height) * 16;
         uLeft = cell->x * 16;
         vTop = cell->y * 16;
     }
-    if (plane->modeBits & 4) {
+    if (plane->modeBits & NJ_PLANE_MODE_FLIP_X) {
         s32 swapX = uLeft;
         uLeft = uRight;
         uRight = swapX;
     }
-    if (plane->modeBits & 8) {
+    if (plane->modeBits & NJ_PLANE_MODE_FLIP_Y) {
         s32 swapY = vTop;
         vTop = vBottom;
         vBottom = swapY;
     }
-    if (plane->modeBits & 2) {
-        s32 *cellTable = ((s32 **) gNjFontCellGroups)[tableIndex];
+    if (plane->modeBits & NJ_PLANE_MODE_CELL_SIZE) {
+        s32 *cellTable = ((s32 **) gNjFontCellGroups)[cellGroupIndex];
         NjFontCell *cell = (NjFontCell *) (rowIndex * 20 + (s32) cellTable);
-        plane->origin_x = (f32) cell->width;
-        plane->origin_y = (f32) cell->height;
+        plane->width = (f32) cell->width;
+        plane->height = (f32) cell->height;
     }
     nmlPacketGsInit();
-    firstRecord = record = (GsRegisterRecord *) &xglDirectQueueBuffer[xglDirectQueueCount];
-    if (tableIndex == 0) {
-        s32 *cellTable = ((s32 **) gNjFontCellGroups)[tableIndex];
+    firstQueueRecord = queueRecord = (GsRegisterRecord *) &xglDirectQueueBuffer[xglDirectQueueCount];
+    if (cellGroupIndex == 0) {
+        s32 *cellTable = ((s32 **) gNjFontCellGroups)[cellGroupIndex];
         NjFontCell *cell = (NjFontCell *) (rowIndex * 20 + (s32) cellTable);
-        record->registerValue = 0x2000000001300000ULL | ((u64) ((gFontClutBase[0] << 5) + cell->clutOffset) << 37);
-        record->registerAddress = 0x16;
+        queueRecord->registerValue = 0x2000000001300000ULL | ((u64) ((gFontClutBase[0] << 5) + cell->clutOffset) << 37);
+        queueRecord->registerAddress = 0x16;
     } else {
-        s32 *cellTable = ((s32 **) gNjFontCellGroups)[tableIndex];
+        s32 *cellTable = ((s32 **) gNjFontCellGroups)[cellGroupIndex];
         NjFontCell *cell = (NjFontCell *) (rowIndex * 20 + (s32) cellTable);
-        record->registerValue = (0x20000006A9343800ULL) | ((u64) cell->clutOffset << 37);
-        record->registerAddress = GS_TEX0_1;
+        queueRecord->registerValue = (0x20000006A9343800ULL) | ((u64) cell->clutOffset << 37);
+        queueRecord->registerAddress = GS_TEX0_1;
     }
-    record++;
+    queueRecord++;
     /* kept: the empty do/while (0) is the record boundary that decides the store order (NOTSTRICT without it). */
     do {
     } while (0);
-    record->registerValue = ((u64) 0x1BF << 48) | ((u64) 0x1FF << 16);
-    record->registerAddress = GS_SCISSOR_1;
-    record++;
-    record->registerValue = ((u64) 0x3 << 16) | 0x3;
-    record->registerAddress = GS_TEST_1;
-    record++;
-    record->registerValue = 1;
-    record->registerAddress = 0x46;
-    record++;
-    if (plane->modeBits & 0x20) {
-        record->registerValue = ((u64) 128 << 32) | 0x48;
-        record->registerAddress = GS_ALPHA_1;
+    queueRecord->registerValue = ((u64) 0x1BF << 48) | ((u64) 0x1FF << 16);
+    queueRecord->registerAddress = GS_SCISSOR_1;
+    queueRecord++;
+    queueRecord->registerValue = ((u64) 0x3 << 16) | 0x3;
+    queueRecord->registerAddress = GS_TEST_1;
+    queueRecord++;
+    queueRecord->registerValue = 1;
+    queueRecord->registerAddress = 0x46;
+    queueRecord++;
+    if (plane->modeBits & NJ_PLANE_MODE_ALT_BLEND) {
+        queueRecord->registerValue = ((u64) 128 << 32) | 0x48;
+        queueRecord->registerAddress = GS_ALPHA_1;
     } else {
-        record->registerValue = ((u64) 128 << 32) | 0x44;
-        record->registerAddress = GS_ALPHA_1;
+        queueRecord->registerValue = ((u64) 128 << 32) | 0x44;
+        queueRecord->registerAddress = GS_ALPHA_1;
     }
-    record++;
+    queueRecord++;
     /* kept: the empty do/while (0) is the record boundary that decides the store order (NOTSTRICT without it). */
     do {
     } while (0);
     levelValue = plane->level;
-    record->registerValue = 348;
-    record->registerAddress = GS_PRIM;
-    record++;
-    record->registerValue = 5;
-    record->registerAddress = GS_CLAMP_1;
-    record++;
+    queueRecord->registerValue = 348;
+    queueRecord->registerAddress = GS_PRIM;
+    queueRecord++;
+    queueRecord->registerValue = 5;
+    queueRecord->registerAddress = GS_CLAMP_1;
+    queueRecord++;
     alpha = xglFontScaleAlpha((u32) levelValue & 0xFF) & 0xFF;
     tintRed = (s32) plane->tint[0];
     tintBlue = (s32) plane->tint[2];
@@ -538,54 +547,54 @@ void njPlaneDrawFontCellQuad(NjPlane *plane, s32 rowIndex, s32 tableIndex) {
     colour = ((u64) 1 << 32) | (u64) tintRed;
     colour |= ((u64) tintBlue << 16) | ((u64) tintGreen << 8);
     colour |= (u64) alpha << 24;
-    record->registerValue = colour;
-    record->registerAddress = GS_RGBAQ;
-    record++;
-    record->registerValue = (u64) uLeft | ((u64) vTop << 16);
-    record->registerAddress = GS_UV;
-    record++;
-    corner0X = __fixunssfdi((plane->matrix.rows[0].v[0] + 1792.0f) * 16.0f);
-    corner0Y = __fixunssfdi((plane->matrix.rows[0].v[1] + 1824.0f) * 16.0f);
-    colorWord = (u64) plane->color << 32;
-    corner0X |= corner0Y << 16;
-    corner0X |= colorWord;
-    record->registerValue = corner0X;
-    record->registerAddress = GS_XYZF3;
-    record++;
-    record->registerValue = (u64) uLeft | ((u64) vBottom << 16);
-    record->registerAddress = GS_UV;
-    record++;
-    corner1X = __fixunssfdi((plane->matrix.rows[1].v[0] + 1792.0f) * 16.0f);
-    corner1Y = __fixunssfdi((plane->matrix.rows[1].v[1] + 1824.0f) * 16.0f);
-    corner1X |= corner1Y << 16;
-    corner1X |= colorWord;
-    record->registerValue = corner1X;
-    record->registerAddress = GS_XYZF3;
-    record++;
-    record->registerValue = (u64) uRight | ((u64) vTop << 16);
-    record->registerAddress = GS_UV;
-    record++;
-    corner2X = __fixunssfdi((plane->matrix.rows[2].v[0] + 1792.0f) * 16.0f);
-    corner2Y = __fixunssfdi((plane->matrix.rows[2].v[1] + 1824.0f) * 16.0f);
-    corner2X |= corner2Y << 16;
-    corner2X |= colorWord;
-    record->registerValue = corner2X;
-    record->registerAddress = GS_XYZ2;
-    record++;
-    record->registerValue = (u64) uRight | ((u64) vBottom << 16);
-    record->registerAddress = GS_UV;
-    record++;
-    corner3X = __fixunssfdi((plane->matrix.rows[3].v[0] + 1792.0f) * 16.0f);
-    corner3Y = __fixunssfdi((plane->matrix.rows[3].v[1] + 1824.0f) * 16.0f);
-    corner3X |= corner3Y << 16;
-    corner3X |= colorWord;
-    record->registerValue = corner3X;
-    record->registerAddress = GS_XYZ2;
-    record++;
-    record->registerValue = ((u64) 128 << 32) | 0x44;
-    record->registerAddress = GS_ALPHA_1;
-    record++;
-    xglDirectQueueCount = QUEUE_COUNT_AS_LONG + QUEUE_ENTRIES_BETWEEN(firstRecord, record);
+    queueRecord->registerValue = colour;
+    queueRecord->registerAddress = GS_RGBAQ;
+    queueRecord++;
+    queueRecord->registerValue = (u64) uLeft | ((u64) vTop << 16);
+    queueRecord->registerAddress = GS_UV;
+    queueRecord++;
+    vertex0XWord = __fixunssfdi((plane->matrix.rows[0].v[0] + NJ_GS_ORIGIN_X) * 16.0f);
+    vertex0YWord = __fixunssfdi((plane->matrix.rows[0].v[1] + NJ_GS_ORIGIN_Y) * 16.0f);
+    depthWord = (u64) plane->depth << 32;
+    vertex0XWord |= vertex0YWord << 16;
+    vertex0XWord |= depthWord;
+    queueRecord->registerValue = vertex0XWord;
+    queueRecord->registerAddress = GS_XYZF3;
+    queueRecord++;
+    queueRecord->registerValue = (u64) uLeft | ((u64) vBottom << 16);
+    queueRecord->registerAddress = GS_UV;
+    queueRecord++;
+    vertex1XWord = __fixunssfdi((plane->matrix.rows[1].v[0] + NJ_GS_ORIGIN_X) * 16.0f);
+    vertex1YWord = __fixunssfdi((plane->matrix.rows[1].v[1] + NJ_GS_ORIGIN_Y) * 16.0f);
+    vertex1XWord |= vertex1YWord << 16;
+    vertex1XWord |= depthWord;
+    queueRecord->registerValue = vertex1XWord;
+    queueRecord->registerAddress = GS_XYZF3;
+    queueRecord++;
+    queueRecord->registerValue = (u64) uRight | ((u64) vTop << 16);
+    queueRecord->registerAddress = GS_UV;
+    queueRecord++;
+    vertex2XWord = __fixunssfdi((plane->matrix.rows[2].v[0] + NJ_GS_ORIGIN_X) * 16.0f);
+    vertex2YWord = __fixunssfdi((plane->matrix.rows[2].v[1] + NJ_GS_ORIGIN_Y) * 16.0f);
+    vertex2XWord |= vertex2YWord << 16;
+    vertex2XWord |= depthWord;
+    queueRecord->registerValue = vertex2XWord;
+    queueRecord->registerAddress = GS_XYZ2;
+    queueRecord++;
+    queueRecord->registerValue = (u64) uRight | ((u64) vBottom << 16);
+    queueRecord->registerAddress = GS_UV;
+    queueRecord++;
+    vertex3XWord = __fixunssfdi((plane->matrix.rows[3].v[0] + NJ_GS_ORIGIN_X) * 16.0f);
+    vertex3YWord = __fixunssfdi((plane->matrix.rows[3].v[1] + NJ_GS_ORIGIN_Y) * 16.0f);
+    vertex3XWord |= vertex3YWord << 16;
+    vertex3XWord |= depthWord;
+    queueRecord->registerValue = vertex3XWord;
+    queueRecord->registerAddress = GS_XYZ2;
+    queueRecord++;
+    queueRecord->registerValue = ((u64) 128 << 32) | 0x44;
+    queueRecord->registerAddress = GS_ALPHA_1;
+    queueRecord++;
+    xglDirectQueueCount = QUEUE_COUNT_AS_LONG + QUEUE_ENTRIES_BETWEEN(firstQueueRecord, queueRecord);
     xglDirectQueueSubmitRef();
 }
 
@@ -608,8 +617,8 @@ void njPlaneDrawBoxBlend(NjPlane *plane, s32 inset, u32 colour, u32 blendMode) {
     }
     rect.left = (s32) plane->offset_x * 16 + NJ_FONT_RECT_ORIGIN_X;
     rect.top = (s32) plane->offset_y * 16 + NJ_FONT_RECT_ORIGIN_Y;
-    right = plane->offset_x + plane->origin_x;
-    bottom = plane->offset_y + plane->origin_y;
+    right = plane->offset_x + plane->width;
+    bottom = plane->offset_y + plane->height;
     rect.right = (s32) right * 16 + NJ_FONT_RECT_ORIGIN_X;
     rect.bottom = (s32) bottom * 16 + NJ_FONT_RECT_ORIGIN_Y;
     if (plane->modeBits & NJ_PLANE_MODE_ALT_BLEND) {
@@ -628,9 +637,9 @@ void njPlaneDrawBoxBlend(NjPlane *plane, s32 inset, u32 colour, u32 blendMode) {
     fontQueueColorState(stateMask);
 }
 
-s32 xglFontGetColorIndex(void);
+s32 xglFontGetDepthIndex(void);
 s32 xglFontGetAlphaScale(void);
-void xglFontSetColorIndex(s32 colorIndex);
+void xglFontSetDepthIndex(s32 colorIndex);
 
 /* Draws the plane rectangle with xglFontDrawDefault at level, restoring the font colour index and alpha scale. */
 void njPlaneDrawDefault(NjPlane *plane, s32 level) {
@@ -643,9 +652,9 @@ void njPlaneDrawDefault(NjPlane *plane, s32 level) {
     f32 right;
     f32 bottom;
 
-    savedColorIndex = xglFontGetColorIndex();
+    savedColorIndex = xglFontGetDepthIndex();
     savedAlphaScale = xglFontGetAlphaScale();
-    xglFontSetColorIndex(plane->color);
+    xglFontSetDepthIndex(plane->depth);
     alpha = xglFontScaleAlpha((u32) plane->level & 0xFF);
     colour = __fixunssfdi(plane->tint[0]) | ((u64) (alpha & 0xFF) << 24);
     packed = __fixunssfdi(plane->tint[2]) << 16;
@@ -654,14 +663,14 @@ void njPlaneDrawDefault(NjPlane *plane, s32 level) {
     fontQueueColorState(colour);
     rect.left = (s32) plane->offset_x * 16 + NJ_FONT_RECT_ORIGIN_X;
     rect.top = (s32) plane->offset_y * 16 + NJ_FONT_RECT_ORIGIN_Y;
-    right = plane->offset_x + plane->origin_x;
-    bottom = plane->offset_y + plane->origin_y;
+    right = plane->offset_x + plane->width;
+    bottom = plane->offset_y + plane->height;
     rect.bottom = (s32) bottom * 16 + NJ_FONT_RECT_ORIGIN_Y;
     rect.right = (s32) right * 16 + NJ_FONT_RECT_ORIGIN_X;
     xglFontDrawDefault(&rect, level);
     fontQueueDepthTest(0);
     xglFontSetAlphaScale(savedAlphaScale & 0xFF);
-    xglFontSetColorIndex(savedColorIndex);
+    xglFontSetDepthIndex(savedColorIndex);
 }
 
 /* Writes the plane as a fixed list of GS register records (alpha, scissor, clamp, test, primitive, colour, two
@@ -725,14 +734,14 @@ void njPlaneSubmitGsRecords(NjPlane *plane) {
     cornerX = __fixunssfdi((offsetX + NJ_GS_ORIGIN_X) * 16.0f);
     offsetY = plane->offset_y;
     cornerY = __fixunssfdi((offsetY + NJ_GS_ORIGIN_Y) * 16.0f);
-    zWord = (u64) plane->color << 32;
+    zWord = (u64) plane->depth << 32;
     cornerX |= cornerY << 16;
     cursor->registerValue = cornerX | zWord;
     cursor->registerAddress = GS_XYZF3;
     cursor++;
-    right = offsetX + plane->origin_x;
+    right = offsetX + plane->width;
     endCornerX = __fixunssfdi((right + NJ_GS_ORIGIN_X) * 16.0f);
-    bottom = offsetY + plane->origin_y;
+    bottom = offsetY + plane->height;
     endCornerY = __fixunssfdi((bottom + NJ_GS_ORIGIN_Y) * 16.0f);
     endCornerX |= endCornerY << 16;
     cursor->registerValue = endCornerX | zWord;
@@ -747,7 +756,7 @@ void njPlaneSubmitGsRecords(NjPlane *plane) {
 
 
 /* Draws the plane rectangle as two halves with fontQueueRectTwoColors (assert Disp_Frame): the left half up to
- * offset_x + origin_x / 2, the right half from there to offset_x + origin_x. */
+ * offset_x + width / 2, the right half from there to offset_x + width. */
 void njPlaneDrawRectTwoColors(NjPlane *plane) {
     FontRect rect;
     s32 stateMask;
@@ -777,8 +786,8 @@ void njPlaneDrawRectTwoColors(NjPlane *plane) {
     }
     rect.left = (s32) plane->offset_x * 16 + NJ_FONT_RECT_ORIGIN_X;
     rect.top = (s32) plane->offset_y * 16 + NJ_FONT_RECT_ORIGIN_Y;
-    rect.bottom = (s32) (plane->offset_y + plane->origin_y) * 16 + NJ_FONT_RECT_ORIGIN_Y;
-    rect.right = (s32) (plane->offset_x + plane->origin_x * 0.5f) * 16 + NJ_FONT_RECT_ORIGIN_X;
+    rect.bottom = (s32) (plane->offset_y + plane->height) * 16 + NJ_FONT_RECT_ORIGIN_Y;
+    rect.right = (s32) (plane->offset_x + plane->width * 0.5f) * 16 + NJ_FONT_RECT_ORIGIN_X;
     alphaScaleFirst = xglFontScaleAlpha((u32) plane->level & 0xFF);
     redWord = __fixunssfdi(plane->tint[0]);
     alphaScaleFirst &= 0xFF;
@@ -790,8 +799,8 @@ void njPlaneDrawRectTwoColors(NjPlane *plane) {
     colourAlphaFirst |= blueWord | greenWord;
     colourPlainFirst |= blueWord;
     fontQueueRectTwoColors(&rect, colourPlainFirst, colourAlphaFirst, 0x101);
-    rect.left = (s32) (plane->offset_x + plane->origin_x * 0.5f) * 16 + NJ_FONT_RECT_ORIGIN_X;
-    rect.right = (s32) (plane->offset_x + plane->origin_x) * 16 + NJ_FONT_RECT_ORIGIN_X;
+    rect.left = (s32) (plane->offset_x + plane->width * 0.5f) * 16 + NJ_FONT_RECT_ORIGIN_X;
+    rect.right = (s32) (plane->offset_x + plane->width) * 16 + NJ_FONT_RECT_ORIGIN_X;
     alphaScaleSecond = xglFontScaleAlpha((u32) plane->level & 0xFF);
     redSecond = __fixunssfdi(plane->tint[0]);
     alphaScaleSecond &= 0xFF;
@@ -808,9 +817,9 @@ void njPlaneDrawRectTwoColors(NjPlane *plane) {
 
 void njPlaneInit(NjPlane *plane);
 
-/* Draws the decimal digits of number from the units digit at the source offset, one step right per digit: mode 0
- * steps 16 pixels with glyphs 43 + digit, mode 1 steps 18 pixels with glyphs 53 + digit. Stops at the first leading zero. */
-void njPlaneDrawDigitsRight(NjPlane *plane, s32 number, s32 digitCount, s32 spacingMode) {
+/* Draws the decimal digits of number with the units digit at the source offset and each higher digit one step to its right (so a number of two or more digits reads backwards; the callers draw one digit): mode 0
+ * steps 16 pixels with glyphs 43 + digit, mode 1 steps 18 pixels with glyphs 53 + digit. Stops before leading zeros. */
+void njPlaneDrawDigitsReversed(NjPlane *plane, s32 number, s32 digitCount, s32 spacingMode) {
     NjPlaneBuffer digitBuffer;
     s32 digit;
     s32 digitIndex;
@@ -838,7 +847,7 @@ void njPlaneDrawDigitsRight(NjPlane *plane, s32 number, s32 digitCount, s32 spac
     }
 }
 
-/* Same as njPlaneDrawDigitsRight but steps left, from a 24 (mode 0) or 18 (mode 1) pixel base shift. */
+/* Same as njPlaneDrawDigitsReversed but steps left, from a 24 (mode 0) or 18 (mode 1) pixel base shift. */
 void njPlaneDrawDigitsLeft(NjPlane *plane, s32 number, s32 digitCount, s32 spacingMode) {
     NjPlaneBuffer digitBuffer;
     s32 digit;
@@ -867,33 +876,33 @@ void njPlaneDrawDigitsLeft(NjPlane *plane, s32 number, s32 digitCount, s32 spaci
     }
 }
 
-/* Queues one JPG texture quad (assert Disp_JPG): state packets, tint and alpha, then the source corner records.
+/* Queues one JPG texture quad (assert Disp_JPG): state packets, tint and alpha, then the source corner records. width and height are the size of the picture in texels (the bottom-right texel; width also sets the texture buffer width).
  * The empty for loop is kept: it decides the emitted code. */
-void njPlaneDrawJpgQuad(NjPlane *plane, s32 cellCount, s32 cellIndex) {
+void njPlaneDrawJpgQuad(NjPlane *plane, s32 width, s32 height) {
     u64 *packet;
     u64 *packetStart;
     u64 cornerX;
     u64 cornerY;
     u64 endX;
-    u64 colorBits;
+    u64 depthBits;
     s32 alpha;
     s32 i;
     f32 offsetX;
     f32 offsetY;
-    s32 countBits;
-    s32 indexBits;
+    s32 widthBits;
+    s32 heightBits;
 
     if (plane == 0) {
         assertFailedWithFormat(gNjPlaneAssertCondition, gNjPlaneSourceFileName, 0x485, gNjPlaneDispJpgAssertMessage);
     }
-    for (i = cellCount; i >= 2; i /= 2) {
+    for (i = width; i >= 2; i /= 2) {
     }
-    countBits = cellCount << 4;
+    widthBits = width << 4;
     nmlPacketGsInit();
-    indexBits = cellIndex << 4;
+    heightBits = height << 4;
     packet = (u64 *) &xglDirectQueueBuffer[xglDirectQueueCount];
     packetStart = packet;
-    packet[0] = ((u64) (cellCount / 64 + 1) << 14) | 0x6a8103800ULL;
+    packet[0] = ((u64) (width / 64 + 1) << 14) | 0x6a8103800ULL;
     packet[1] = 6;
     packet += 2;
     packet[0] = 0x1bf000001ff0000ULL;
@@ -926,16 +935,16 @@ void njPlaneDrawJpgQuad(NjPlane *plane, s32 cellCount, s32 cellIndex) {
     cornerX = __fixunssfdi((offsetX + NJ_GS_ORIGIN_X) * 16.0f);
     offsetY = plane->offset_y;
     cornerY = __fixunssfdi((offsetY + NJ_GS_ORIGIN_Y) * 16.0f);
-    colorBits = (u64) (s32) plane->color << 32;
-    packet[0] = cornerX | (cornerY << 16) | colorBits;
+    depthBits = (u64) (s32) plane->depth << 32;
+    packet[0] = cornerX | (cornerY << 16) | depthBits;
     packet[1] = 0xd;
     packet += 2;
-    packet[0] = ((u64) indexBits << 16) | (u64) countBits;
+    packet[0] = ((u64) heightBits << 16) | (u64) widthBits;
     packet[1] = 3;
     packet += 2;
-    endX = __fixunssfdi((offsetX + plane->origin_x + NJ_GS_ORIGIN_X) * 16.0f);
-    cornerY = __fixunssfdi((offsetY + plane->origin_y + NJ_GS_ORIGIN_Y) * 16.0f);
-    packet[0] = endX | (cornerY << 16) | colorBits;
+    endX = __fixunssfdi((offsetX + plane->width + NJ_GS_ORIGIN_X) * 16.0f);
+    cornerY = __fixunssfdi((offsetY + plane->height + NJ_GS_ORIGIN_Y) * 16.0f);
+    packet[0] = endX | (cornerY << 16) | depthBits;
     packet[1] = 5;
     packet += 2;
     xglDirectQueueCount = QUEUE_COUNT_AS_LONG + QUEUE_ENTRIES_BETWEEN(packetStart, packet);
@@ -956,7 +965,7 @@ void njPlaneQueueTexturedRect(NjPlane *plane) {
     u64 midX;
     u64 endX;
     u64 rowBits;
-    u64 colorBits;
+    u64 depthBits;
     s32 alpha;
 
     nmlPacketGsInit();
@@ -991,27 +1000,27 @@ void njPlaneQueueTexturedRect(NjPlane *plane) {
     offsetX = plane->offset_x;
     startX = __fixunssfdi((offsetX + NJ_GS_ORIGIN_X) * 16.0f);
     offsetY = plane->offset_y;
-    startYArg = (offsetY + plane->origin_y + NJ_GS_ORIGIN_Y) * 16.0f;
-    midXArg = offsetX + plane->origin_y + NJ_GS_ORIGIN_X;
+    startYArg = (offsetY + plane->height + NJ_GS_ORIGIN_Y) * 16.0f;
+    midXArg = offsetX + plane->height + NJ_GS_ORIGIN_X;
     startY = __fixunssfdi(startYArg);
     rowBits = startY << 16;
-    colorBits = (u64) plane->color << 32;
-    packet[0] = startX | rowBits | colorBits;
+    depthBits = (u64) plane->depth << 32;
+    packet[0] = startX | rowBits | depthBits;
     packet[1] = 13;
     packet += 2;
     midX = __fixunssfdi(midXArg * 16.0f);
     baseY = __fixunssfdi((offsetY + NJ_GS_ORIGIN_Y) * 16.0f);
-    packet[0] = midX | (baseY << 16) | colorBits;
+    packet[0] = midX | (baseY << 16) | depthBits;
     packet[1] = 5;
     packet += 2;
-    packet[0] = midX | rowBits | colorBits;
+    packet[0] = midX | rowBits | depthBits;
     packet[1] = 5;
     packet += 2;
-    endX = __fixunssfdi((offsetX + plane->origin_x + NJ_GS_ORIGIN_X) * 16.0f);
-    packet[0] = endX | (baseY << 16) | colorBits;
+    endX = __fixunssfdi((offsetX + plane->width + NJ_GS_ORIGIN_X) * 16.0f);
+    packet[0] = endX | (baseY << 16) | depthBits;
     packet[1] = 5;
     packet += 2;
-    packet[0] = endX | rowBits | colorBits;
+    packet[0] = endX | rowBits | depthBits;
     packet[1] = 5;
     packet += 2;
     packet[0] = 0x8000000044ULL;
@@ -1046,7 +1055,7 @@ void njPlaneDrawNumberCentred(NjPlane *plane, s32 number, s32 scale) {
     if (digits == 0) {
         firstX = plane->offset_x - (f32) (spacing / 2);
         njPlaneInit(&digitBuffer.plane);
-        njPlaneSetOrigin(&digitBuffer.plane, scale, scale);
+        njPlaneSetSize(&digitBuffer.plane, scale, scale);
         njPlaneSetTint(&digitBuffer.plane, plane->tint[0], plane->tint[1], plane->tint[2]);
         alpha = xglFontScaleAlpha((u8) (u32) plane->level);
         njPlaneSetLevel(&digitBuffer.plane, alpha);
@@ -1058,7 +1067,7 @@ void njPlaneDrawNumberCentred(NjPlane *plane, s32 number, s32 scale) {
             digit = number % 10;
             number = number / 10;
             njPlaneInit(&digitBuffer.plane);
-            njPlaneSetOrigin(&digitBuffer.plane, scale, scale);
+            njPlaneSetSize(&digitBuffer.plane, scale, scale);
             njPlaneSetTint(&digitBuffer.plane, plane->tint[0], plane->tint[1], plane->tint[2]);
             alpha = xglFontScaleAlpha((u8) (u32) plane->level);
             njPlaneSetLevel(&digitBuffer.plane, alpha);
@@ -1068,10 +1077,10 @@ void njPlaneDrawNumberCentred(NjPlane *plane, s32 number, s32 scale) {
     }
 }
 
-/* Draws the decimal digits of number ending at anchor, spaced by anchor*2/3, one glyph 43 + digit each. */
-void njPlaneDrawNumberEndingAt(NjPlane *plane, s32 number, s32 anchor) {
+/* Draws the decimal digits of number left to right, starting a third of a digit left of the plane offset (units digit last), spaced by scale*2/3, one glyph 43 + digit each. Zero draws nothing. */
+void njPlaneDrawNumberFrom(NjPlane *plane, s32 number, s32 scale) {
     NjPlaneBuffer digitBuffer;
-    s32 spacing = anchor * 2 / 3;
+    s32 spacing = scale * 2 / 3;
     s32 digits = 0;
     s32 remaining;
     s32 firstX;
@@ -1087,13 +1096,13 @@ void njPlaneDrawNumberEndingAt(NjPlane *plane, s32 number, s32 anchor) {
             remaining /= 10;
         } while (remaining != 0);
     }
-    firstX = (s32) (plane->offset_x + (f32) (digits * spacing) - (f32) anchor);
+    firstX = (s32) (plane->offset_x + (f32) (digits * spacing) - (f32) scale);
 
     for (i = 0; i < digits; i++) {
         digit = number % 10;
         number /= 10;
         njPlaneInit(&digitBuffer);
-        njPlaneSetOrigin(&digitBuffer, anchor, anchor);
+        njPlaneSetSize(&digitBuffer, scale, scale);
         njPlaneSetTint(&digitBuffer, plane->tint[0], plane->tint[1], plane->tint[2]);
         njPlaneSetLevel(&digitBuffer, xglFontScaleAlpha((u8) (u32) plane->level));
         njPlaneSetOffset(&digitBuffer, (firstX - i * spacing), plane->offset_y);
@@ -1169,11 +1178,11 @@ void njPlaneDrawTextChar(s32 x, s32 y, s8 character, NjTextRecord *textRecordSou
     njPlaneSetMode(&charBuffer.plane, drawMode);
     njPlaneSetTint(&charBuffer.plane, textRecord->tint[0], textRecord->tint[1], textRecord->tint[2]);
     njPlaneSetLevel(&charBuffer.plane, textRecord->level);
-    njPlaneSetOrigin(&charBuffer.plane, textRecord->fontSize, textRecord->fontSize);
+    njPlaneSetSize(&charBuffer.plane, textRecord->fontSize, textRecord->fontSize);
     njPlaneDrawGlyph(&charBuffer, glyph, 0);
 }
 
-void xglFontFreeBuffer(void);
+void xglFontBindAtlas(void);
 
 /* Draws a string from a text record: the advance is size*14/18 per character, halved for a space and shortened or
  * lengthened for f/j/l, i, t and m. Flushes the font buffer first. */
@@ -1187,7 +1196,7 @@ void njPlaneDrawTextRecord(NjTextRecord *textRecordSource) {
     s32 textChar;
     s16 textCode;
 
-    xglFontFreeBuffer();
+    xglFontBindAtlas();
     for (textCode = textChar = *text; textCode != 0; textChar = textCode = *++text) {
         switch ((s8) textCode) {
         case ' ':
@@ -1296,33 +1305,30 @@ void njPlaneDrawTextRecordRight(NjTextRecord *textRecordSource) {
 
 void njPlaneDrawRangeIndicator(void);
 
-void njPlaneSetHook(s32 installHook)
-{
-  if (installHook != 0)
-  {
-    if (gRenderStateBlock.finalPacketCallbacks[10] != njPlaneDrawRangeIndicator)
-    {
-      gRenderStateBlock.finalPacketCallbacks[10] = njPlaneDrawRangeIndicator;
+/* Installs njPlaneDrawRangeIndicator in final packet callback slot 10 of gRenderStateBlock (nonzero), or clears the slot. */
+void njPlaneSetHook(s32 installHook) {
+    if (installHook != 0) {
+        if (gRenderStateBlock.finalPacketCallbacks[10] != njPlaneDrawRangeIndicator) {
+            gRenderStateBlock.finalPacketCallbacks[10] = njPlaneDrawRangeIndicator;
+        }
+    } else {
+        gRenderStateBlock.finalPacketCallbacks[10] = 0;
     }
-  }
-  else
-  {
-    gRenderStateBlock.finalPacketCallbacks[10] = 0;
-  }
 }
 
 static s32 gNjPlaneRequestedRange;
 static s32 gNjPlaneClampedRange;
 static s32 gNjPlaneRangeExtent;
 
-const char D_0053DBE8[16] = "getComplete";
+const char gGetCompleteMethodName[16] = "getComplete";
 
-const char D_0053DBF8[16] = "getAddrOn";
+const char gGetAddrOnMethodName[16] = "getAddrOn";
 
-const char D_0053DC08[8] = "addrOn";
+const char gAddrOnMethodName[8] = "addrOn";
 
-const char D_0053DC10[8] = "setFlag";
+const char gSetFlagMethodName[8] = "setFlag";
 
+/* Stores the requested range and the extent, and the clamped range (the requested one, limited to rangeLimit). */
 void njPlaneSetClampedRange(s32 requestedRange, s32 rangeLimit, s32 rangeExtent) {
     gNjPlaneRequestedRange = requestedRange;
     gNjPlaneRangeExtent = rangeExtent;
@@ -1332,12 +1338,13 @@ void njPlaneSetClampedRange(s32 requestedRange, s32 rangeLimit, s32 rangeExtent)
     }
 }
 
+/* Stores the requested range and the extent without clamping. */
 void njPlaneSetRange(s32 requestedRange, s32 rangeExtent) {
     gNjPlaneRequestedRange = requestedRange;
     gNjPlaneRangeExtent = rangeExtent;
 }
 
-extern int D_00402C38[700];
+extern int gNjPlaneSpriteRecordTable[700];
 void njPlaneSubmitGsRecords(NjPlane *plane);
 
 /* Draws a range gauge: two background planes, then for each unit of the requested range a marker pair (planeC/planeD),
@@ -1353,35 +1360,35 @@ void njPlaneDrawRangeGauge(void) {
     s32 barX;
     s32 barWidth;
 
-    extent = D_00402C38[657] * (gNjPlaneRequestedRange + 1);
+    extent = gNjPlaneSpriteRecordTable[657] * (gNjPlaneRequestedRange + 1);
     njPlaneInit(&planeA.plane);
     barX = 506 - extent;
     barWidth = extent + 6;
     njPlaneSetOffset(&planeA.plane, barX, 402.0f);
-    njPlaneSetOrigin(&planeA.plane, barWidth, 5.0f);
+    njPlaneSetSize(&planeA.plane, barWidth, 5.0f);
     njPlaneSetTint(&planeA.plane, 0.0f, 0.0f, 0.0f);
     njPlaneSetLevel(&planeA.plane, 128.0f);
 
     njPlaneInit(&planeB.plane);
     extent += 2;
     njPlaneSetOffset(&planeB.plane, (barX + 2), 404.0f);
-    njPlaneSetOrigin(&planeB.plane, extent, 1.0f);
+    njPlaneSetSize(&planeB.plane, extent, 1.0f);
     njPlaneSetTint(&planeB.plane, 165.0f, 165.0f, 165.0f);
     njPlaneSetLevel(&planeB.plane, 128.0f);
 
     njPlaneSubmitGsRecords(&planeA.plane);
     njPlaneSubmitGsRecords(&planeB.plane);
-    xglFontFreeBuffer();
+    xglFontBindAtlas();
 
     for (i = 0; i < gNjPlaneRequestedRange; i++) {
         njPlaneInit(&planeC.plane);
-        njPlaneSetOffset(&planeC.plane, (508 - D_00402C38[657] * (i + 2)), 406.0f);
+        njPlaneSetOffset(&planeC.plane, (508 - gNjPlaneSpriteRecordTable[657] * (i + 2)), 406.0f);
         njPlaneSetMode(&planeC.plane, 2);
         njPlaneSetTint(&planeC.plane, 128.0f, 128.0f, 128.0f);
         njPlaneSetLevel(&planeC.plane, 32.0f);
 
         njPlaneInit(&planeD.plane);
-        njPlaneSetOffset(&planeD.plane, (510 - D_00402C38[657] * (i + 2)), 407.0f);
+        njPlaneSetOffset(&planeD.plane, (510 - gNjPlaneSpriteRecordTable[657] * (i + 2)), 407.0f);
         njPlaneSetMode(&planeD.plane, 2);
         njPlaneSetTint(&planeD.plane, 128.0f, 0.0f, 0.0f);
         if (gNjPlaneRangeExtent != 0) {
@@ -1430,7 +1437,7 @@ void njPlaneDrawRangeIndicator(void) {
     NjPlaneBuffer markerDark;
     s32 savedColorIndex;
     s32 savedStateMask;
-    s32 rangeSlot;
+    s32 rangeIndex;
     s32 markerShift;
     s32 plateBottom;
     s32 labelX;
@@ -1438,30 +1445,30 @@ void njPlaneDrawRangeIndicator(void) {
     s32 *rangeLayout = njRangeIndicatorLayout;
 
     markerShift = 0;
-    rangeSlot = 0;
+    rangeIndex = 0;
     labelX = 0x200;
-    savedColorIndex = xglFontGetColorIndex();
+    savedColorIndex = xglFontGetDepthIndex();
     savedStateMask = xglFontGetStateMask();
     plateBottom = rangeLayout[1] + rangeLayout[5];
     njPlaneInit(&plateBack.plane);
     njPlaneSetOffset(&plateBack.plane, 300.0f, plateBottom - 2);
-    njPlaneSetOrigin(&plateBack.plane, 212.0f, 5.0f);
+    njPlaneSetSize(&plateBack.plane, 212.0f, 5.0f);
     njPlaneSetTint(&plateBack.plane, 0.0f, 0.0f, 0.0f);
     njPlaneSetLevel(&plateBack.plane, 128.0f);
     njPlaneInit(&plateFront.plane);
     njPlaneSetOffset(&plateFront.plane, 302.0f, plateBottom);
-    njPlaneSetOrigin(&plateFront.plane, 208.0f, 1.0f);
+    njPlaneSetSize(&plateFront.plane, 208.0f, 1.0f);
     njPlaneSetTint(&plateFront.plane, 165.0f, 165.0f, 165.0f);
     njPlaneSetLevel(&plateFront.plane, 128.0f);
     njPlaneSubmitGsRecords(&plateBack.plane);
     njPlaneSubmitGsRecords(&plateFront.plane);
-    xglFontSetColorIndex(0xFFFF01);
+    xglFontSetDepthIndex(0xFFFF01);
     rect.left = njFontRectX((*(u16 *) &rangeLayout[6]) + 300);
     rect.top = njFontRectY((*(u16 *) &rangeLayout[1]) + (*(u16 *) &rangeLayout[7]));
     rect.right = njFontRectX((*(u16 *) &rangeLayout[6]) + 514);
     rect.bottom = njFontRectY((*(u16 *) &rangeLayout[1]) + (*(u16 *) &rangeLayout[7]) + 34);
     fontQueueRectTwoColors(&rect, 0, 0x40000000, 0x101);
-    xglFontFreeBuffer();
+    xglFontBindAtlas();
     label.x = labelX - njRangeIndicatorLayout[2];
     label.y = njRangeIndicatorLayout[1] + njRangeIndicatorLayout[3];
     label.planeMode = 0;
@@ -1484,7 +1491,7 @@ void njPlaneDrawRangeIndicator(void) {
         njPlaneSetMode(&markerDark.plane, 2);
         njPlaneSetTint(&markerDark.plane, 128.0f, 0.0f, 0.0f);
         if (gNjPlaneRangeExtent != 0) {
-            if (rangeSlot < gNjPlaneRequestedRange) {
+            if (rangeIndex < gNjPlaneRequestedRange) {
                 njPlaneSetTint(&markerLight.plane, 96.0f, 64.0f, 256.0f);
                 njPlaneSetLevel(&markerLight.plane, 128.0f);
             } else {
@@ -1493,7 +1500,7 @@ void njPlaneDrawRangeIndicator(void) {
             }
             njPlaneSetLevel(&markerDark.plane, 0.0f);
         } else {
-            if (rangeSlot < gNjPlaneRequestedRange) {
+            if (rangeIndex < gNjPlaneRequestedRange) {
                 njPlaneSetTint(&markerLight.plane, 96.0f, 64.0f, 256.0f);
                 njPlaneSetLevel(&markerLight.plane, 80.0f);
             } else {
@@ -1504,12 +1511,14 @@ void njPlaneDrawRangeIndicator(void) {
         }
         njPlaneDrawGlyph(&markerLight.plane, 0x83, 0);
         njPlaneDrawGlyph(&markerDark.plane, 0x77, 0);
-        rangeSlot++;
-    } while (rangeSlot < 10);
+        rangeIndex++;
+    } while (rangeIndex < 10);
     fontQueueColorState(savedStateMask);
-    xglFontSetColorIndex(savedColorIndex);
+    xglFontSetDepthIndex(savedColorIndex);
 }
 
+/* Spawns two planes at (baseX, baseY) with size 12x12 and draws glyphs 0x87 and 0x88 into them; the first
+ * sits 4 pixels higher when layer is below 0x10. */
 void njPlaneSpawnPair(s32 baseX, s32 baseY, s32 layer) {
     NjPlaneBuffer firstPlane;
     NjPlaneBuffer secondPlane;
@@ -1526,24 +1535,24 @@ void njPlaneSpawnPair(s32 baseX, s32 baseY, s32 layer) {
         y = baseY;
         njPlaneSetOffset(&firstPlane.plane, x, y);
     }
-    njPlaneSetOrigin(&firstPlane.plane, 12.0f, 12.0f);
+    njPlaneSetSize(&firstPlane.plane, 12.0f, 12.0f);
     njPlaneInit(&secondPlane.plane);
     njPlaneSetOffset(&secondPlane.plane, x, y);
-    njPlaneSetOrigin(&secondPlane.plane, 12.0f, 12.0f);
+    njPlaneSetSize(&secondPlane.plane, 12.0f, 12.0f);
     njPlaneDrawGlyph(&firstPlane.plane, 0x87, 0);
     njPlaneDrawGlyph(&secondPlane.plane, 0x88, 0);
 }
 
 void njStringReset(u8 *stringHeader);
 void njStringSetFlags(u8 *stringHeader, s32 styleFlags);
-void njStringSetCounter(u8 *stringHeader, s32 limit);
+void njStringSetLineText(u8 *stringHeader, s32 limit);
 void njStringSetTint(u8 *stringHeader, u64 color);
 void njStringSetPosition(u8 *stringHeader, f32 x, f32 y);
-void njStringSetTextNoLayout(u8 *stringHeader, s32 text);
+void njStringSetDepth(u8 *stringHeader, s32 text);
 s32 njStringDraw(u8 *stringHeader);
 
 /* Draws message 343 through an njString header at (256, 224) with the scissor, colour clamp, alpha and primitive packets. */
-void func_002D3548(void) {
+void njPlaneDrawMessage343(void) {
     u8 stringHeader[0x100];
     s32 queueIndex;
     u64 *packet;
@@ -1552,10 +1561,10 @@ void func_002D3548(void) {
     xglFontSetAlphaScale(0x80);
     njStringReset(stringHeader);
     njStringSetFlags(stringHeader, 0x10C);
-    njStringSetCounter(stringHeader, messageTextGet(343));
+    njStringSetLineText(stringHeader, messageTextGet(343));
     njStringSetTint(stringHeader, 0x80808080);
     njStringSetPosition(stringHeader, 256.0f, 224.0f);
-    njStringSetTextNoLayout(stringHeader, 0x00FFFFFF);
+    njStringSetDepth(stringHeader, 0x00FFFFFF);
     nmlPacketGsInit();
     queueIndex = xglDirectQueueCount;
     packet = (u64 *) &xglDirectQueueBuffer[queueIndex];
@@ -1573,8 +1582,8 @@ void func_002D3548(void) {
     njStringDraw(stringHeader);
 }
 
-/* Draws message 344 like func_002D3548, with a TEST_1 record in the state packets. */
-void func_002D36E0(void) {
+/* Draws message 344 like njPlaneDrawMessage343, with a TEST_1 record in the state packets. */
+void njPlaneDrawMessageZTest(void) {
     u8 stringHeader[0x100];
     s32 queueIndex;
     u64 *packet;
@@ -1583,10 +1592,10 @@ void func_002D36E0(void) {
     xglFontSetAlphaScale(0x80);
     njStringReset(stringHeader);
     njStringSetFlags(stringHeader, 0x10C);
-    njStringSetCounter(stringHeader, messageTextGet(344));
+    njStringSetLineText(stringHeader, messageTextGet(344));
     njStringSetTint(stringHeader, 0x80808080);
     njStringSetPosition(stringHeader, 256.0f, 224.0f);
-    njStringSetTextNoLayout(stringHeader, 0x00FFFFFF);
+    njStringSetDepth(stringHeader, 0x00FFFFFF);
     nmlPacketGsInit();
     queueIndex = xglDirectQueueCount;
     packet = (u64 *) &xglDirectQueueBuffer[queueIndex];
@@ -1605,7 +1614,7 @@ void func_002D36E0(void) {
     njStringDraw(stringHeader);
 }
 
-int D_00402C38[700] = {
+int gNjPlaneSpriteRecordTable[700] = {
     0, 9, 0, 0, 0, 259, 9, 26,
     45, 840, 291, 9, 26, 45, 840, 323,
     9, 26, 45, 844, 355, 9, 26, 45,
@@ -1696,7 +1705,7 @@ int D_00402C38[700] = {
     151, 22, 22, 800
 };
 
-int D_00403728[90] = {
+int gNjPlaneLargeRectTable[90] = {
     0, 0, 124, 140, 1800, 0, 140, 124,
     140, 1804, 0, 280, 124, 140, 1816, 124,
     0, 124, 140, 1820, 124, 140, 124, 140,
@@ -1711,7 +1720,7 @@ int D_00403728[90] = {
     140, 1944
 };
 
-int D_00403890[90] = {
+int gNjPlaneSmallRectTable[90] = {
     0, 0, 75, 65, 776, 75, 0, 75,
     65, 780, 150, 0, 75, 65, 792, 0,
     65, 75, 65, 796, 75, 65, 75, 65,

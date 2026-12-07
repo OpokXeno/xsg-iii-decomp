@@ -7,7 +7,6 @@
 
 /* Entries in the two-entry callback slot table. */
 
-#include "ov02/tu025.h"
 
 static CallbackSlot battleCallbackSlotTable[BATTLE_CALLBACK_SLOT_COUNT];
 

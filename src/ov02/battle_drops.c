@@ -1,10 +1,11 @@
 /*
- * OV02 original TU 16: 0x00a871b0..0x00a874a0 (3 functions)
+ * Battle spoils: the result record of the battle (experience, skill points, the money, the Finish Strike shares and the
+ * dropped items so far) and the drops added by every defeated enemy.
  */
 #include "common.h"
 #include "main/battle_shared.h"
 #include "ov02/item_pool_bonus.h"
-#include "ov02/mons_slot.h"
+#include "ov02/battleMapRecord.h"
 #include "ov02/battle_data_records.h"
 #include "ov02/battle_drops.h"
 #include "ov02/calc_hit.h"
@@ -23,26 +24,26 @@
  * is not proven). */
 #define DROP_ACTION_KIND_HALF_BONUS 4
 
-static unsigned char gBattleSceneState[108];
+static unsigned char gBattleSpoils[108];
 void *memset(void *destination, int value, unsigned int count);
 
-/* Clears the scene state of the battle (the drops so far). */
-void sceneStateReset(void) {
-    memset(gBattleSceneState, 0, sizeof(SceneState));
+/* Clears the result record of the battle (the rewards so far). */
+void battleSpoilsReset(void) {
+    memset(gBattleSpoils, 0, sizeof(BattleSpoils));
 }
 
-/* The scene state of the battle (the storage that sceneStateReset clears). */
-SceneState *sceneStateGet(void) {
-    return (SceneState *) gBattleSceneState;
+/* The result record of the battle (the storage that battleSpoilsReset clears). */
+BattleSpoils *battleSpoilsGet(void) {
+    return (BattleSpoils *) gBattleSpoils;
 }
 
-/* Adds the drops of a defeated unit to the scene state: the three values of its drop record, each with a pool
+/* Adds the rewards of a defeated enemy to the result record: the three values of its drop record, each with a pool
  * bonus, then one item roll (chanceA with item A, else chanceB with item B) when the record has an item. */
 void unitRollDrops(BattleUnit *defeatedUnit) {
     s32 amount;
     BattleUnit *owner = (BattleUnit *) defeatedUnit->stats->mainEntryUnit;
     CombatCommand *action = (CombatCommand *) defeatedUnit->stats->mainEntryLink;
-    SceneState *sceneState;
+    BattleSpoils *spoils;
     DropRecord *dropRecord;
     s32 dropValue;
     s32 bonusValue;
@@ -53,52 +54,52 @@ void unitRollDrops(BattleUnit *defeatedUnit) {
     if (defeatedUnit->stats->lookupKey < BATTLE_UNIT_COUNT) {
         return;
     }
-    sceneState = (SceneState *) gBattleSceneState;
+    spoils = (BattleSpoils *) gBattleSpoils;
     dropRecord = battleDropRecordGet(defeatedUnit->stats->lookupKey);
-    dropValue = dropRecord->unk_00;
+    dropValue = dropRecord->exp;
     bonusValue = 0;
     if (action->kind == DROP_ACTION_KIND_HALF_BONUS) {
         bonusValue = dropValue / 2;
-        sceneState->unk_60 += bonusValue;
+        spoils->bonusExp += bonusValue;
     }
     if (unitPoolBonusGet(owner, POOL_BONUS_KIND_DROP, DROP_BONUS_SUB_EXP, &amount) != 0) {
         bonusValue += dropValue * amount / 100;
     }
-    sceneState->exp += dropValue + bonusValue;
-    dropValue = dropRecord->unk_06;
+    spoils->exp += dropValue + bonusValue;
+    dropValue = dropRecord->money;
     bonusValue = 0;
     if (action->kind == DROP_ACTION_KIND_HALF_BONUS) {
         bonusValue = dropValue / 2;
-        sceneState->unk_68 += bonusValue;
+        spoils->bonusMoney += bonusValue;
     }
     if (unitPoolBonusGet(owner, POOL_BONUS_KIND_DROP, DROP_BONUS_SUB_VALUE, &amount) != 0) {
         bonusValue += dropValue * amount / 100;
     }
-    sceneState->unk_08 += dropValue + bonusValue;
-    dropValue = dropRecord->unk_04;
+    spoils->moneyEarned += dropValue + bonusValue;
+    dropValue = dropRecord->skillPoints;
     bonusValue = 0;
     if (action->kind == DROP_ACTION_KIND_HALF_BONUS) {
         bonusValue = dropValue / 2;
-        sceneState->unk_64 += bonusValue;
+        spoils->bonusSkillPoints += bonusValue;
     }
     if (unitPoolBonusGet(owner, POOL_BONUS_KIND_DROP, DROP_BONUS_SUB_SKILL_POINTS, &amount) != 0) {
         bonusValue += dropValue * amount / 100;
     }
-    sceneState->skillPoints += dropValue + bonusValue;
+    spoils->skillPoints += dropValue + bonusValue;
     bonusValue = dropRecord->chanceA;
     if (unitPoolBonusGet(owner, POOL_BONUS_KIND_DROP, DROP_BONUS_SUB_ITEM_CHANCE, &amount) != 0) {
         bonusValue += bonusValue * amount / 100;
     }
-    if (battleRollPercent(bonusValue) != 0 && dropRecord->itemA != 0) {
-        sceneState->items[sceneState->itemCount] = dropRecord->itemA;
-        sceneState->counts[sceneState->itemCount] = dropRecord->countA;
-        sceneState->itemCount++;
-    } else if (battleRollPercent(dropRecord->chanceB) != 0 && dropRecord->itemB != 0) {
-        sceneState->items[sceneState->itemCount] = dropRecord->itemB;
-        sceneState->counts[sceneState->itemCount] = dropRecord->countB;
-        sceneState->itemCount++;
+    if (battleRollPercent(bonusValue) != 0 && dropRecord->categoryA != 0) {
+        spoils->itemCategories[spoils->itemCount] = dropRecord->categoryA;
+        spoils->itemNumbers[spoils->itemCount] = dropRecord->itemNumberA;
+        spoils->itemCount++;
+    } else if (battleRollPercent(dropRecord->chanceB) != 0 && dropRecord->categoryB != 0) {
+        spoils->itemCategories[spoils->itemCount] = dropRecord->categoryB;
+        spoils->itemNumbers[spoils->itemCount] = dropRecord->itemNumberB;
+        spoils->itemCount++;
     }
 }
 
 /* .bss: the uninitialized data of this file, in address order. */
-static unsigned char gBattleSceneState[108];
+static unsigned char gBattleSpoils[108];

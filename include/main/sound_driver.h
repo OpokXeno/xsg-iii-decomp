@@ -2,17 +2,20 @@
 #ifndef INCLUDE_MAIN_SOUND_DRIVER_H
 #define INCLUDE_MAIN_SOUND_DRIVER_H
 
-#include "main/tu018.h"
+/* The volume ramp (its layout is in se_volume.c); the record block uses it for the effect return level. */
+typedef struct VolumeRamp VolumeRamp;
+
+#include "main/se_volume.h"
 
 void seVoiceStartDefault(unsigned int voice);
-/* Resets the voice volume of every channel `id` occupies. */
+/* Marks every channel that `id` occupies for stopping. */
 void soundIdVoicesReset(int id);
 /* Sends driver command 0xA0000100 and clears the channel states. */
 void soundChannelsReset(void);
 /* Starts the sound id at volume and pan (-1 keeps a value); returns the voice handle. */
-int func_0018EDD8(int id, int volume, int pan);
-/* Per cue slot four bytes, the volume at gSoundCueVolumeTable[slot * 4] and the pan right after it. */
-extern unsigned char gSoundCueVolumeTable[];
+int soundCueStart(int id, int volume, int pan);
+/* Per cue slot four bytes, the volume at gSoundChannelVolumeBytes[slot * 4] and the pan right after it. */
+extern unsigned char gSoundChannelVolumeBytes[];
 /* The slot records of the sound record block. */
 #define SOUND_SLOT_RECORDS 4
 /* One 16-byte sound slot. Driver calls take driver_id; the create call takes the voice's work
@@ -34,7 +37,7 @@ typedef union SoundChannelState {
     struct {
         unsigned char counter;
         unsigned char state;
-        unsigned char volume; /* the cue's start volume (func_0018EDD8) */
+        unsigned char volume; /* the cue's start volume (soundCueStart) */
         unsigned char pan;    /* the cue's start pan */
     } bytes;
 } SoundChannelState;
@@ -49,19 +52,19 @@ typedef union SoundChannelState {
 #define SOUND_SAVED_BANK 0x100
 #define SOUND_CHANNEL_SLOTS (SOUND_ASSIGN_COUNT + 2 * SOUND_BANK_CHANNELS)
 typedef struct SoundRecordBlock {
-    unsigned char master_volume; /* +0x00: scales the level of slot 0 */
+    unsigned char master_volume; /* +0x00: the music scale: scales the level of slot 0 */
     unsigned char volumeLevels[3];
-    unsigned char current_song;  /* +0x04: selects the channel range set (soundSongRangeSet) */
+    unsigned char layoutMode;  /* +0x04: the sound layout mode (selects the bank slot boundary row, soundBankSlotBounds); 0xFF none */
     unsigned char unmodeled_05[3];
-    unsigned char *driver_work;  /* +0x08: the driver work area D_0089BF00 */
-    VolumeRamp master_ramp;      /* +0x0C: the output volume ramp */
+    unsigned char *driver_work;  /* +0x08: the driver work area sSoundDriverWork */
+    VolumeRamp effectReturnRamp;      /* +0x0C: the ramp of the effect (reverb) return level */
     unsigned int channelAssign[SOUND_CHANNEL_SLOTS]; /* +0x10: id << 24 | kind << 16 | group << 8 | index */
     SoundChannelState channelStates[SOUND_CHANNEL_COUNT]; /* +0x530: indexed by channel (1..63; 0 unused) */
     SoundSlot soundSlotRecords[SOUND_SLOT_RECORDS]; /* +0x630 */
 } SoundRecordBlock;
 extern SoundRecordBlock gSoundRecordBlock;
 /* The slot record of soundSlotNumber when it is in range and has a work buffer, else 0. */
-SoundSlot *func_0018E490(int soundSlotNumber);
+SoundSlot *soundSlotGet(int soundSlotNumber);
 void soundSlotsReset(void);
 void soundSlotStop(int soundSlotNumber);
 void soundSlotStartNumbered(int soundSlotNumber, const char *fileNumber);

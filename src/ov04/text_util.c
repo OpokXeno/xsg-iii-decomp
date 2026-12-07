@@ -16,7 +16,7 @@
 
 
 /* Starts background music 0 or 1 on sound slot 0 at full volume, unless it already plays.
-   Callers: tu004. */
+   Caller: boardPlayStart (board_play.c). */
 void musicPlay(s16 music)
 {
     if (gScreenModeControlStorage.music != music) {
@@ -34,7 +34,7 @@ void musicPlay(s16 music)
 }
 
 /* Forgets the playing music (music = -1) and fades sound slot 0 out with ramp step 0x1E.
-   Callers: tu002, tu005, tu006. */
+   Callers: the title update (screen_modes.c), the milestone check (menus.c) and stageCheckGameOver (actor.c). */
 void soundDefaultSlotReset(void) {
     gScreenModeControlStorage.music = MUSIC_ID_NONE;
     soundSlotSetVolume(SOUND_SLOT_MUSIC, 0, SOUND_RAMP_STEP_FADE_OUT);
@@ -82,7 +82,7 @@ s16 textFindChar(const unsigned char *text, const unsigned char *character)
     return -1;
 }
 
-/* Copies the bytes firstByte..lastByte (inclusive) of source to destination and ends it with a 0 byte. */
+/* Copies the bytes copyFromPos..copyToPos (inclusive) of sourceText to destinationText and ends it with a 0 byte. */
 void textCopyRange(unsigned char *destinationText, const unsigned char *sourceText, s16 copyFromPos, s16 copyToPos)
 {
     s32 i;
@@ -93,7 +93,7 @@ void textCopyRange(unsigned char *destinationText, const unsigned char *sourceTe
     destinationText[copyToPos - copyFromPos + 1] = 0;
 }
 
-/* Inserts count bytes of insert at position of text, moving the rest back; count -1 inserts all of insert. */
+/* Inserts insertedCount bytes of insertText at position of text, moving the rest back; -1 inserts all of insertText. */
 void textInsert(char *text, const char *insertText, short position, short insertedCount)
 {
     short length = strlen(text);
@@ -112,7 +112,7 @@ void textInsert(char *text, const char *insertText, short position, short insert
     text[length + insertedCount] = 0;
 }
 
-/* Removes the bytes firstByte..lastByte (inclusive) from text, moving the rest forward. */
+/* Removes the bytes deleteFromPos..deleteToPos (inclusive) from text, moving the rest forward. */
 void textDeleteRange(unsigned char *text, s16 deleteFromPos, s16 deleteToPos)
 {
     s16 length = strlen(text);
@@ -126,7 +126,7 @@ void textDeleteRange(unsigned char *text, s16 deleteFromPos, s16 deleteToPos)
     }
 }
 
-/* Returns the byte index of the first occurrence of pattern in text, or -1. Callers: tu007 (best time digits). */
+/* Returns the byte index of the first occurrence of pattern in text, or -1. Caller: transform_pool.c, which finds the digit tags ("h1", "m1", "num1", "#l", "xx" ...) of the best time, score, status and cursor texts. */
 s16 textFindString(const char *text, const char *pattern)
 {
     s32 i;

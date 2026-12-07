@@ -2,16 +2,16 @@
 #ifndef INCLUDE_OV02_UNIT_TARGET_SUBMIT_H
 #define INCLUDE_OV02_UNIT_TARGET_SUBMIT_H
 
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 #include "shared.h"
 
-void unitTableUpdateFlagged(void);
-void unitTargetFinishScene(void);
-void unitTargetApplyIfSet(BattleUnit *targetBattleUnit);
-void unitTargetApplyLatched(BattleUnit *targetBattleUnit);
-void unitTargetApplyLatchedSecond(BattleUnit *targetBattleUnit);
-void unitTargetApplyPrimary(BattleUnit *targetBattleUnit);
-void unitTargetApplySecondary(BattleUnit *targetBattleUnit);
-void unitTargetApplyTertiary(BattleUnit *targetBattleUnit);
+void unitCamShotAllFlagged(void);
+void unitCamShotFinish(void);
+void unitCamShotTargetIfSet(BattleUnit *targetBattleUnit);
+void unitCamShotTargetLatched(BattleUnit *targetBattleUnit);
+void unitCamShotTargetLatchedSecond(BattleUnit *targetBattleUnit);
+void unitCamShotTargetPrimary(BattleUnit *targetBattleUnit);
+void unitCamShotTargetSecondary(BattleUnit *targetBattleUnit);
+void unitCamShotTargetTertiary(BattleUnit *targetBattleUnit);
 
 #endif /* INCLUDE_OV02_UNIT_TARGET_SUBMIT_H */

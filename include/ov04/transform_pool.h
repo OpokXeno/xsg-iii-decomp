@@ -5,10 +5,10 @@
 #include "shared.h"
 
 /* Functions of ov04/transform_pool.c that other OV04 files call. */
-void actorTableStartChannelSelector(s16 actorIndex, s16 actorSelector);
+void actorTableStartFaceEntry(s16 actorIndex, s16 actorSelector);
 void transformSlotSetup(s16 slot, s16 kind, const Vector4 *position, f32 scale);
 void transformParticleSpawn(s16 kind, Vector4 *position, f32 x, f32 y, f32 z, f32 scale);
-void actorTableStartChannelValue(s16 actorIndex, s16 actorSelector, f32 channelValue);
+void actorTableStartBodyMotion(s16 actorIndex, s16 actorSelector, f32 channelValue);
 
 void stageTextTemplatesInit(void);
 

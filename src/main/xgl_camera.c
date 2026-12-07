@@ -5,19 +5,21 @@
 #include "main/xgl_render.h"
 #include "quadword.h"
 #include "vu0_macro.h"
-#include "main/tu007.h"
+#include "main/xgl_pad.h"
 
 void sdvInitSpecialWork(void);
 void *memset(void *destination, int value, unsigned int count);
 
 typedef int s32;
 
-extern s32 D_005511EC;
+extern s32 gSdvCameraHold;
 
+/* Stores the sdv camera hold flag (gSdvCameraHold): while it is nonzero the camera's focus steps stay still. */
 void sdvStoreValue(s32 storedValue) {
-    D_005511EC = storedValue;
+    gSdvCameraHold = storedValue;
 }
 
+/* Clears the sdv special buffer that replaces the camera pad input; xglCameraPadUpdate calls it after each step. */
 void sdvInitSpecialWork(void)
 {
     memset(&sdvSpecialBuf, 0, sizeof(sdvSpecialBuf));
@@ -39,11 +41,12 @@ void sdvSetCameraPadOverride(int held, int pressed, int repeated, int rightX, in
 
 typedef float f32;
 
+/* Resets the camera to pad port 1, camera state 0 (no pad update) and inactive. */
 void xglCameraResetState(XglCamera *camera)
 {
-  camera->padPort = 1;
-  camera->cameraState = 0;
-  camera->active = 0;
+    camera->padPort = 1;
+    camera->cameraState = 0;
+    camera->active = 0;
 }
 
 extern Vector4 gCameraDefaultClipRange;
@@ -104,7 +107,7 @@ extern Vector4 gCameraResetAngleDelta;
 extern Vector4 gCameraResetPlaceDelta;
 
 /* Clears the travel scale and resets the angle and place deltas. */
-void func_00193A40(XglCamera *camera)
+void xglCameraTravelReset(XglCamera *camera)
 {
     camera->travel.scale = 0.0f;
     QuadwordCopy(&camera->travel.angle_delta, &gCameraResetAngleDelta);
@@ -130,7 +133,7 @@ extern PadRecord PadData[2];
 /* Pad update of the travel focus and scale: steps the focus between 1 and 99 (unless one
  * of R2/L1/R1 is held or sdv holds the camera) and sets the scale from R1 or R2. With the
  * sdv special work active its buttons replace the pads'. */
-void func_00193A78(XglCamera *camera)
+void xglCameraTravelFocus(XglCamera *camera)
 {
     CameraTravel *travel = &camera->travel;
     unsigned short held;
@@ -142,7 +145,7 @@ void func_00193A78(XglCamera *camera)
         held = sdvSpecialBuf.held;
         pressed = sdvSpecialBuf.pressed;
     }
-    if (!(held & CAMERA_FOCUS_BTN_SHIFTS) && D_005511EC == 0) {
+    if (!(held & CAMERA_FOCUS_BTN_SHIFTS) && gSdvCameraHold == 0) {
         if (travel->focus >= CAMERA_FOCUS_HELD_MIN) {
             if ((held & CAMERA_FOCUS_BTN_IN) && travel->focus < CAMERA_FOCUS_MAX) {
                 travel->focus += CAMERA_FOCUS_MIN;
@@ -177,7 +180,7 @@ void xglVectorScaleXYZ(Vector4 *destination, const Vector4 *source, float scale)
 
 /* Scales the travel scale and deltas by focus-dependent factors, x4 while cross is held. From focus 10 on the
  * angle delta keeps the factor of focus 9 and the place delta uses ten times the focus. */
-void func_00193BD0(XglCamera *camera)
+void xglCameraTravelScale(XglCamera *camera)
 {
     CameraTravel *travel = &camera->travel;
     unsigned short held;
@@ -207,9 +210,9 @@ void func_00193BD0(XglCamera *camera)
     }
 }
 
-void func_00193A40(XglCamera *camera);
-void func_00193A78(XglCamera *camera);
-void func_00193BD0(XglCamera *camera);
+void xglCameraTravelReset(XglCamera *camera);
+void xglCameraTravelFocus(XglCamera *camera);
+void xglCameraTravelScale(XglCamera *camera);
 void xglVectorScaleAddXYZ(Vector4 *destination, const Vector4 *source, float scale, const Vector4 *addend);
 void xglMatrixStackUnit(void);
 void xglMatrixStackRotY(float angle);
@@ -259,8 +262,8 @@ void xglCameraPadUpdateFree(XglCamera *camera) {
         deadZone[3] = PadData[1].axisDeadZone[3];
     }
 
-    func_00193A40(camera);
-    func_00193A78(camera);
+    xglCameraTravelReset(camera);
+    xglCameraTravelFocus(camera);
     if (rightY < 0) {
         travel->angle_delta.x = (rightY + deadZone[1]) * -0.00006981317f;
     }
@@ -298,7 +301,7 @@ void xglCameraPadUpdateFree(XglCamera *camera) {
         travel->place_delta.z = (leftY - deadZone[3]) * 0.0002f;
     }
 
-    func_00193BD0(camera);
+    xglCameraTravelScale(camera);
     travel->fov_velocity = travel->fov_velocity * 0.8f + travel->scale;
     travel->fov = travel->fov + travel->fov_velocity;
     xglVectorScaleXYZ(&travel->angle_velocity, &travel->angle_velocity, 0.8f);
@@ -323,7 +326,7 @@ void xglVectorLength(float *destination, const Vector4 *source);
 void xglVectorNormal(Vector4 *destination, const Vector4 *source);
 extern float atan2f(float y, float x);
 
-/* Pad button bits of PadRecord.held and pressed that the chase camera reads. */
+/* Pad button bits of PadRecord.held and pressed that the chase camera reads: L2 and L1 lower and raise the height, START toggles lookAtLocked. */
 #define CAMERA_BTN_DOWN 0x0001
 #define CAMERA_BTN_UP 0x0004
 
@@ -382,14 +385,15 @@ void xglCameraPadUpdateChase(XglCamera *camera) {
         deadZone[3] = PadData[1].axisDeadZone[3];
     }
 
-    func_00193A40(camera);
-    func_00193A78(camera);
+    xglCameraTravelReset(camera);
+    xglCameraTravelFocus(camera);
     Vu0SubVectorXYZ(&forward, &travel->chase_position, &travel->position);
     xglVectorLength(&forwardLength, &forward);
     xglVectorNormal(&forward, &forward);
     distance = xglPointLengthXZ(&travel->chase_position, &travel->position);
 
     if (pressed & CAMERA_BTN_LOCK) {
+        /* lookAtLocked is only toggled here; nothing in the camera code reads it. */
         if (camera->lookAtLocked) {
             camera->lookAtLocked = 0;
         } else {
@@ -467,6 +471,7 @@ void xglCameraPadUpdateChase(XglCamera *camera) {
     travel->rotation.y = -travel->rotation.y;
 }
 
+/* Sets the camera pad port; ports 2 and above fall back to port 1. */
 void xglCameraSetPadPort(XglCamera *camera, s32 port) {
     camera->padPort = port;
     if (port >= 2) {
@@ -529,16 +534,16 @@ void xglVectorScale(Vector4 *scaledVector, const Vector4 *vector, float scale);
 /* The depth range of the camera screen as floats: its minimum and its extent. */
 typedef struct CameraDepthRange {
     float minimum;
-    float range;
+    float extent;
 } CameraDepthRange;
 
-/* Derives the screen offset and scale, the clip range and the projection from the window, resolution and
- * port effect of the camera screen. */
-const unsigned char D_00541294[28] = { 0 };
+const unsigned char gXglCameraZeroRecord28[28] = { 0 };
 
 const AlignedVector4 gDefaultSpringOffset = { 0.0f, 0.0f, 0.0f, 1.0f };
 
-void xglCameraViewScreen(XglCamera *camera, const Vector4 *offset)
+/* Derives the screen offset and scale, the clip range and the projection from the window, resolution and
+ * port effect of the camera screen. */
+void xglCameraViewScreen(XglCamera *camera, const Vector4 *cameraShift)
 {
     XglCameraScreen *screen = &camera->screen;
     float scale;
@@ -551,7 +556,7 @@ void xglCameraViewScreen(XglCamera *camera, const Vector4 *offset)
     offsetY = (screen->window.vector.w + screen->window.vector.y) * 0.5f - screen->resolution.vector.y * 0.5f;
     scale = CAMERA_PROJECTION_SCALE;
     depth.minimum = (float) screen->depthMin;
-    depth.range = (float) (screen->depthMax - screen->depthMin);
+    depth.extent = (float) (screen->depthMax - screen->depthMin);
     if (screen->resolution.vector.z > screen->resolution.vector.w) {
         xglVectorScale(&scaled, &screen->resolution.vector,
                        (CAMERA_GS_COORD_SIZE - __builtin_fabsf(2.0f * offsetX)) / screen->resolution.vector.z);
@@ -566,11 +571,11 @@ void xglCameraViewScreen(XglCamera *camera, const Vector4 *offset)
     screen->projection.z = screen->projection.z * scale;
     screen->screenOffset.x = offsetX + CAMERA_GS_COORD_CENTER;
     screen->screenOffset.y = offsetY + CAMERA_GS_COORD_CENTER;
-    screen->screenOffset.z = depth.minimum + depth.range * 0.5f;
+    screen->screenOffset.z = depth.minimum + depth.extent * 0.5f;
     screen->screenOffset.w = (1.0f - screen->portEffect.z) * 255.0f;
     screen->screenScale.x = (scaled.x * screen->portEffect.x) * 0.5f;
     screen->screenScale.y = -((scaled.y * screen->portEffect.y) * 0.5f);
-    screen->screenScale.z = -(depth.range * 0.5f);
+    screen->screenScale.z = -(depth.extent * 0.5f);
     screen->screenScale.w = (screen->portEffect.z * screen->portEffect.w) * 255.0f;
 }
 
@@ -587,7 +592,7 @@ extern signed char aaiVertexIndex[6][3];
 
 /* Builds the frustum corners and the view/inverse transforms from the screen and travel state, then saves them into
  * the camera. */
-void xglCameraViewTravel(XglCamera *camera, Vector4 *offset)
+void xglCameraViewTravel(XglCamera *camera, Vector4 *cameraShift)
 {
     XglCameraScreen *screen = &camera->screen;
     CameraTravel *travel = &camera->travel;
@@ -612,7 +617,7 @@ void xglCameraViewTravel(XglCamera *camera, Vector4 *offset)
     Vu0MulVector(&travel->frustum.corner[1], &travel->frustum.corner[3], &aspect);
     xglVectorScale(&travel->frustum.corner[0], &travel->frustum.corner[1], -1.0f);
     xglMatrixStackUnit();
-    Vu0SubVectorXYZ(&position, &travel->position, offset);
+    Vu0SubVectorXYZ(&position, &travel->position, cameraShift);
     xglMatrixStackTrans(&position);
     xglMatrixStackRotY(travel->rotation.y);
     xglMatrixStackRotX(travel->rotation.x);
@@ -624,7 +629,7 @@ void xglCameraViewTravel(XglCamera *camera, Vector4 *offset)
 
 /* Copies the travel frustum into the camera volume, saves the view matrix and builds the volume vertices,
  * planes and plane sets. */
-void xglCameraViewVolume(XglCamera *camera, Vector4 *offset) {
+void xglCameraViewVolume(XglCamera *camera, Vector4 *cameraShift) {
     XglCameraScreen *screen;
     CameraTravel *travel;
     CameraVolume *volume;
@@ -643,7 +648,7 @@ void xglCameraViewVolume(XglCamera *camera, Vector4 *offset) {
         QuadwordCopyMatrix(volume->frustum, travel->frustum.matrix);
         xglMatrixStackUnit();
         xglMatrixStackFrustum(volume->frustum[0][2], volume->frustum[1][2], volume->frustum[2][2],
-                      volume->frustum[3][2], screen->clipRange.vector.x, screen->clipRange.vector.y);
+                              volume->frustum[3][2], screen->clipRange.vector.x, screen->clipRange.vector.y);
         xglMatrixStackMul(travel->inverseTransform);
         xglMatrixStackSave(volume->viewMatrix);
         for (j = 0; j < 2; j++) {
@@ -657,16 +662,13 @@ void xglCameraViewVolume(XglCamera *camera, Vector4 *offset) {
                 corner.w = 1.0f;
                 xglVectorMulMat(&volume->vertex[j * 8 + k].vector, travel->transform.rows, &corner);
             }
-            {
             for (k = 0; k < 6; k++) {
                 xglPlaneParameter(&(volume->plane + j * 6)[k].vector,
                                   &(volume->vertex + j * 8)[aaiVertexIndex[k][0]].vector,
                                   &(volume->vertex + j * 8)[aaiVertexIndex[k][1]].vector,
                                   &(volume->vertex + j * 8)[aaiVertexIndex[k][2]].vector);
             }
-            }
         }
-        {
         for (j = 0; j < 4; j++) {
             for (k = 0; k < 3; k++) {
                 volume->planeSet[0][j][k] = volume->plane[k].component[j];
@@ -674,7 +676,6 @@ void xglCameraViewVolume(XglCamera *camera, Vector4 *offset) {
                 volume->planeSet[2][j][k] = volume->plane[k + 6].component[j];
                 volume->planeSet[3][j][k] = volume->plane[k + 9].component[j];
             }
-        }
         }
     }
 }
@@ -686,6 +687,7 @@ void xglCameraScreenInit(XglCamera *camera);
 void xglCameraViewTravel(XglCamera *camera, Vector4 *cameraShift);
 void xglCameraViewVolume(XglCamera *camera, Vector4 *cameraShift);
 
+/* Initializes a camera: resets its state, its screen and its default travel block, then sets the default scale to 1. */
 void xglCameraInit(XglCamera *camera) {
     xglCameraResetState(camera);
     xglCameraScreenInit(camera);
@@ -693,6 +695,7 @@ void xglCameraInit(XglCamera *camera) {
     camera->defaultScale = 1.0f;
 }
 
+/* Camera step without a shift: views the screen, the travel and the volume. */
 void xglCameraMove(XglCamera *camera) {
     Vector4 cameraShift;
 
@@ -702,6 +705,7 @@ void xglCameraMove(XglCamera *camera) {
     xglCameraViewVolume(camera, &cameraShift);
 }
 
+/* Camera step with the shift vector: views the screen, the travel and the volume with it. */
 void xglCameraMoveOffset(XglCamera *camera, Vector4 *cameraShift) {
     xglCameraViewScreen(camera, cameraShift);
     xglCameraViewTravel(camera, cameraShift);
@@ -758,6 +762,7 @@ void xglCameraSetWindow(XglCamera *camera, int left, int top, int right, int bot
     screen->window.vector.w = bottom;
 }
 
+/* Sets the clip range to its defaults: near 0.08 in x and far 12000 in y. */
 void xglCameraResetClipRange(XglCamera *camera) {
     f32 nearClip;
     f32 farClip;

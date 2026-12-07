@@ -1,23 +1,25 @@
 /*
- * OV02 original TU 13: 0x00a86508..0x00a86638 (4 functions)
+ * The item inventory seen by the battle: the character mask of a unit, the item count (99 in the test play), and taking or
+ * adding one item.
  */
 #include "common.h"
 #include "shared.h"
-#include "main/tu060.h"
+#include "main/gameLoopRuntime.h"
 #include "main/battle_shared.h"
 #include "ov02/battle_inventory.h"
 
 /* Item counts run 0..INVENTORY_ITEM_MAX; the add path stops below INVENTORY_ITEM_MAX + 1. */
 #define INVENTORY_ITEM_MAX 99
 
-extern u16 gBattleUnitRowMasks[];
+extern u16 gCharacterMasks[];
 
-/* Returns the bit of the battle unit row (rows count from 1), 0 for a row past BATTLE_UNIT_COUNT. */
-u16 battleGetU16Entry(s32 tableRow) {
+/* Returns the character bit of the unit key (keys count from 1), 0 for a key past BATTLE_UNIT_COUNT; the mask that the
+ * learn checks compare with the action masks of tech attacks and special attacks. */
+u16 battleCharacterMaskGet(s32 tableRow) {
     if (!(tableRow < BATTLE_UNIT_COUNT)) {
         return 0;
     }
-    return gBattleUnitRowMasks[tableRow - 1];
+    return gCharacterMasks[tableRow - 1];
 }
 
 /* Item count seen in battle: INVENTORY_ITEM_MAX while gBattleStatusBlock.statusWords[0] is 1. */
@@ -53,6 +55,6 @@ void battleInventoryAddOne(s32 category, s32 itemId) {
 }
 
 /* .data: the bit of each battle unit row; rows count from 1. */
-u16 gBattleUnitRowMasks[18] = {
+u16 gCharacterMasks[18] = {
     1, 2, 4, 8, 0x10, 0x20, 0x40, 0x80, 0x100, 0x200, 0, 0, 0x1000, 0x2000, 0x4000, 0x8000, 0, 0
 };

@@ -1,15 +1,13 @@
 /*
- * Battle boost gauges (side 0 and side 1), HP and EP clamping, and the quarter-HP check.
- * Original TU 1: 0x00a81558..0x00a81920 (12 functions)
+ * Battle Boost gauges (side 0 and side 1), HP and EP clamping, and the quarter-HP check.
  */
 #include "common.h"
 #include "main/battle_shared.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 #include "ov02/item_pool_bonus.h"
 #include "ov02/calc_hit.h"
 #include "ov02/boost_gauge.h"
 #include "ov02/robo.h"
-#include "ov02/unit_tbl.h"
 
 /* Boost gauge limits: the stock a gauge starts with, the stock count at which it is clamped, and the progress per stock. */
 #define BOOST_STOCK_BASE 3

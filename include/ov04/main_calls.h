@@ -3,11 +3,11 @@
 #define INCLUDE_OV04_MAIN_CALLS_H
 
 #include "shared.h"
-#include "main/tu045.h"
-#include "main/tu162.h"
-#include "main/tu055.h"
+#include "main/nml_model_set.h"
+#include "main/fontQueue.h"
+#include "main/poolBlock.h"
 #include "main/control_entry.h"
-#include "main/tu278.h"
+#include "main/textStep.h"
 #include "main/xgl_2.h"
 #include "main/xeno_actor_motion.h"
 #include "main/xgl_matrix_stack.h"
@@ -24,13 +24,13 @@ void XenoActorRelease(struct XenoActor *actor);
 /* Finds the payload of a loaded resource file; *payload points at its header. */
 int xcLocatePayload(void *payload, void *source);
 void XenoActorResetSolverBodies(struct XenoActor *actor);
-void gsFlagBlockASet(s32 enabled);
-void gsFlagBlockBSet(s32 enabled);
+void gsLetterboxFadeSet(s32 enabled);
+void gsMenuDimFadeSet(s32 enabled);
 
 void pxySetColorScale(Vector4 *color);
 void xglMatrixStackRotZ(float angle);
 void xglMatrixStackScale(const Vector4 *vector);
-void nmlModelSetStoredFlag(XglLightSet *storedFlag);
+void nmlModelSetLight(XglLightSet *storedFlag);
 void nmlModelSetStencil(int stencil);
 void nmlModelSetTransparency(float transparency);
 void nmlModelSetZwrite(int zwrite);
@@ -39,7 +39,7 @@ void nmlModelSetTexture(TxyBlock *block);
 void pxySetAnimTime(float time);
 int pxySubmitModel(PxyModelHeader *modelHeader);
 
-void stepStateSetSecondaryScale(TextStep *textStep, f32 secondaryScale);
+void textStepSetVisibility(TextStep *textStep, f32 secondaryScale);
 
 struct XenoActor *XenoActorAlloc(void);
 void XenoActorPushMatrix(struct XenoActor *actor);
@@ -57,19 +57,19 @@ float floorf(float value);
 float I2F(int integer);
 float xglSin(float angle);
 float xglCos(float angle);
-void cameraSetLookAt(const Vector4 *lookAtPos);
+void cameraSetPosition(const Vector4 *lookAtPos);
 void cameraComputeAngles(Vector4 *fromPos);
-void gsFadeBandDrawA(void);
-void gsFadeOverlayDrawB(void);
+void gsLetterboxFadeDraw(void);
+void gsMenuDimFadeDraw(void);
 void xglRenderClearFrame(void);
 void xglFontQueueTextureBind(u8 *fontBuffer);
-void xglFontSetColorIndex(int index);
+void xglFontSetDepthIndex(int index);
 void xglFontSetColorScale(u8 colorScale);
-int xglFontGetColorIndex(void);
+int xglFontGetDepthIndex(void);
 void xglDirectQueueSubmitRef(void);
 void xglDirectQueueDefer(int sendFlag, int key);
-void movieSetFlagByte(s32 movieSlotId, s32 movieSlotByteOffset, s32 movieFlagValue);
-void blendStateResetMode(TextStep *step, s32 mode);
+void itemNotice(s32 movieSlotId, s32 movieSlotByteOffset, s32 movieFlagValue);
+void textStepBeginClose(TextStep *step, s32 mode);
 s32 xglCdReadQueueClear(void);
 s32 poolInit(s32, s32);
 void xcLoadTablesReset(void);
@@ -90,24 +90,24 @@ void xglCameraInit(XglCamera *camera);
 void xglCameraMove(XglCamera *camera);
 void xglCameraSetPadPort(XglCamera *camera, int port);
 void setCurrentStudio(s32 studio_index);
-void movieBegin(void);
-void movieShutdown(void);
-void movieStepIfActive(void);
-void gsFlagBlockAClear(void);
-void gsFlagBlockBClear(void);
+void messageSystemBegin(void);
+void messageSystemShutdown(void);
+void messageSystemStep(void);
+void gsLetterboxFadeClear(void);
+void gsMenuDimFadeClear(void);
 u8 stateExchangeOn(void);
 u8 stateExchangeOff(void);
 void pxyEnableFlag8(void);
-s32 soundMasterVolumeSet(s32 volume);
+s32 soundEffectReturnSet(s32 volume);
 void soundWorkSource(s32 soundSlot, s32 packetData, s32 packetSize);
-void soundSongSelect(int value);
+void soundLayoutModeSelect(int value);
 u32 soundWorkBufferSize(u32 count);
 void XenoActorDoit(void);
 void XenoActorDisp(void);
 void Vibration_Stop(void);
 void cameraSyncMove(void);
 void xglFontSetFlags(int fontFlags);
-void cameraActiveIndexSet(s32 activeIndex);
+void globalFadeStart(s32 fadeFrames);
 int xglCdServiceIfPending(void);
 void seBankInstall(int id, void *bankAddress);
 int seBankBusy(int id);
@@ -117,8 +117,8 @@ void textStepUpdateFrame(void *textStep);
 void textStepInitDefaults(TextStep *step);
 void blendStateSetModeFlag(TextStep *step, int flag);
 void stepStateSetup(TextStep *step, char *text, int mode);
-void stepStateSetBaseScale(TextStep *step, f32 scale);
+void textStepSetSortKey(TextStep *step, f32 scale);
 void textStepGetScaledOffset(f32 *width, f32 *height, TextStep *step);
-void stepStateSetFirstTag(TextStep *step, int tag);
+void textStepSetColourText(TextStep *step, int tag);
 
 #endif

@@ -2,7 +2,7 @@
  * Battle TU 82: 0x00aaca68..0x00aace98 (12 functions). The command slots and the target lookups of a battle unit.
  */
 #include "common.h"
-#include "main/tu178.h"
+#include "main/mcSaveImage.h"
 #include "ov02/battle_data_records.h"
 #include "ov02/robo.h"
 #include "ov02/robo_battle.h"
@@ -11,33 +11,34 @@
 typedef int s32;
 typedef unsigned char u8;
 
-/* Nonzero while the memory-card save image has flag46 clear. */
-s32 roboAgedEntriesFlagClear(void) {
-    return gXglMcAgedEntries.flag46 == 0;
+/* Nonzero while the cursor memory option (gSaveImage.cursorMemoryOff, byte 0x46 of the option block) is on, that is 0. */
+s32 roboCursorMemoryOn(void) {
+    return gSaveImage.cursorMemoryOff == 0;
 }
 
-s32 roboActorIsSettled(BattleActor *actor);
+s32 roboActorIsManual(BattleActor *actor);
 
-/* 1 when the actor is a player unit whose command slot is active. */
+/* 1 when the actor is a player unit under manual control or the leader, so that its menu choices are remembered. */
 s32 unitCommandSlotActive(BattleActor *actor) {
     s32 isActive;
 
     isActive = 0;
     if (roboCurrentIsPlayer(actor) != 0) {
-        isActive = roboActorIsSettled(actor) != 0;
+        isActive = roboActorIsManual(actor) != 0;
     }
     return isActive;
 }
 
-/* Four s32 slots: the three command slots (0, 2, 3) are reset to -1; slot 1 is the current index. */
-static s32 gUnitCommandSlots[4];
+/* The shared cursor memory of the manually controlled party units: word 0 the target slot, word 1 the command, word 2
+ * the opponent target and word 3 the ally target; words 0, 2 and 3 are reset to -1 before each battle. */
+static s32 gManualCommandMemory[4];
 
 /* Clears the four command slots, then sets slots 0, 2 and 3 to -1. */
 void unitCommandSlotsReset(void) {
-    memset(&gUnitCommandSlots, 0, sizeof(gUnitCommandSlots));
-    gUnitCommandSlots[0] = -1;
-    gUnitCommandSlots[3] = -1;
-    gUnitCommandSlots[2] = -1;
+    memset(&gManualCommandMemory, 0, sizeof(gManualCommandMemory));
+    gManualCommandMemory[0] = -1;
+    gManualCommandMemory[3] = -1;
+    gManualCommandMemory[2] = -1;
 }
 
 void unitSetLinkedIndex(BattleActor *actor, s32 linkedIndex) {
@@ -46,12 +47,12 @@ void unitSetLinkedIndex(BattleActor *actor, s32 linkedIndex) {
 
 /*
  * Stores the value in command slot 0 when the unit's command slot is active. The slot base is held in a local loaded
- * before the call: a plain `gUnitCommandSlots[0] = commandArg` gives 12 words instead of 15.
+ * before the call: a plain `gManualCommandMemory[0] = commandArg` gives 12 words instead of 15.
  */
 void unitSetCommandUnitIndex(BattleActor *actor, s32 commandArg) {
     s32 *commandSlots;
 
-    commandSlots = gUnitCommandSlots;
+    commandSlots = gManualCommandMemory;
     if (unitCommandSlotActive(actor) != 0) {
         commandSlots[0] = commandArg;
     }
@@ -64,7 +65,7 @@ void unitSetCommandIndex(BattleActor *actor, s32 commandIndex)
     extern s32 unitCommandSlotActive();
     s32 *commandSlots;
 
-    commandSlots = gUnitCommandSlots;
+    commandSlots = gManualCommandMemory;
     actor->selectedCommandIndex = commandIndex;
     if (unitCommandSlotActive())
     {
@@ -83,8 +84,8 @@ void unitSetCommandTarget(BattleActor *actor, s32 commandIndex, s32 commandArg)
     s32 *commandSlots;
     CombatCommand *battleSlotEntry;
 
-    commandSlots = gUnitCommandSlots;
-    battleSlotEntry = battleSlotGet(commandIndex);
+    commandSlots = gManualCommandMemory;
+    battleSlotEntry = battleItemRecordGet(commandIndex);
     actor->selectedCommandIndex = commandIndex;
     if (battleSlotEntry->flags & BATTLE_SLOT_TARGETS_ARG_A)
     {
@@ -103,31 +104,31 @@ void unitSetCommandTarget(BattleActor *actor, s32 commandIndex, s32 commandArg)
     }
 }
 
-/* The actor's linked index when the memory-card flag is clear or the argument is set, else 0x13 (meaning not explained). */
+/* The actor's remembered menu position (linkedIndex) when the cursor memory is on or the argument is set, else 0x13, the Attack row of the menu. */
 s32 unitGetLinkedIndex(BattleActor *actor, s32 commandArg) {
-    if (roboAgedEntriesFlagClear() != 0 || commandArg != 0) {
+    if (roboCursorMemoryOn() != 0 || commandArg != 0) {
         return actor->linkedIndex;
     }
     return 0x13;
 }
 
-/* The slot base is held in a local (direct gUnitCommandSlots access gives 15 words instead of 16) and the active test
+/* The slot base is held in a local (direct gManualCommandMemory access gives 15 words instead of 16) and the active test
  * comes first (the not-active early return differs by 3 words). */
 s32 unitGetCommandUnitIndex(BattleActor *actor) {
     s32 *commandSlots;
 
-    commandSlots = gUnitCommandSlots;
+    commandSlots = gManualCommandMemory;
     if (unitCommandSlotActive(actor) != 0) {
         return commandSlots[0];
     }
-    return actor->unitIndex;
+    return actor->targetSlot;
 }
 
 /* Same shape as unitGetCommandUnitIndex. */
 s32 unitGetCommandIndex(BattleActor *actor) {
     s32 *commandSlots;
 
-    commandSlots = gUnitCommandSlots;
+    commandSlots = gManualCommandMemory;
     if (unitCommandSlotActive(actor) != 0) {
         return commandSlots[1];
     }
@@ -170,9 +171,9 @@ s32 unitGetCommandTarget(BattleActor *actor, s32 commandIndex) {
     s32 *commandSlots;
     s32 command;
 
-    commandSlots = gUnitCommandSlots;
-    /* The flag selects the first pair of command words (+0x2D4 and gUnitCommandSlots[2]). */
-    if ((battleSlotGet(commandIndex)->flags & BATTLE_SLOT_TARGETS_ARG_A) != 0) {
+    commandSlots = gManualCommandMemory;
+    /* The flag selects the first pair of command words (+0x2D4 and gManualCommandMemory[2]). */
+    if ((battleItemRecordGet(commandIndex)->flags & BATTLE_SLOT_TARGETS_ARG_A) != 0) {
         command = unitCommandSlotActive(actor) != 0 ? commandSlots[2] : actor->commandArgA;
         /* A combined guard with the fallback in one branch: returning the command first differs by 15 words. */
         if (command == -1 || battleActorHasUnitHandle(roboBattleUnitGet(command, "robo_history.euc.c", 0xCD)) == 0) {
@@ -188,4 +189,4 @@ s32 unitGetCommandTarget(BattleActor *actor, s32 commandIndex) {
 }
 
 /* .bss: the uninitialized data of this file, in address order. */
-static s32 gUnitCommandSlots[4];
+static s32 gManualCommandMemory[4];

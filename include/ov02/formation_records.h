@@ -5,8 +5,10 @@
 #include "shared.h"
 #include "main/battle_shared.h"
 
-void bgmInitEntry(void);
-void bgmResetState(void);
+/* Registers the "bat" native module of the battle scripts and resets the music state (the table is the
+ * whole battle script interface). */
+void batNativesRegister(void);
+void battleMapStateReset(void);
 void formationTablesInit(void);
 void formationBuild(void);
 s32 formationEntryGap(s32 entryId);

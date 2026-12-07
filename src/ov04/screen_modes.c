@@ -18,7 +18,7 @@
 #include "ov04/voice.h"
 #include "ov04/minigame_main.h"
 #include "ov04/pad.h"
-#include "ov04/background.h"
+#include "ov04/backgroundModel.h"
 #include "ov04/helpers.h"
 #include "ov04/cd_read.h"
 
@@ -32,7 +32,7 @@
 #define WAVE_STEP_COUNT 32               /* the title wave steps 0..31 */
 #define UNLOCK_ANNOUNCE_FRAMES 120       /* unlock announcements are checked every this many frames */
 #define UNLOCK_STEP_COUNT 26             /* unlock announcements; unlockStep is 26 when all are done */
-#define PAD_RECORD_COUNT 15              /* the button records 0..14 of the pad display */
+#define PAD_RECORD_COUNT 15              /* the button records 0..14 of the title screen */
 #define TITLE_RECORD_COUNT 15            /* the fifteen title records */
 #define STAGE_UNLOCK_COUNT 6             /* the most stages a player can unlock */
 #define CHARACTER_COUNT 21               /* characters in the character select, wrapping */
@@ -71,7 +71,7 @@ void screenModeClear(void)
 {
     gScreenModeControlStorage.screenMode = 0;
     gScreenModeControlStorage.countdownTicks = 0;
-    backgroundGridReset();
+    backgroundNetReset();
 }
 
 /* Counts the title delay up one tick; after COUNTDOWN_FRAMES ticks it opens the title screen. */
@@ -82,8 +82,8 @@ void screenTitleDelayTick(void)
     }
 }
 
-/* Sets up screen 1: clears the message slots, shows record text 0x380 and sets modeBits 0x800000. */
-void screenModeSetup(void)
+/* Starts the exit sequence (screen 1): clears the message slots, shows record text 0x380 and sets modeBits 0x800000. */
+void exitSequenceStart(void)
 {
     messageSlotsReset(-1);
     gScreenModeControlStorage.messageLogTargetScale = 0;
@@ -108,10 +108,10 @@ void screenExitUpdate(void)
         boardLoadStart(99, 0);
         actorTableRemoveRange(-1, -1);
         backgroundModelSet(-1);
-        backgroundColorTargetSet(0.0f, 0.0f, 0.0f);
+        backgroundNetColorTargetSet(0.0f, 0.0f, 0.0f);
     }
     if (gScreenModeControlStorage.countdownTicks == EXIT_FADE_TICK) {
-        scratchpadSetValueStart(22);
+        screenFadeToBlack(22);
         placedRecordFadeOutRange(0, 125);
     }
     if (gScreenModeControlStorage.countdownTicks++ >= EXIT_SCREEN_TICK) {
@@ -128,7 +128,7 @@ void screenCountdownStart(s16 countdownTicks)
 
 /*
  * One tick of the countdown. Once it reaches zero (read as signed) it opens the title screen and calls
- * scratchpadSetValueEnd(0x14).
+ * screenFadeFromBlack(0x14).
  */
 void screenCountdownTick(void)
 {
@@ -141,7 +141,7 @@ void screenCountdownTick(void)
     remainingTicksSigned = remainingTicks << TICK_COUNT_BITS;
     if (remainingTicksSigned <= 0) {
         titleScreenOpen();
-        scratchpadSetValueEnd(0x14);
+        screenFadeFromBlack(0x14);
     }
 }
 
@@ -157,7 +157,7 @@ void titleScreenOpen(void)
     placedRecordFadeOutRange(42, 73);
     placedRecordFadeOutRange(107, 125);
     buttonHistoryClear();
-    gsFlagBlockASet(0);
+    gsLetterboxFadeSet(0);
     soundDefaultSlotReset();
     for (; titleRecord < 7; titleRecord++) {
         {
@@ -236,11 +236,11 @@ void titleScreenOpen(void)
 extern s16 gWaveColorPatterns[][3];
 extern s16 gSoundTestTracks[][2];
 
-/* One frame of the pad-display screen: runs the countdown, colours and waves the button records, steps the lifts
+/* One frame of the title screen (screen 3): runs the countdown, colours and waves the button records, steps the lifts
  * (boardLiftsUpdate), announces unlocks, pulses the record of each pressed button, runs the sound test and checks the
  * cheat codes typed with the pad (FREE ALL STAGE, NOW SOUND TEST, EDIT LIMITED/UNLIMITED, SECRET STAGE,
  * STAGE RAPIDLOAD/ONMEMORY, MASTER CODE). START leaves the screen. */
-void screenModePadDisplayUpdate(void)
+void titleScreenUpdate(void)
 {
     s16 colorPattern;
     PlacedRecord *colorRecord;
@@ -251,7 +251,7 @@ void screenModePadDisplayUpdate(void)
 
     gTransformPool->slots[4].kind = -1;
     if (gScreenModeControlStorage.countdownTicks == 10) {
-        soundCueByKind(Get_Rnd(0, 3), 1);
+        characterVoicePlay(Get_Rnd(0, 3), 1);
     }
     if (gScreenModeControlStorage.countdownTicks != COUNTDOWN_ENDED) {
         if (gScreenModeControlStorage.countdownTicks++ >= COUNTDOWN_FRAMES) {
@@ -404,29 +404,29 @@ void screenModePadDisplayUpdate(void)
             }
         } else {
             if (PadData[0].pressed & PAD_CIRCLE) {
-                soundCueByKind(0, gScreenModeControlStorage.menuCursor - SOUND_TEST_MUSIC_TRACKS + 1);
+                characterVoicePlay(0, gScreenModeControlStorage.menuCursor - SOUND_TEST_MUSIC_TRACKS + 1);
             }
             if (PadData[0].pressed & PAD_CROSS) {
-                soundCueByKind(1, gScreenModeControlStorage.menuCursor - SOUND_TEST_MUSIC_TRACKS + 1);
+                characterVoicePlay(1, gScreenModeControlStorage.menuCursor - SOUND_TEST_MUSIC_TRACKS + 1);
             }
             if (PadData[0].pressed & PAD_TRIANGLE) {
-                soundCueByKind(2, gScreenModeControlStorage.menuCursor - SOUND_TEST_MUSIC_TRACKS + 1);
+                characterVoicePlay(2, gScreenModeControlStorage.menuCursor - SOUND_TEST_MUSIC_TRACKS + 1);
             }
             if (PadData[0].pressed & PAD_SQUARE) {
-                soundCueByKind(3, gScreenModeControlStorage.menuCursor - SOUND_TEST_MUSIC_TRACKS + 1);
+                characterVoicePlay(3, gScreenModeControlStorage.menuCursor - SOUND_TEST_MUSIC_TRACKS + 1);
             }
         }
     }
     if (codeButtonPressed == 1 && gCheatCodesEnabled == 1) {
         if (buttonHistoryMatches("LRLRLR88224466Z") == 1) {
-            soundCueByKind(0, 3);
+            characterVoicePlay(0, 3);
             buttonHistoryClear();
             gScreenModeControlStorage.unlockedStages = STAGE_UNLOCK_COUNT;
             recordTextShow("FREE ALL STAGE!", 0x54, 0x4C, 0x40, 0x18, 0.75f, 0, 0x78);
             messageLogAddEntry(0x236);
         }
         if (buttonHistoryMatches("UDLR8246Z") == 1) {
-            soundCueByKind(0, 4);
+            characterVoicePlay(0, 4);
             gScreenModeControlStorage.modeBits |= SCREEN_MODE_SOUND_TEST;
             recordTextShow("NOW SOUND TEST!", 0x54, 0x4C, 0x40, 0x18, 0.75f, 0, 0x78);
             gScreenModeControlStorage.menuCursor = 0;
@@ -436,37 +436,37 @@ void screenModePadDisplayUpdate(void)
         }
         if (buttonHistoryMatches("4646LRLR4646LRLRZ") == 1) {
             if (gOptionWords.flags & OPTION_EDIT_UNLIMITED) {
-                soundCueByKind(1, 2);
+                characterVoicePlay(1, 2);
                 gOptionWords.flags &= ~OPTION_EDIT_UNLIMITED;
                 recordTextShow("EDIT LIMITED!", 0x54, 0x64, 0x40, 0x18, 0.75f, 0, 0x78);
                 messageLogAddEntry(0x238);
             } else {
-                soundCueByKind(1, 1);
+                characterVoicePlay(1, 1);
                 gOptionWords.flags |= OPTION_EDIT_UNLIMITED;
                 recordTextShow("EDIT UNLIMITED!", 0x54, 0x4C, 0x40, 0x18, 0.75f, 0, 0x78);
                 messageLogAddEntry(0x237);
             }
         }
         if (buttonHistoryMatches("UUDDLRLR62") == 1) {
-            soundCueByKind(1, 7);
+            characterVoicePlay(1, 7);
             gScreenModeControlStorage.unlockedStages = intMaxCapped(gScreenModeControlStorage.unlockedStages, 0, 8);
             recordTextShow("SECRET STAGE!", 0x54, 0x64, 0x40, 0x18, 0.75f, 0, 0x78);
         }
         if (buttonHistoryMatches("2648LLLLRRRRZ") == 1) {
             if (gOptionWords.flags & OPTION_STAGE_ONMEMORY) {
-                soundCueByKind(1, 6);
+                characterVoicePlay(1, 6);
                 gOptionWords.flags &= ~OPTION_STAGE_ONMEMORY;
                 recordTextShow("STAGE RAPIDLOAD!", 0x54, 0x40, 0x40, 0x18, 0.75f, 0, 0x78);
                 messageLogAddEntry(0x234);
             } else {
-                soundCueByKind(0, 5);
+                characterVoicePlay(0, 5);
                 gOptionWords.flags |= OPTION_STAGE_ONMEMORY;
                 recordTextShow("STAGE ONMEMORY!", 0x54, 0x4C, 0x40, 0x18, 0.75f, 0, 0x78);
                 messageLogAddEntry(0x235);
             }
         }
         if (buttonHistoryMatches("882264U8U4U2U6D8D4D2D6LRZLRZ") == 1) {
-            soundCueByKind(0, 5);
+            characterVoicePlay(0, 5);
             gCheatCodesEnabled = 1;
             gMasterCodeActive = 1;
             gOptionWords.flags |= OPTION_MASTER_CODE;
@@ -502,14 +502,14 @@ void mainMenuOpen(void)
     gScreenModeControlStorage.menuTextColors[6] = 0x808F5F00;
     gScreenModeControlStorage.menuTexts[7] = -1;
     gScreenModeControlStorage.screenMode = SCREEN_MAIN_MENU;
-    gsFlagBlockBSet(1);
+    gsMenuDimFadeSet(1);
 }
 
 void helpMenuOpen(void);
 
 /*
  * One frame of the main menu (screen 4): menu input, a popup for choice -3, and the screen the player chose:
- * 0 stage groups, 1 character select, 2 board editor, 3 options, 4 help, 5 and -1 the title, 6 screen 1.
+ * 0 stage groups, 1 character select, 2 board editor, 3 options, 4 help, 5 and -1 the title, 6 the exit sequence (exitSequenceStart).
  */
 void mainMenuUpdate(void)
 {
@@ -548,11 +548,11 @@ void mainMenuUpdate(void)
     case MAIN_MENU_CHOICE_CHARACTER_SELECT:
         characterSelectOpen();
         menuCursorInit(1);
-        gsFlagBlockBSet(0);
+        gsMenuDimFadeSet(0);
         break;
     case MAIN_MENU_CHOICE_BOARD_EDITOR:
         boardEditorOpen(1);
-        gsFlagBlockBSet(0);
+        gsMenuDimFadeSet(0);
         break;
     case MAIN_MENU_CHOICE_OPTIONS:
         optionMenuOpen(gScreenModeControlStorage.screenMode);
@@ -565,11 +565,11 @@ void mainMenuUpdate(void)
     case -1:
     case MAIN_MENU_CHOICE_TITLE:
         titleScreenOpen();
-        gsFlagBlockBSet(0);
+        gsMenuDimFadeSet(0);
         break;
     case MAIN_MENU_CHOICE_SCREEN_SETUP:
-        screenModeSetup();
-        gsFlagBlockBSet(0);
+        exitSequenceStart();
+        gsMenuDimFadeSet(0);
         break;
     }
     if (menuChoice >= -1) {
@@ -721,7 +721,7 @@ void characterSelectUpdate(void)
     }
 }
 
-/* Opens the menu of screen 5: a title and nine entries, each with a long text. Not sure it is the help. */
+/* Opens the help menu (screen 5): a title and nine topics, each with a popup text. */
 void helpMenuOpen(void)
 {
     s32 i;
@@ -737,7 +737,7 @@ void helpMenuOpen(void)
     gScreenModeControlStorage.menuTexts[HELP_MENU_ENTRY_COUNT] = -1;
     gScreenModeControlStorage.screenMode = SCREEN_HELP_MENU;
     gScreenModeControlStorage.countdownTicks = COUNTDOWN_ENDED;
-    gsFlagBlockBSet(1);
+    gsMenuDimFadeSet(1);
 }
 
 /* One frame of the help menu (screen 5): the countdown must end before the menu takes input; choices 0..8 set countdownTicks. */
@@ -761,7 +761,7 @@ void helpMenuUpdate(void)
     switch (menuChoice) {
     case -1:
         mainMenuOpen();
-        gsFlagBlockBSet(0);
+        gsMenuDimFadeSet(0);
         menuCursorInit(1);
         break;
     case MENU_CHOICE_POPUP:

@@ -1,5 +1,5 @@
 /*
- * OV01 title screen (X2 src/ov02/title.c): loads the title assets and runs the menu; returns the overlay and entry to run next.
+ * OV01 title screen: loads the title assets, runs the menu with the background movie and returns the overlay and entry to run next.
  */
 #include "common.h"
 #include "ov01/frame_end_hook.h"
@@ -13,7 +13,7 @@
 #include "main/Packet.h"
 #include "main/xgl_render.h"
 #include "main/xenoActor.h"
-#include "main/movie_player.h"
+#include "main/moviePlayer.h"
 #include "main/xc_decode.h"
 #include "main/control_entry.h"
 #include "main/sound_driver.h"
@@ -23,9 +23,9 @@
 #define TITLE_ALPHA_MAX 0x80
 /* Frames the input stays locked after a cursor move. */
 #define TITLE_INPUT_LOCKOUT_FRAMES 4
-/* Number of menu groups (gTitleState.groupSlot, gTitleGroupRows). */
-#define TITLE_GROUP_COUNT 4
-/* Texture coordinate stride of one menu slot; the disc row uses the same stride. */
+/* Number of menu rows (gTitleState.rowEntry, gTitleRowY). */
+#define TITLE_MENU_ROWS 4
+/* Texture coordinate stride of one menu name; the disc row uses the same stride. */
 #define TITLE_SLOT_TEXTURE_STRIDE 0x120
 /* Size argument of the sceVif1PkAddDataN calls that send gTitleSlotPacket. */
 #define TITLE_SLOT_PACKET_SIZE 0x34
@@ -36,17 +36,17 @@
 /* Size of one image region (textures, background, model) and the offset of the PNG work area in it. */
 #define TITLE_IMAGE_REGION_SIZE 0xE0000
 #define TITLE_PNG_WORK_OFFSET 0x1E0000
-/* Light counts: gTitleLightAngles holds the directions and gTitleLightPoints the points (lights[i + directions]). */
+/* Light counts: gTitleLightAngles holds the directions and gTitleLightColors the colours (lights[i + directions]). */
 #define TITLE_LIGHT_DIRECTION_COUNT 7
-#define TITLE_LIGHT_POINT_COUNT 8
+#define TITLE_LIGHT_COLOR_COUNT 8
 /* Movie index played when the title restarts. */
 #define TITLE_MOVIE_RESTART_INDEX 0x31
 /* Frames of the title before its sound starts; the frame counter is then saturated at TITLE_FRAMES_DONE. */
 #define TITLE_SOUND_START_FRAMES 150
 #define TITLE_FRAMES_DONE 0x1000
-/* Voice ids: the cursor move (group change) and the accept of a group. */
-#define TITLE_VOICE_CURSOR_MOVE 1
-#define TITLE_VOICE_ACCEPT 2
+/* System sound numbers (seVoiceStartDefault): the cursor move and the accept of an entry. */
+#define TITLE_SOUND_CURSOR_MOVE 1
+#define TITLE_SOUND_ACCEPT 2
 
 void xglFontPrintDirect(const char *text);
 
@@ -77,15 +77,15 @@ extern TitleFrameTags gTitleFrameTags;
 
 /* The state of the title screen. */
 typedef struct TitleState {
-    s32 tagValue;                           /* +0x00 */
-    s32 backgroundTag;                      /* +0x04: passed to titleSendBackground by titleDrawMenu */
+    s32 titlePicture;                       /* +0x00: address of the decoded title1.png */
+    s32 backgroundPicture;                  /* +0x04: address of the decoded titlebg.png, passed to titleSendBackground by titleDrawMenu */
     void *textures;                         /* +0x08 */
     struct XenoActor *actor;                 /* +0x0C */
     u8 *model;                               /* +0x10 */
     u8 *modelB;                              /* +0x14 */
     u8 *modelC;                              /* +0x18 */
     u8 *motion;                              /* +0x1C */
-    s32 selectedGroup;                      /* +0x20 */
+    s32 cursorRow;                          /* +0x20: menu row under the cursor */
     s32 unk_24;                             /* +0x24 */
     short fade_level;                       /* +0x28 */
     short unk_2A;                           /* +0x2A */
@@ -93,7 +93,7 @@ typedef struct TitleState {
     unsigned char unk_2E;                   /* +0x2E */
     unsigned char disc;                 /* +0x2F: the disc number */
     unsigned char unmodeled_30[8];
-    signed char groupSlot[4];               /* +0x38 */
+    signed char rowEntry[4];                /* +0x38: entry shown in each menu row, -1 for none */
     unsigned char unmodeled_3C[4];
     float lights[24][4];                    /* +0x40 */
 } TitleState;
@@ -107,8 +107,8 @@ void xglRenderClearDepth(void);
 
 void *memset(void *destination, int value, unsigned int count);
 
-/* Result of the title's no-group case: always 0. */
-int titleNoGroupResult(void) {
+/* Result of the title's cursor row -2 case: always 0. */
+int titleZeroResult(void) {
     return 0;
 }
 
@@ -156,21 +156,22 @@ void titleSendDirectBlock(void) {
 extern int gTitleBackgroundPacket[];
 extern unsigned char gTitleBackgroundUploadPacket[];
 
-/* Sends the background strips of the title: four 0x3800-quadword uploads from tagValue, each with its own sprite tag. */
-void titleSendBackground(XglPacket *packet, s32 tagValue, s32 mode)
+/* Sends the background strips of the title: four 0x3800-quadword uploads from pictureBase, each with its own sprite tag; depth is
+ * the z value written in the two corner vertices of every strip sprite. */
+void titleSendBackground(XglPacket *packet, s32 pictureBase, s32 depth)
 {
     int uploadOffset = 0;
     int stripRow;
 
     gTitleBackgroundPacket[27] = gTitleState.menuAlpha;
-    gTitleBackgroundPacket[34] = mode;
-    gTitleBackgroundPacket[42] = mode;
+    gTitleBackgroundPacket[34] = depth;
+    gTitleBackgroundPacket[42] = depth;
     for (stripRow = -0xE0; stripRow < 0xE0; stripRow += 0x70) {
         if (stripRow == 0x70) {
             gTitleBackgroundPacket[27] = TITLE_ALPHA_MAX;
         }
         sceVif1PkRef(packet, gTitleBackgroundUploadPacket, 7, 0, 0, 0);
-        sceVif1PkRef(packet, (void *) (tagValue + uploadOffset), TITLE_STRIP_QWC, 0, VIF_CODE_DIRECTHL | TITLE_STRIP_QWC, 0);
+        sceVif1PkRef(packet, (void *) (pictureBase + uploadOffset), TITLE_STRIP_QWC, 0, VIF_CODE_DIRECTHL | TITLE_STRIP_QWC, 0);
         uploadOffset += 0x38000;
         gTitleBackgroundPacket[33] = stripRow * 16 + 0x7FF7;
         gTitleBackgroundPacket[41] = stripRow * 16 + 0x86F7;
@@ -179,7 +180,7 @@ void titleSendBackground(XglPacket *packet, s32 tagValue, s32 mode)
     }
 }
 
-/* Packet slot callback of xglFontPrintExtFunc: closes the open direct block, sends the background, then reopens it. */
+/* Packet name callback of xglFontPrintExtFunc: closes the open direct block, sends the background, then reopens it. */
 void titleVifPacketReopen(XglPacket **packetSlot) {
     u32 *openTagWord;
     XglPacket *slotPacket;
@@ -196,7 +197,7 @@ void titleVifPacketReopen(XglPacket **packetSlot) {
             }
         }
     }
-    titleSendBackground(*packetSlot, gTitleState.tagValue, -1);
+    titleSendBackground(*packetSlot, gTitleState.titlePicture, -1);
     sceVif1PkOpenDirectHLCode(*packetSlot, 0);
 }
 
@@ -222,15 +223,15 @@ typedef struct TitleSlotPacket {
 } TitleSlotPacket;
 extern TitleSlotPacket gTitleSlotPacket;
 extern u64 gTitleFadePacket[];
-extern u16 gTitleGroupRows[];
+extern u16 gTitleRowY[];
 void xglPacketTextureTrans(void *textures);
 void xglFontPrintExtFunc(int priority, void (*function)(XglPacket **packetSlot), int argument);
 
-/* Draws the title menu: the menu packet, one slot sprite per group row, the disc row and the fade packet when faded. */
+/* Draws the title menu: the menu packet, one entry sprite per menu row, the disc sprite, the background and the fade packet when fading. */
 void titleDrawMenu(void)
 {
     XglPacket *packet;
-    int groupIndex;
+    int rowIndex;
 
     packet = xglPacketGetCurrent();
     sceVif1PkCnt(packet, 0);
@@ -238,7 +239,7 @@ void titleDrawMenu(void)
     xglPacketTextureTrans(gTitleState.textures);
     gTitleSlotPacket.u1 = 0x8C0;
     gTitleSlotPacket.alpha = gTitleState.menuAlpha;
-    for (groupIndex = 0; groupIndex < TITLE_GROUP_COUNT; groupIndex++) {
+    for (rowIndex = 0; rowIndex < TITLE_MENU_ROWS; rowIndex++) {
         int posX;
         int posY;
         int width;
@@ -246,14 +247,14 @@ void titleDrawMenu(void)
         int u;
         int y;
 
-        y = gTitleGroupRows[groupIndex];
+        y = gTitleRowY[rowIndex];
         gTitleSlotPacket.tex0 = 0x2007618669343800;
         height = 0x11;
         u = 0x700;
         posX = 0xB7;
         posY = y + 1;
         width = 0x8D;
-        if (gTitleState.selectedGroup != groupIndex) {
+        if (gTitleState.cursorRow != rowIndex) {
             gTitleSlotPacket.tex0 = 0x2007630669343800;
             posY = y + 4;
             u = 0x810;
@@ -261,7 +262,7 @@ void titleDrawMenu(void)
             width = 0x5D;
             height = 0xB;
         }
-        if (gTitleState.groupSlot[groupIndex] != -1) {
+        if (gTitleState.rowEntry[rowIndex] != -1) {
             int xPos = posX * 16 + 0x6FF8;
             int yPos = posY * 16 + 0x71F7;
 
@@ -277,7 +278,7 @@ void titleDrawMenu(void)
     }
     gTitleSlotPacket.u1 = 0x780;
     gTitleSlotPacket.tex0 = 0x2007610669343800;
-    for (groupIndex = 0; groupIndex < 5; groupIndex++) {
+    for (rowIndex = 0; rowIndex < 5; rowIndex++) {
         int posX;
         int posY;
         int width;
@@ -285,19 +286,19 @@ void titleDrawMenu(void)
         int slotIndex;
 
         posX = 0xC3;
-        posY = gTitleGroupRows[groupIndex];
+        posY = gTitleRowY[rowIndex];
         width = 0x78;
         height = 0x12;
-        if (gTitleState.selectedGroup != groupIndex) {
+        if (gTitleState.cursorRow != rowIndex) {
             posX = 0xD7;
             width = 0x50;
             posY += 3;
             height = 0xC;
         }
-        if (groupIndex == 4) {
+        if (rowIndex == 4) {
             break;
         }
-        slotIndex = gTitleState.groupSlot[groupIndex];
+        slotIndex = gTitleState.rowEntry[rowIndex];
         if (slotIndex != -1) {
             int slotOffset = slotIndex * TITLE_SLOT_TEXTURE_STRIDE;
             int xPos = posX * 16 + 0x6FF8;
@@ -321,7 +322,7 @@ void titleDrawMenu(void)
     gTitleSlotPacket.v1 = gTitleState.disc * TITLE_SLOT_TEXTURE_STRIDE + 0x480;
     sceVif1PkCnt(packet, 0);
     sceVif1PkAddDataN(packet, &gTitleSlotPacket, TITLE_SLOT_PACKET_SIZE);
-    titleSendBackground(packet, gTitleState.backgroundTag, 0);
+    titleSendBackground(packet, gTitleState.backgroundPicture, 0);
     xglFontPrintExtFunc(0, titleVifPacketReopen, 0);
     if (gTitleState.menuAlpha < TITLE_ALPHA_MAX) {
         gTitleState.actor->drawFlags |= ACTOR_STATE_FADING;
@@ -393,30 +394,30 @@ void titleFadeTransition(int fadeMode) {
     xglSleep();
 }
 
-extern unsigned char gMovieIndexTable[];
-/* The movie slot of the title: gTitleMovieSlot holds a pointer to it, and its movie index is the byte at +0x07. */
-typedef struct TitleMovieSlot {
+extern unsigned char gMovieSuccessorTable[];
+/* The file name of the title movie ("titlebg1.sfd"): gTitleMovieName holds a pointer to it, and the digit of the clip number is the byte at +0x07. */
+typedef struct TitleMovieName {
     unsigned char unmodeled_00[0x07];
-    s8 movieIndex;                          /* +0x07 */
-} TitleMovieSlot;
-/* gTitleMovieSlot: the movie file name (its slot pointer) and two more words of the movie state. */
+    s8 clipDigit;                          /* +0x07 */
+} TitleMovieName;
+/* gTitleMovieName: the pointer to the movie file name, the string of successor clips ("231312") and one more word. */
 typedef struct TitleMovie {
-    TitleMovieSlot *slot;
+    TitleMovieName *name;
     s32 unk04;
     char unk08[8];
 } TitleMovie;
-extern TitleMovie gTitleMovieSlot;
+extern TitleMovie gTitleMovieName;
 
-void moviePlayerStartFile(s32 movie, TitleMovieSlot *slot);
+void moviePlayerStartFile(s32 movie, TitleMovieName *name);
 
-/* Starts the title movie: index 0x31 when restarting, otherwise the next index from gMovieIndexTable, picked by xglSRand() & 1. */
-void titleAdvanceMovie(s32 movie, s32 restartMovie) {
-    if (restartMovie != 0) {
-        gTitleMovieSlot.slot->movieIndex = TITLE_MOVIE_RESTART_INDEX;
+/* Starts the title movie: clip digit '1' (0x31) when restarting, otherwise the successor digit from gMovieSuccessorTable, picked by xglSRand() & 1. */
+void titleAdvanceMovie(s32 movie, s32 restartClip) {
+    if (restartClip != 0) {
+        gTitleMovieName.name->clipDigit = TITLE_MOVIE_RESTART_INDEX;
     } else {
-        gTitleMovieSlot.slot->movieIndex = gMovieIndexTable[(gTitleMovieSlot.slot->movieIndex * 2) + (xglSRand() & 1)];
+        gTitleMovieName.name->clipDigit = gMovieSuccessorTable[(gTitleMovieName.name->clipDigit * 2) + (xglSRand() & 1)];
     }
-    moviePlayerStartFile(movie, gTitleMovieSlot.slot);
+    moviePlayerStartFile(movie, gTitleMovieName.name);
 }
 
 /* The two vectors Title clears, as unions: an alias-0 store keeps the resource stores behind them, and a pointer to a member
@@ -445,13 +446,13 @@ extern char *gTitleBackgroundPath;
 extern char *gTitleModelPath;
 extern char *gTitleMotionPath;
 extern float gTitleLightAngles[TITLE_LIGHT_DIRECTION_COUNT][2];
-extern Vector4 gTitleLightPoints[TITLE_LIGHT_POINT_COUNT];
+extern Vector4 gTitleLightColors[TITLE_LIGHT_COLOR_COUNT];
 extern Vector4 gTitleLightDirection;
 extern short gGameBootMode;
 void xglPadSetDefaults(void);
 void xglRenderGlobalFadeReset(void);
 void slotReleaseFixedSlots(void);
-s32 soundMasterVolumeSet(s32 volume);
+s32 soundEffectReturnSet(s32 volume);
 int xglCdDiskCheck(void);
 int xglCdServiceIfPending(void);
 int xglCdGetFileSize(const char *path);
@@ -465,7 +466,7 @@ void xglMatrixStackRotX(float angle);
 void xglMatrixStackRotY(float angle);
 void xglMatrixStackSave(float matrix[4][4]);
 void xglVectorMulMat(Vector4 *destination, Matrix4 matrix, Vector4 *source);
-void pxySetHeaderScanEnabled(int enabled);
+void pxySetFieldMode(int enabled);
 void moviePlayerSetDimensions(int width, int height);
 s32 moviePlayerSetupObject(MoviePlayerRecord *player, s32 movieWorkAreaBase, int unused);
 s32 moviePlayerReleaseHandle(MoviePlayerRecord *player);
@@ -484,7 +485,7 @@ int saveScreenRun(int mode);
 #define TITLE_ENTRY(overlay, entry) ((unsigned int) (entry) + ((overlay) << 24))
 
 void Game(void);
-void runGuardedStep(void);
+void dataModeRun(void);
 
 /* .data: the initialized data of this file, in address order (all of it before Title, whose literals follow the
    resource paths). */
@@ -603,7 +604,7 @@ TitleSlotPacket gTitleSlotPacket = {
     { 0, 0 }
 };
 
-u16 gTitleGroupRows[8] = {
+u16 gTitleRowY[8] = {
     340, 357, 374, 391, 391, 0, 0, 0
 };
 
@@ -623,7 +624,7 @@ u64 gTitleFadeBuffer[18] = {
     0x8DF700008FF8ULL, 0x0ULL
 };
 
-TitleMovie gTitleMovieSlot = { (TitleMovieSlot *) "titlebg1.sfd", 0, "231312" };
+TitleMovie gTitleMovieName = { (TitleMovieName *) "titlebg1.sfd", 0, "231312" };
 
 /* The text Title prints first to reset the font mode. */
 const char gTitleFontModeText[] = "$init;";
@@ -645,7 +646,7 @@ float gTitleLightAngles[7][2] = {
     { 1.57079601f, 0.0f }
 };
 
-Vector4 gTitleLightPoints[8] = {
+Vector4 gTitleLightColors[8] = {
     { 0.800000012f, 0.800000012f, 0.800000012f, 0.0f },
     { 0.5f, 0.5f, 0.5f, 0.0f },
     { 0.5f, 0.5f, 0.5f, 0.0f },
@@ -659,7 +660,8 @@ Vector4 gTitleLightPoints[8] = {
 Vector4 gTitleLightDirection = { 0.0f, 0.0f, 1.0f, 1.0f };
 
 
-/* The title screen: loads the title data, runs the menu loop until a group is accepted, then returns the next overlay entry (0 or -1 for no entry). */
+/* The title screen: loads the title data, runs the menu loop until an entry is accepted, then returns the next overlay entry:
+ * overlay in the top byte, function address in the low 24 bits; 0 restarts the title and an overlay of 1 is skipped by the dispatcher. */
 unsigned int Title(void)
 {
     MoviePlayerRecord movie;
@@ -674,7 +676,7 @@ unsigned int Title(void)
     int inputLockout;
     int moveDir;
     int padRepeat;
-    int nextGroup;
+    int nextRow;
     int frames;
     int i;
     int disc;
@@ -685,7 +687,7 @@ unsigned int Title(void)
     xglRenderGlobalFadeReset();
     slotReleaseFixedSlots();
     xglRenderClearDepth();
-    soundMasterVolumeSet(0x3265);
+    soundEffectReturnSet(0x3265);
     xglFontPrintDirect(gTitleFontModeText);
     titleSendFrameTags();
     do {
@@ -712,10 +714,10 @@ unsigned int Title(void)
     gTitleState.textures = (void *) 0xE00000;
     fileSize = xglCdGetFileSize(gTitleMenuTexturePath);
     xglCdReadFile(gTitleMenuTexturePath, gTitleState.textures, 0, 0);
-    gTitleState.tagValue = (s32) gTitleState.textures + ((fileSize + (TITLE_DATA_ALIGN - 1)) & -TITLE_DATA_ALIGN);
+    gTitleState.titlePicture = (s32) gTitleState.textures + ((fileSize + (TITLE_DATA_ALIGN - 1)) & -TITLE_DATA_ALIGN);
     if (xglCdGetFileSize(gTitleTexturePath) > 0) {
         PngContext pngContext;
-        s32 texBase = gTitleState.tagValue;
+        s32 texBase = gTitleState.titlePicture;
         s32 pngWork = texBase + TITLE_PNG_WORK_OFFSET;
 
         pngContext.fileData = (u8 *) (texBase + TITLE_IMAGE_REGION_SIZE);
@@ -723,12 +725,12 @@ unsigned int Title(void)
         xglCdReadFile(gTitleTexturePath, pngContext.fileData, 0, 0);
         pngContextInit(&pngContext, (void *) pngWork);
         pngContextReadInfo(&pngContext);
-        pngContextReadImage(&pngContext, (void *) gTitleState.tagValue);
+        pngContextReadImage(&pngContext, (void *) gTitleState.titlePicture);
     }
-    gTitleState.backgroundTag = gTitleState.tagValue + TITLE_IMAGE_REGION_SIZE;
+    gTitleState.backgroundPicture = gTitleState.titlePicture + TITLE_IMAGE_REGION_SIZE;
     if (xglCdGetFileSize(gTitleBackgroundPath) > 0) {
         PngContext pngContext;
-        s32 backgroundBase = gTitleState.backgroundTag;
+        s32 backgroundBase = gTitleState.backgroundPicture;
         s32 pngWork = backgroundBase + TITLE_PNG_WORK_OFFSET;
 
         pngContext.fileData = (u8 *) (backgroundBase + TITLE_IMAGE_REGION_SIZE);
@@ -736,9 +738,9 @@ unsigned int Title(void)
         xglCdReadFile(gTitleBackgroundPath, pngContext.fileData, 0, 0);
         pngContextInit(&pngContext, (void *) pngWork);
         pngContextReadInfo(&pngContext);
-        pngContextReadImage(&pngContext, (void *) gTitleState.backgroundTag);
+        pngContextReadImage(&pngContext, (void *) gTitleState.backgroundPicture);
     }
-    gTitleState.model = (u8 *) (gTitleState.backgroundTag + TITLE_IMAGE_REGION_SIZE);
+    gTitleState.model = (u8 *) (gTitleState.backgroundPicture + TITLE_IMAGE_REGION_SIZE);
     fileSize = xglCdGetFileSize(gTitleModelPath);
     gTitleState.motion = gTitleState.model + ((fileSize + (TITLE_DATA_ALIGN - 1)) & -TITLE_DATA_ALIGN);
     fileSize = xglCdGetFileSize(gTitleMotionPath);
@@ -788,26 +790,26 @@ unsigned int Title(void)
         gTitleState.lights[i][1] = direction.y;
         gTitleState.lights[i][2] = direction.z;
     }
-    for (i = 0; i < TITLE_LIGHT_POINT_COUNT; i++) {
-        gTitleState.lights[i + TITLE_LIGHT_DIRECTION_COUNT][0] = gTitleLightPoints[i].x;
-        gTitleState.lights[i + TITLE_LIGHT_DIRECTION_COUNT][1] = gTitleLightPoints[i].y;
-        gTitleState.lights[i + TITLE_LIGHT_DIRECTION_COUNT][2] = gTitleLightPoints[i].z;
+    for (i = 0; i < TITLE_LIGHT_COLOR_COUNT; i++) {
+        gTitleState.lights[i + TITLE_LIGHT_DIRECTION_COUNT][0] = gTitleLightColors[i].x;
+        gTitleState.lights[i + TITLE_LIGHT_DIRECTION_COUNT][1] = gTitleLightColors[i].y;
+        gTitleState.lights[i + TITLE_LIGHT_DIRECTION_COUNT][2] = gTitleLightColors[i].z;
     }
-    pxySetHeaderScanEnabled(1);
+    pxySetFieldMode(1);
     do {
         xglSleep();
         mcStatus[0].value = xglMcMain();
     } while (mcStatus[0].pair.slot0 == LOGO_MC_STATUS_BUSY || mcStatus[0].pair.slot0 == LOGO_MC_STATUS_ERROR || mcStatus[0].pair.slot1 == LOGO_MC_STATUS_BUSY || mcStatus[0].pair.slot1 == LOGO_MC_STATUS_ERROR);
     if (save_found[0] > 0 || save_found[1] > 0 || save_found[2] > 0) {
-        gTitleState.selectedGroup = 1;
+        gTitleState.cursorRow = 1;
     } else {
-        gTitleState.selectedGroup = 0;
+        gTitleState.cursorRow = 0;
     }
     gTitleState.unk_24 = -1;
-    gTitleState.groupSlot[0] = 0;
-    gTitleState.groupSlot[1] = 1;
-    gTitleState.groupSlot[2] = 2;
-    gTitleState.groupSlot[3] = -1;
+    gTitleState.rowEntry[0] = 0;
+    gTitleState.rowEntry[1] = 1;
+    gTitleState.rowEntry[2] = 2;
+    gTitleState.rowEntry[3] = -1;
     inputLockout = TITLE_INPUT_LOCKOUT_FRAMES;
     titleSendFrameTags();
     gTitleState.fade_level = TITLE_FADE_MAX;
@@ -846,24 +848,24 @@ unsigned int Title(void)
                 moveDir = 1;
             }
             if (moveDir != 0) {
-                nextGroup = gTitleState.selectedGroup;
+                nextRow = gTitleState.cursorRow;
                 for (;;) {
-                    nextGroup += moveDir;
-                    if (nextGroup < 0) {
-                        nextGroup = 0;
+                    nextRow += moveDir;
+                    if (nextRow < 0) {
+                        nextRow = 0;
                         break;
                     }
-                    if (nextGroup >= TITLE_GROUP_COUNT) {
-                        nextGroup = gTitleState.selectedGroup;
+                    if (nextRow >= TITLE_MENU_ROWS) {
+                        nextRow = gTitleState.cursorRow;
                         break;
                     }
-                    if (gTitleState.groupSlot[nextGroup] != -1) {
+                    if (gTitleState.rowEntry[nextRow] != -1) {
                         break;
                     }
                 }
-                if (nextGroup != gTitleState.selectedGroup) {
-                    gTitleState.selectedGroup = nextGroup;
-                    seVoiceStartDefault(TITLE_VOICE_CURSOR_MOVE);
+                if (nextRow != gTitleState.cursorRow) {
+                    gTitleState.cursorRow = nextRow;
+                    seVoiceStartDefault(TITLE_SOUND_CURSOR_MOVE);
                     if (inputLockout < TITLE_INPUT_LOCKOUT_FRAMES) {
                         inputLockout = TITLE_INPUT_LOCKOUT_FRAMES;
                     }
@@ -901,23 +903,24 @@ unsigned int Title(void)
         xglSleep();
     }
 accepted:
-    seVoiceStartDefault(TITLE_VOICE_ACCEPT);
+    seVoiceStartDefault(TITLE_SOUND_ACCEPT);
     moviePlayerReleaseHandle(&movie);
     soundWorkSource(0, 0, 0);
     XenoActorPoolInitDefault();
     titleSendFrameTags();
     xglSleep();
-    switch (gTitleState.selectedGroup) {
+    /* Cursor rows -2, -1 and 4 and the entry value 4 cannot be produced by the menu logic; they stay as shipped. */
+    switch (gTitleState.cursorRow) {
     case -2:
         gGameBootMode = -2;
-        return titleNoGroupResult();
+        return titleZeroResult();
     case -1:
         return TITLE_ENTRY(1, logoShowSlides);
     case 0:
     case 1:
     case 2:
     case 3:
-        switch (i = gTitleState.groupSlot[gTitleState.selectedGroup]) {
+        switch (i = gTitleState.rowEntry[gTitleState.cursorRow]) {
         case 0:
             titleFadeTransition(0);
             gGameBootMode = 0;
@@ -937,7 +940,7 @@ accepted:
         case 2:
             titleFadeTransition(0);
             gGameBootMode = 2;
-            return TITLE_ENTRY(2, runGuardedStep);
+            return TITLE_ENTRY(2, dataModeRun);
         case 4:
             titleFadeTransition(1);
             return -1;

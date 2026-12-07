@@ -8,7 +8,7 @@
 #include "ov04/board_play.h"
 #include "ov04/minigame_main.h"
 #include "ov04/option_state.h"
-#include "main/tu065.h"
+#include "main/gameLoop.h"
 #include "ov04/work_area.h"
 
 /* The number of boards in gBoardTable (boardClear with -1 empties all of them). */
@@ -51,8 +51,8 @@ void boardClear(s16 boardIndex)
             board->liftTravel[lift] = -1;
             board->liftDirection[lift] = LIFT_DIRECTION_COLUMN_DOWN;
         }
-        board->counterA = 1;
-        board->counterB = 1;
+        board->quota = 1;
+        board->characterCount = 1;
     }
     gScreenModeControlStorage.cursor.cellGroupIndex = 9;
     gScreenModeControlStorage.cursor.rowIndex = 4;
@@ -60,9 +60,9 @@ void boardClear(s16 boardIndex)
     gScreenModeControlStorage.target = gScreenModeControlStorage.cursor;
     gScreenModeControlStorage.lastMessage = -1;
     gScreenModeControlStorage.modeBits &= ~SCREEN_MODE_PAUSED;
-    gScreenModeControlStorage.placedKindAD = 0;
-    gScreenModeControlStorage.placedKindC = 0;
-    gScreenModeControlStorage.placedKindD = 0;
+    gScreenModeControlStorage.blockAndGoalCount = 0;
+    gScreenModeControlStorage.startCount = 0;
+    gScreenModeControlStorage.goalCount = 0;
     gScreenModeControlStorage.inputDelayTicks = 0;
     /* Slots 6 up to the moving actors; not sure what slot 6 holds. */
     for (i = 6; i < MOVING_ACTOR_TRANSFORM_FIRST; i++) {
@@ -87,8 +87,8 @@ void boardPlaceRandomBlocks(s16 boardIndex)
     }
 }
 
-/* Creates the models of board boardIndex (its cells and lifts), counts the placed kinds and checks the master
-   code pattern. */
+/* Creates the models of board boardIndex (its cells and lifts), counts the blocks and goals (placedKindAD), the goals
+   (placedKindD) and the starts (placedKindC), and checks the master code pattern. */
 void boardModelsCreate(s16 boardIndex)
 {
     BoardImage *board = &gBoardTable[boardIndex];
@@ -101,9 +101,9 @@ void boardModelsCreate(s16 boardIndex)
     s16 railSlot;
     s16 cell;
 
-    gScreenModeControlStorage.placedKindAD = 0;
-    gScreenModeControlStorage.placedKindC = 0;
-    gScreenModeControlStorage.placedKindD = 0;
+    gScreenModeControlStorage.blockAndGoalCount = 0;
+    gScreenModeControlStorage.startCount = 0;
+    gScreenModeControlStorage.goalCount = 0;
     for (cellGroup = 0; cellGroup < BOARD_CELL_GROUPS; cellGroup++) {
         for (row = 0; row < BOARD_ROWS; row++) {
             for (column = 0; column < BOARD_COLUMNS; column++) {
@@ -115,14 +115,14 @@ void boardModelsCreate(s16 boardIndex)
                         coord.columnIndex = column;
                         boardCellModelCreate(&coord);
                         if (cell >= 1 && cell <= 5) {
-                            gScreenModeControlStorage.placedKindAD++;
+                            gScreenModeControlStorage.blockAndGoalCount++;
                         }
                         if (cell >= 19 && cell <= 23) {
-                            gScreenModeControlStorage.placedKindAD++;
-                            gScreenModeControlStorage.placedKindD++;
+                            gScreenModeControlStorage.blockAndGoalCount++;
+                            gScreenModeControlStorage.goalCount++;
                         }
                         if (cell >= 14 && cell <= 18) {
-                            gScreenModeControlStorage.placedKindC++;
+                            gScreenModeControlStorage.startCount++;
                         }
                     }
                 }
@@ -146,8 +146,8 @@ void boardModelsCreate(s16 boardIndex)
         }
         boardCellTransformSetup(railSlot, &board->liftCoords[lift], CELL_KIND_RAIL);
         boardCellTransformSetup(LIFT_FIRST_SLOT + lift, &board->liftCoords[lift], cell);
-        boardCellTransformSetup(LIFT_END_FIRST_SLOT + lift, &coord, cell);
-        gTransformPool->slots[LIFT_END_FIRST_SLOT + lift].opacity = 0.5f; /* half transparent: 1 is opaque */
+        boardCellTransformSetup(LIFT_GHOST_FIRST_SLOT + lift, &coord, cell);
+        gTransformPool->slots[LIFT_GHOST_FIRST_SLOT + lift].opacity = 0.5f; /* half transparent: 1 is opaque */
     }
     /* Master code: kinds 6, 7 and 8 are each set again on a second cell, and kind 9 sits at (5, 3, 6). */
     if ((GAME_LOOP_BLOCK->loopFlags & 0x8000000) && board->cells[BOARD_CELL_INDEX(4, 3, 1)] == 6
@@ -252,10 +252,11 @@ void boardShift(s16 direction)
     boardModelsCreate(0);
 }
 
-/* .data: the spare board pointer (the start of the fixed work area) and the board and rank text tables. */
+/* .data: the spare board pointer (the start of the fixed work area), the cell kind table and the text prefixes and suffixes
+   of the rank and board texts. */
 BoardImage *gSpareBoard = (BoardImage *) MINIGAME_WORK_AREA->spareBoard;
 
-ScreenEffectEntry gBoardCellKindTable[25] = {
+CellKindEntry gBoardCellKindTable[25] = {
     { -1, 0, 0, 0, 0, { 0, 0, 0 }, 0, { 0, 0, 0 }, 0, { 0, 0, 0 } },
     { 1, 0, 1, 1, 255, { 0, 0, 0 }, 255, { 0, 0, 0 }, 255, { 0, 0, 0 } },
     { 15, 90, 1, 1, 255, { 0, 0, 0 }, 255, { 0, 0, 0 }, 255, { 0, 0, 0 } },

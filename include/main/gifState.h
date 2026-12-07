@@ -2,7 +2,7 @@
 #ifndef INCLUDE_MAIN_GIFSTATE_H
 #define INCLUDE_MAIN_GIFSTATE_H
 
-/* Types owned by main/tu218 and shared with other TUs (unified 2026-11-20 from the TU-local copies; offsets measured with the compiler). */
+/* GifStatusBlock, owned by gif_state_model.c and shared with gifState.c (unified 2026-11-20 from the TU-local copies; offsets measured with the compiler). */
 
 #include "shared.h"
 
@@ -22,12 +22,12 @@ typedef struct GifStatusBlock {
     int depth;                  /* +0x1C: the Z of the camera quad (gifStateSetDepth sets it) */
     f32 ratio;
     f32 ratioStep;              /* +0x24: gifStateSetDecrease; the draw functions lower ratio by it */
-    int subWindow[4];           /* +0x28: nmlModelUseSubWindow; word 0 is the flag gifStateDrawBreakShards tests,
+    int modeParams[4];           /* +0x28: gifStateSetModeParam; word 0 is the flag gifStateDrawBreakShards tests,
                                  * gifStateDrawFadeQuad moves its corners by all four */
-    f32 subWindowValue[4];      /* +0x38: nmlModelSetSubWindowValue */
+    f32 modeFloatParams[4];      /* +0x38: gifStateSetModeFloatParam */
     int decreaseGate;           /* +0x48: tested for 0 before the draw functions lower ratio by ratioStep */
     u8 unmodeled_4c[0x50 - 0x4C];
-    Vector4 mulColor;           /* +0x50: the model multiply colour nmlModelSetMulColor sets;
+    Vector4 blurDirection;           /* +0x50: the model multiply colour gifStateSetBlurDirection sets;
                                  * gifStateDrawCameraQuad scales it by blur into its offset */
 } GifStatusBlock;
 

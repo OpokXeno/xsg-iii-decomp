@@ -1,8 +1,6 @@
 #include "common.h"
 #include "shared.h"
 
-/* Row-major 4x4 float matrix. */
-
 void xglMatrixFromAxes(Matrix4 matrix, const Vector4 *firstRowAxis, const Vector4 *secondRowAxis, const Vector4 *thirdRowAxis);
 void xglVectorScaleXYZ(Vector4 *destination, const Vector4 *source, float scale);
 void xglVectorNormal(Vector4 *destination, const Vector4 *source);
@@ -32,9 +30,9 @@ void xglVu1ReadFloatRegisters(void)
     }
 }
 
-/* Transposes a 4x4 matrix. The source is copied first because callers pass the
+/* Transposes a 4x4 matrix (the name "reverse" is a label). The source is copied first because callers pass the
  * same matrix as both arguments (xglMatrixFromAxes). */
-void xglMatrixReverseInPlace(Matrix4 transposed, Matrix4 original)
+void xglMatrixTranspose(Matrix4 transposed, Matrix4 original)
 {
     Matrix4 originalCopy;
 
@@ -92,5 +90,5 @@ void xglMatrixFromAxes(Matrix4 matrix, const Vector4 *firstRowAxis, const Vector
     matrix[3][3] = 1.0f;
     matrix[3][0] = matrix[3][1] = matrix[3][2] = 0.0f;
 
-    xglMatrixReverseInPlace(matrix, matrix);
+    xglMatrixTranspose(matrix, matrix);
 }

@@ -1,39 +1,42 @@
 /*
- * OV02 original TU 40: 0x00a8e120..0x00a8e830 (10 functions)
+ * Battle formation records: the party and enemy formation tables, the pick of the next enemy entry and the placement of both
+ * sides. The file also holds the native method table of the battle scripts (the "bat" module).
  */
 #include "common.h"
-#include "main/tu065.h"
+#include "main/gameLoop.h"
 #include "ov02/formation_records.h"
 #include "ov02/battle_turn_order.h"
-#include "ov02/mons_slot.h"
+#include "ov02/battleMapRecord.h"
 #include "ov02/battle_advance.h"
 #include "shared.h"
-#include "main/tu176.h"
+#include "main/partyRoster.h"
 #include "main/battle_shared.h"
 #include "ov02/battle_data_records.h"
 #include "main/find_native_method.h"
 
-extern SbNativeMethod bgmNativeTable[];
-extern const char bgmModuleName[8];
+extern SbNativeMethod gBatNativeTable[];
+extern const char gBatModuleName[8];
 s32 sbNativeOwnerAdd(const char *, SbNativeMethod *);
 
-/* Registers the BGM module name and native table with sbNativeOwnerAdd, then resets the BGM state. */
-void bgmInit(void) {
-    sbNativeOwnerAdd(bgmModuleName, bgmNativeTable);
-    bgmResetState();
+/* Registers the "bat" native module of the battle scripts (name and native table) with sbNativeOwnerAdd, then resets the
+ * background music state. */
+void batNativesInit(void) {
+    sbNativeOwnerAdd(gBatModuleName, gBatNativeTable);
+    battleMapStateReset();
 }
 
-void bgmInitEntry(void) {
-    bgmInit();
+/* Entry of the battle script natives set-up (see batNativesInit). */
+void batNativesRegister(void) {
+    batNativesInit();
 }
 
-extern f32 unitTblCachedFloat;
-extern s32 bgmIndex;
+extern f32 gBattleMapAngle;
+extern s32 gMapFieldType;
 
-/* Zeroes the cached angle float and the background music index. */
-void bgmResetState(void) {
-    unitTblCachedFloat = 0.0f;
-    bgmIndex = 0;
+/* Zeroes the battle map angle and the map field type. */
+void battleMapStateReset(void) {
+    gBattleMapAngle = 0.0f;
+    gMapFieldType = 0;
 }
 
 /* Returns the party formation record table. */
@@ -78,8 +81,8 @@ static s32 gFormationCandidates[64];
 
 void *memset(void *destination, int value, unsigned int count);
 
-/* Picks the formation entry of the next enemy: a block whose lead key matches gSbThreadBlock and whose unit keys are all
- * listed in gSbThreadBlock, chosen at random from the candidates. Returns the entry's unk_05, or 0 without a candidate. */
+/* Picks the formation entry of the next enemy: a block whose lead key matches gBattleRequest and whose unit keys are all
+ * listed in gBattleRequest, chosen at random from the candidates. Returns the entry's unk_05, or 0 without a candidate. */
 s32 formationPickEntry(void)
 {
     FormationRecord *enemyRecords;
@@ -103,17 +106,17 @@ s32 formationPickEntry(void)
         rank = GAME_LOOP_BLOCK->activeHandle - 0x1010000;
     }
     for (i = 1; i < BLOCK_ENTRY_SCAN_END; i++) {
-        candidateBlock = battleBlockEntryGet(i);
+        candidateBlock = battleFormationEntryGet(i);
         allIdsListed = 1;
-        if (candidateBlock->ids[0] == gSbThreadBlock.unk_00 && (candidateBlock->unk_06 == 0 || candidateBlock->unk_06 == rank)) {
+        if (candidateBlock->ids[0] == gBattleRequest.unk_00 && (candidateBlock->unk_06 == 0 || candidateBlock->unk_06 == rank)) {
             for (j = 0; j < BLOCK_ENTRY_ID_COUNT && allIdsListed; j++) {
                 if (candidateBlock->ids[j] != 0) {
-                    for (k = 0; k < gSbThreadBlock.unk_04; k++) {
-                        if (candidateBlock->ids[j] == gSbThreadBlock.unk_08[k]) {
+                    for (k = 0; k < gBattleRequest.unk_04; k++) {
+                        if (candidateBlock->ids[j] == gBattleRequest.unk_08[k]) {
                             break;
                         }
                     }
-                    if (k >= gSbThreadBlock.unk_04) {
+                    if (k >= gBattleRequest.unk_04) {
                         allIdsListed = 0;
                     }
                 }
@@ -125,13 +128,13 @@ s32 formationPickEntry(void)
     }
     if (candidateCount <= 0) {
         /* An empty loop, as in the original. */
-        for (i = 0; i < gSbThreadBlock.unk_04; i++) {
+        for (i = 0; i < gBattleRequest.unk_04; i++) {
         }
-        enemyRecords[0].entryId = gSbThreadBlock.unk_00;
+        enemyRecords[0].entryId = gBattleRequest.unk_00;
         return 0;
     }
     entryNumber = gFormationCandidates[rnd(candidateCount - 1)];
-    candidateBlock = battleBlockEntryGet(entryNumber);
+    candidateBlock = battleFormationEntryGet(entryNumber);
     for (i = 0; i < BLOCK_ENTRY_ID_COUNT; i++) {
         enemyRecords[i].entryId = candidateBlock->ids[i];
     }
@@ -238,134 +241,135 @@ s32 formationEntryGap(s32 entryId)
     return gap;
 }
 
-/* Native method table of the BGM module: name, function, argument count; a null name ends it. */
+/* Native method table of the battle scripts (the "bat" module, not music): name, function, argument count; a null name
+ * ends it. */
 int VPadDisable();
 int VPadEnable();
 int VPadSet();
 int batScale();
 int batSetLight();
-int battleContextTailGet();
-int bgmPlay();
-int cdChannelPollFlag();
-int initLight();
-int overlayBlockEnable();
+int batEneSet();
+int batMapFieldTypeSet();
+int batRainLoadWait();
+int batInitLight();
+int batRainOff();
 int partsHide();
 int partsShow();
-int runEffSet();
-int runEffWait();
-int runtimeSetFog();
-int sbNativeArgPairApply();
-int sbNativeArgPairApplyAlt();
-int sbNativeArgPairCall();
-int sbNativeArgTripleCall();
-int sbNativeBoostGaugeByteSet();
-int sbNativeCommandUsable();
-int sbNativeFindUnit();
-int sbNativeFlagReset();
-int sbNativeFlagSetByKey();
-int sbNativeIndexForward();
-int sbNativePickTarget();
-int sbNativeRandom();
-int sbNativeRandomFacing();
-int sbNativeRecordPointsAdd();
-int sbNativeSeVoicePlay();
-int sbNativeSeVoiceStop();
-int sbNativeSetColor();
-int sbNativeSideIsOnly();
-int sbNativeSlotFlagsSet();
-int sbNativeSoundSlot0Play();
-int sbNativeSoundSlot1Play();
-int sbNativeSoundSlot1Wait();
-int sbNativeSrsPrepare();
-int sbNativeSrsSpawn();
-int sbNativeSuspendEnter();
-int sbNativeSuspendLeave();
-int sbNativeUnitCommand();
-int sbNativeUnitFlagTest();
-int sbNativeUnitLiveNumRead();
-int sbNativeUnitRefresh();
-int sbNativeUnitRefreshPhase();
-int sbNativeUnitReset();
-int sbNativeUnitSetMode();
-int sbNativeUnitSetupPhase();
-int sbNativeUnitStatApply();
-int sbNativeUnitStatBitsUpdate();
-int sbNativeUnitStatFlagSet();
-int sbNativeUnitStatRowMask();
-int sbNativeUnitTryEffect();
-int sbNativeUnitTryEffectQuiet();
-int sbNativeValueForward();
-int sbNativeVoiceBusy();
-int sbNativeVoicePosition();
-int sbSavedThreadSlotGet();
-int seVoiceClearCurrent();
+int batCaption();
+int batCaptionWait();
+int batSetFog();
+int batTecParaGet();
+int batPartyParaGet();
+int batUnitParaGet();
+int batUnitParaSet();
+int batPartyParaSet();
+int batThinkChk();
+int batTgtBicGet();
+int batMsgOff();
+int batMsgOn();
+int batLearnSPSet();
+int batTgtGet();
+int batRnd();
+int batMapAngle();
+int batSpAdd();
+int batMsgOpen();
+int batMsgClose();
+int batMapColor();
+int batTgtBicOnlyChk();
+int batLearnElSet();
+int batBgm();
+int batAdxPlay();
+int batAdxWait();
+int batRainLoad();
+int batRain();
+int batCinemaOn();
+int batCinemaOff();
+int batThinkSet();
+int batBoostAct();
+int batLiveGet();
+int batThinkG();
+int batMotGet();
+int batThinkDmgG();
+int batMotSet();
+int batFaceSet();
+int batStatSet();
+int batStatBadProtect();
+int batStatClr();
+int batStatGet();
+int batBoost();
+int batBoostChk();
+int batSndMode();
+int batMsgWait();
+int batShowCursor();
+int batTutorial();
+int batHideCursor();
 
-SbNativeMethod bgmNativeTable[61] = {
-    { "thinkG", sbNativeUnitRefresh, 1 },
-    { "thinkDmgG", sbNativeUnitReset, 1 },
-    { "thinkSet", sbNativeUnitCommand, 4 },
-    { "tgtGet", sbNativePickTarget, 2 },
-    { "tgtBicGet", sbNativeFindUnit, 3 },
-    { "tgtBicOnlyChk", sbNativeSideIsOnly, 2 },
-    { "unitParaGet", sbNativeArgPairCall, 2 },
-    { "unitParaSet", sbNativeArgTripleCall, 3 },
-    { "tecParaGet", sbNativeArgPairApply, 2 },
-    { "partyParaGet", sbNativeArgPairApplyAlt, 2 },
-    { "partyParaSet", sbNativeBoostGaugeByteSet, 3 },
-    { "thinkChk", sbNativeCommandUsable, 3 },
-    { "statGet", sbNativeUnitStatRowMask, 2 },
-    { "statSet", sbNativeUnitStatApply, 3 },
-    { "statClr", sbNativeUnitStatFlagSet, 3 },
-    { "boost", sbNativeUnitTryEffect, 2 },
-    { "boostChk", sbNativeUnitTryEffectQuiet, 2 },
-    { "boostAct", sbNativeUnitFlagTest, 1 },
-    { "statBadProtect", sbNativeUnitStatBitsUpdate, 3 },
-    { "spAdd", sbNativeRecordPointsAdd, 2 },
-    { "rnd", sbNativeRandom, 1 },
+SbNativeMethod gBatNativeTable[61] = {
+    { "thinkG", batThinkG, 1 },
+    { "thinkDmgG", batThinkDmgG, 1 },
+    { "thinkSet", batThinkSet, 4 },
+    { "tgtGet", batTgtGet, 2 },
+    { "tgtBicGet", batTgtBicGet, 3 },
+    { "tgtBicOnlyChk", batTgtBicOnlyChk, 2 },
+    { "unitParaGet", batUnitParaGet, 2 },
+    { "unitParaSet", batUnitParaSet, 3 },
+    { "tecParaGet", batTecParaGet, 2 },
+    { "partyParaGet", batPartyParaGet, 2 },
+    { "partyParaSet", batPartyParaSet, 3 },
+    { "thinkChk", batThinkChk, 3 },
+    { "statGet", batStatGet, 2 },
+    { "statSet", batStatSet, 3 },
+    { "statClr", batStatClr, 3 },
+    { "boost", batBoost, 2 },
+    { "boostChk", batBoostChk, 2 },
+    { "boostAct", batBoostAct, 1 },
+    { "statBadProtect", batStatBadProtect, 3 },
+    { "spAdd", batSpAdd, 2 },
+    { "rnd", batRnd, 1 },
     { "VPadEnable", VPadEnable, 0 },
     { "VPadDisable", VPadDisable, 0 },
     { "VPadSet", VPadSet, 1 },
-    { "msgOn", sbNativeFlagSetByKey, 1 },
-    { "msgOff", sbNativeFlagReset, 0 },
-    { "msgOpen", sbNativeSeVoicePlay, 3 },
-    { "msgWait", sbNativeVoiceBusy, 0 },
-    { "msgClose", sbNativeSeVoiceStop, 0 },
-    { "tutorial", sbSavedThreadSlotGet, 0 },
-    { "showCursor", sbNativeVoicePosition, 2 },
-    { "hideCursor", seVoiceClearCurrent, 0 },
-    { "setFog", runtimeSetFog, 8 },
-    { "initLight", initLight, 0 },
+    { "msgOn", batMsgOn, 1 },
+    { "msgOff", batMsgOff, 0 },
+    { "msgOpen", batMsgOpen, 3 },
+    { "msgWait", batMsgWait, 0 },
+    { "msgClose", batMsgClose, 0 },
+    { "tutorial", batTutorial, 0 },
+    { "showCursor", batShowCursor, 2 },
+    { "hideCursor", batHideCursor, 0 },
+    { "setFog", batSetFog, 8 },
+    { "initLight", batInitLight, 0 },
     { "setLight", batSetLight, 1 },
-    { "mapAngle", sbNativeRandomFacing, 2 },
-    { "mapColor", sbNativeSetColor, 3 },
-    { "learnSPset", sbNativeIndexForward, 1 },
-    { "learnElset", sbNativeSlotFlagsSet, 1 },
-    { "mapFieldType", bgmPlay, 1 },
-    { "sndMode", sbNativeValueForward, 1 },
-    { "bgm", sbNativeSoundSlot0Play, 1 },
-    { "adxPlay", sbNativeSoundSlot1Play, 1 },
-    { "adxWait", sbNativeSoundSlot1Wait, 0 },
-    { "caption", runEffSet, 1 },
-    { "captionWait", runEffWait, 0 },
+    { "mapAngle", batMapAngle, 2 },
+    { "mapColor", batMapColor, 3 },
+    { "learnSPset", batLearnSPSet, 1 },
+    { "learnElset", batLearnElSet, 1 },
+    { "mapFieldType", batMapFieldTypeSet, 1 },
+    { "sndMode", batSndMode, 1 },
+    { "bgm", batBgm, 1 },
+    { "adxPlay", batAdxPlay, 1 },
+    { "adxWait", batAdxWait, 0 },
+    { "caption", batCaption, 1 },
+    { "captionWait", batCaptionWait, 0 },
     { "scale", batScale, 2 },
-    { "rainLoad", sbNativeSrsPrepare, 0 },
-    { "rainLoadWait", cdChannelPollFlag, 0 },
-    { "rain", sbNativeSrsSpawn, 0 },
-    { "rainOff", overlayBlockEnable, 0 },
-    { "faceSet", sbNativeUnitSetupPhase, 2 },
-    { "eneSet", battleContextTailGet, 0 },
+    { "rainLoad", batRainLoad, 0 },
+    { "rainLoadWait", batRainLoadWait, 0 },
+    { "rain", batRain, 0 },
+    { "rainOff", batRainOff, 0 },
+    { "faceSet", batFaceSet, 2 },
+    { "eneSet", batEneSet, 0 },
     { "partsHide", partsHide, 2 },
     { "partsShow", partsShow, 2 },
-    { "cinemaOn", sbNativeSuspendEnter, 0 },
-    { "cinemaOff", sbNativeSuspendLeave, 0 },
-    { "motSet", sbNativeUnitSetMode, 2 },
-    { "motGet", sbNativeUnitRefreshPhase, 1 },
-    { "liveGet", sbNativeUnitLiveNumRead, 1 },
+    { "cinemaOn", batCinemaOn, 0 },
+    { "cinemaOff", batCinemaOff, 0 },
+    { "motSet", batMotSet, 2 },
+    { "motGet", batMotGet, 1 },
+    { "liveGet", batLiveGet, 1 },
     { 0, 0, 0 },
 };
 
-/* Name of the BGM native owner. */
-const char bgmModuleName[8] = "bat";
+/* Name of the battle script native module. */
+const char gBatModuleName[8] = "bat";
 
 /* Default party formation records, copied by formationTablesInit. */
 PartyRecordTable gPartyRecordDefaults = {

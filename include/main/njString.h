@@ -46,10 +46,10 @@ typedef struct NjString {
     f32 blue;                           /* 0x10 */
     f32 alpha;                          /* 0x14 */
     s32 styleFlags;                     /* 0x18 NJ_STRING_STYLE_* */
-    unsigned char *text;                /* 0x1C markup text, see njStringLayoutText */
-    s32 word20;                         /* 0x20 */
-    s32 layoutCount;                    /* 0x24 */
-    s32 layoutLimit;                    /* 0x28 */
+    unsigned char *text;                /* 0x1C window API: markup text, see njStringLayoutText. Line API: the depth (GS Z) of the text, default 0x00FFFFF0 */
+    s32 lineStep;                         /* 0x20 line API: pixels between two lines, default 24 */
+    s32 layoutCount;                    /* 0x24 width of the widest line of the last line layout */
+    s32 lineText;                    /* 0x28 line API: the markup text pointer (set by njStringSetLineText) */
     unsigned char *nextText;            /* 0x2C text after the last line break njStringLayoutLine laid out */
     f32 originX;                        /* 0x30 pen origin of the last draw */
     f32 originY;                        /* 0x34 */
@@ -57,19 +57,19 @@ typedef struct NjString {
     s8 iconCount;                       /* 0xF8 */
     u8 zoomX;                           /* 0xF9 default "$zoom" x, two decimal digits */
     u8 zoomY;                           /* 0xFA default "$zoom" y */
-    u8 lineCount;                       /* 0xFB lines in the text at layoutLimit */
-    s32 wordFC;                         /* 0xFC */
+    u8 lineCount;                       /* 0xFB lines in the text at lineText */
+    s32 wordFC;                         /* 0xFC set by njStringSetWordFC, cleared by njStringResetWindow, never read by njString.c */
     s16 visibleLineSpan;                /* 0x100 lines shown after firstVisibleLine */
     s16 currentLine;                    /* 0x102 line being laid out; the line count after a layout */
-    s16 firstVisibleLine;               /* 0x104 */
+    s16 firstVisibleLine;               /* 0x104 window API: first line shown */
     s16 layoutFirstVisibleLine;         /* 0x106 firstVisibleLine the layout was last built for; 255 = never laid out */
 } NjString;
 
 
-void njStringSetCounter(NjString *string, s32 limit);
+void njStringSetLineText(NjString *string, s32 limit);
 void njStringSetPosition(NjString *string, f32 x, f32 y);
 void njStringSetZoom(NjString *string, s8 zoomX, s8 zoomY);
-void njStringSetTextNoLayout(NjString *string, unsigned char *text);
+void njStringSetDepth(NjString *string, unsigned char *text);
 void njStringSetWord20(NjString *string, s32 value);
 void njStringSetColor(NjString *string, s32 red, s32 green, s32 blue);
 void njStringSetAlpha(NjString *string, s32 alpha);

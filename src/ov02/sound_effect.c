@@ -34,14 +34,14 @@ void seBindObjectSound(SeEmitter *emitter, void *bank) {
     unitSoundSlotAssign(emitter->boundUnit, bank);
 }
 
-/* Sets the sound state from the bank. */
-void seSetSoundStateValue(void *bank) {
+/* Stores the bank as the current action sound (soundSlotStateSet). */
+void seCurrentBankSet(void *bank) {
     seInitOnce();
     soundSlotStateSet(bank);
 }
 
-/* Loads the bank's sound event (the name suggests a state index; the body calls soundSlotLoadEvent). */
-void seSetStateIndex(void *bank) {
+/* Loads the bank into the event slot (soundSlotLoadEvent). */
+void seLoadEventBank(void *bank) {
     seInitOnce();
     soundSlotLoadEvent(bank);
 }

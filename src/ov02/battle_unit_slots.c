@@ -3,10 +3,9 @@
  */
 #include "common.h"
 #include "ov02/battle_data_records.h"
-#include "main/tu176.h"
+#include "main/partyRoster.h"
 #include "ov02/unit_tbl.h"
 #include "ov02/calc_hit.h"
-#include "ov02/tu060.h"
 #include "ov02/robo.h"
 #include "ov02/exp_record.h"
 #include "ov02/boost_gauge.h"
@@ -174,18 +173,18 @@ void battleEntryEquip(s32 entryKey, s32 equipKind, s32 equipId, s32 equipSlot) {
     }
 }
 
-/* Cost in EP of a slot entry for the unit, as entryCostGet computes it. */
-s32 unitEntryCostCheck(s32 unitId, s32 entryId) {
+/* Cost in EP of an Ether entry for the unit, as entryCostGet computes it. */
+s32 unitEtherCostGet(s32 unitId, s32 entryId) {
     BattleUnit *sideUnit;
 
     sideUnit = unitSideGet(unitId);
-    return entryCostGet(sideUnit, battleSlotEntryGet(entryId));
+    return entryCostGet(sideUnit, battleEtherEntryGet(entryId));
 }
 
-static s32 gSlotTargetIds[18];
+static s32 gEtherTargetIds[18];
 
-/* Uses a slot entry of the unit on its target, or on every party roster entry when the entry targets the party. */
-void unitUseSlotOnTargets(s32 unitId, s32 targetId, s32 slotId) {
+/* Uses an Ether entry of the unit on its target, or on every party roster entry when the entry targets the party. */
+void unitUseEtherOnTargets(s32 unitId, s32 targetId, s32 slotId) {
     Combatant attacker;
     CombatTarget combatTarget;
     BattleUnit *actingUnit;
@@ -193,23 +192,23 @@ void unitUseSlotOnTargets(s32 unitId, s32 targetId, s32 slotId) {
     s32 i;
 
     actingUnit = unitSideGet(unitId);
-    calcEp(actingUnit, -entryCostGet(actingUnit, battleSlotEntryGet(slotId)));
+    calcEp(actingUnit, -entryCostGet(actingUnit, battleEtherEntryGet(slotId)));
     calcPara2OrgSub(actingUnit);
     attacker.unit = actingUnit;
     attacker.commandKind = 3;
-    attacker.command = battleSlotEntryGet(slotId);
+    attacker.command = battleEtherEntryGet(slotId);
     attacker.commandId = slotId;
     if (attacker.command->flags & ITEM_TARGETS_PARTY) {
         rosterTargetTotal = battleCurrentRosterEntryCountGet();
         for (i = 0; i < rosterTargetTotal; i++) {
-            gSlotTargetIds[i] = battleCurrentRosterEntryIdGet(i);
+            gEtherTargetIds[i] = battleCurrentRosterEntryIdGet(i);
         }
     } else {
         rosterTargetTotal = 1;
-        gSlotTargetIds[0] = targetId;
+        gEtherTargetIds[0] = targetId;
     }
     for (i = 0; i < rosterTargetTotal; i++) {
-        combatTarget.unit = unitSideTouch(gSlotTargetIds[i]);
+        combatTarget.unit = unitSideTouch(gEtherTargetIds[i]);
         battleUnitSetValueByKind(&attacker, &combatTarget);
         combatTarget.result = calcDmg(&attacker, &combatTarget);
         calcHpDmg(&attacker, &combatTarget);
@@ -217,11 +216,11 @@ void unitUseSlotOnTargets(s32 unitId, s32 targetId, s32 slotId) {
     }
 }
 
-static s32 gBattleSlotTargetIds[BATTLE_UNIT_COUNT];
+static s32 gItemTargetIds[BATTLE_UNIT_COUNT];
 
-/* Applies a battle slot to its target unit, or to every unit of a range when the slot targets the party. The range
+/* Uses an item on its target unit, or to every unit of a range when the slot targets the party. The range
  * is 13..16 when readyFlags bit 0x10 is set, else 1..10 (kept as numbers: their meaning is not proven). */
-void unitUseBattleSlot(s32 unused, s32 targetId, s32 slotNumber) {
+void unitUseItemOnTargets(s32 unused, s32 targetId, s32 slotNumber) {
     CombatCommand *battleSlot;
     s32 *targetIdCursor;
     s32 rosterTargetTotal;
@@ -230,9 +229,9 @@ void unitUseBattleSlot(s32 unused, s32 targetId, s32 slotNumber) {
     s32 i;
 
     rosterTargetTotal = 0;
-    battleSlot = battleSlotGet(slotNumber);
+    battleSlot = battleItemRecordGet(slotNumber);
     if (battleSlot->flags & ITEM_TARGETS_PARTY) {
-        battleSlot = battleSlotGet(slotNumber);
+        battleSlot = battleItemRecordGet(slotNumber);
         if (battleSlot->readyFlags & 0x10) {
             firstTargetId = 0xD;
             lastTargetId = 0x10;
@@ -241,16 +240,16 @@ void unitUseBattleSlot(s32 unused, s32 targetId, s32 slotNumber) {
             lastTargetId = 0xA;
         }
         for (i = firstTargetId; i <= lastTargetId; i++) {
-            gBattleSlotTargetIds[rosterTargetTotal] = i;
+            gItemTargetIds[rosterTargetTotal] = i;
             rosterTargetTotal++;
         }
     } else {
         rosterTargetTotal = 1;
-        gBattleSlotTargetIds[0] = targetId;
+        gItemTargetIds[0] = targetId;
     }
     if (rosterTargetTotal > 0) {
         i = rosterTargetTotal;
-        targetIdCursor = gBattleSlotTargetIds;
+        targetIdCursor = gItemTargetIds;
         do {
             BattleUnit *targetBattleUnit;
 
@@ -264,6 +263,6 @@ void unitUseBattleSlot(s32 unused, s32 targetId, s32 slotNumber) {
 }
 
 /* .bss: the uninitialized data of this file, in address order. */
-static s32 gSlotTargetIds[18];
-static s32 gBattleSlotTargetIds[BATTLE_UNIT_COUNT];
+static s32 gEtherTargetIds[18];
+static s32 gItemTargetIds[BATTLE_UNIT_COUNT];
 XenoActor *gUnitActorTable[10];

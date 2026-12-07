@@ -16,7 +16,7 @@
 #define ES_COUNTER_COUNT 4
 #define COUNTER_FRAME_RATE 30
 
-void bufferPointersRewind(void);
+void systemMessageTableEnable(void);
 
 int stubReturnZeroSecondary(int value);
 
@@ -25,7 +25,7 @@ int stubReturnZeroSecondary(int value);
 void battleCountersDumpAll(void) {
     int i;
 
-    bufferPointersRewind();
+    systemMessageTableEnable();
     for (i = 0; i < DUMP_FILE_COUNT; i++) {
         if (stubReturnZeroSecondary(i) != 0) {
             battleCountersDump(i);
@@ -34,77 +34,77 @@ void battleCountersDumpAll(void) {
 }
 
 const char gEmptyEntry[8] = { 0 };
-/* The template entry text of id, or the empty entry text when there is none. */
-const char *battleTemplateTextOrEmpty(s32 id) {
+/* The weapon entry text of id, or the empty entry text when there is none. */
+const char *battleWeaponTextOrEmpty(s32 id) {
     const char *entryOrEmpty;
 
-    entryOrEmpty = battleTemplateEntryTextGet(id, 0);
+    entryOrEmpty = battleWeaponEntryTextGet(id, 0);
     if (entryOrEmpty == 0) {
         entryOrEmpty = gEmptyEntry;
     }
     return entryOrEmpty;
 }
 
-/* The profile entry text of id, or the empty entry text when there is none. */
-const char *battleProfileTextOrEmpty(s32 id) {
+/* The armor entry text of id, or the empty entry text when there is none. */
+const char *battleArmorTextOrEmpty(s32 id) {
     const char *entryOrEmpty;
 
-    entryOrEmpty = battleProfileEntryTextGet(id, 0);
+    entryOrEmpty = battleArmorEntryTextGet(id, 0);
     if (entryOrEmpty == 0) {
         entryOrEmpty = gEmptyEntry;
     }
     return entryOrEmpty;
 }
 
-/* The target entry text of id, or the empty entry text when there is none. */
-const char *battleTargetTextOrEmpty(s32 id) {
+/* The accessory entry text of id, or the empty entry text when there is none. */
+const char *battleAccessoryTextOrEmpty(s32 id) {
     const char *entryOrEmpty;
 
-    entryOrEmpty = battleTargetEntryTextGet(id, 0);
+    entryOrEmpty = battleAccessoryEntryTextGet(id, 0);
     if (entryOrEmpty == 0) {
         entryOrEmpty = gEmptyEntry;
     }
     return entryOrEmpty;
 }
 
-/* The definition entry text of id, or the empty entry text when there is none. */
-const char *battleDefTextOrEmpty(s32 id) {
+/* The E.S. frame entry text of id, or the empty entry text when there is none. */
+const char *battleEsFrameTextOrEmpty(s32 id) {
     const char *entryOrEmpty;
 
-    entryOrEmpty = battleDefEntryTextGet(id, 0);
+    entryOrEmpty = battleEsFrameEntryTextGet(id, 0);
     if (entryOrEmpty == 0) {
         entryOrEmpty = gEmptyEntry;
     }
     return entryOrEmpty;
 }
 
-/* The sequence entry text of id, or the empty entry text when there is none. */
-const char *battleSequenceTextOrEmpty(s32 id) {
+/* The E.S. generator entry text of id, or the empty entry text when there is none. */
+const char *battleEsGeneratorTextOrEmpty(s32 id) {
     const char *entryOrEmpty;
 
-    entryOrEmpty = battleSequenceEntryTextGet(id, 0);
+    entryOrEmpty = battleEsGeneratorEntryTextGet(id, 0);
     if (entryOrEmpty == 0) {
         entryOrEmpty = gEmptyEntry;
     }
     return entryOrEmpty;
 }
 
-/* The effect entry text of id, or the empty entry text when there is none. */
-const char *battleEffectTextOrEmpty(s32 id) {
+/* The E.S. CPU entry text of id, or the empty entry text when there is none. */
+const char *battleEsCpuTextOrEmpty(s32 id) {
     const char *entryOrEmpty;
 
-    entryOrEmpty = battleEffectEntryTextGet(id, 0);
+    entryOrEmpty = battleEsCpuEntryTextGet(id, 0);
     if (entryOrEmpty == 0) {
         entryOrEmpty = gEmptyEntry;
     }
     return entryOrEmpty;
 }
 
-/* The motion entry text of id, or the empty entry text when there is none. */
-const char *battleMotionTextOrEmpty(s32 id) {
+/* The E.S. disk entry text of id, or the empty entry text when there is none. */
+const char *battleEsDiskTextOrEmpty(s32 id) {
     const char *entryOrEmpty;
 
-    entryOrEmpty = battleMotionEntryTextGet(id, 0);
+    entryOrEmpty = battleEsDiskEntryTextGet(id, 0);
     if (entryOrEmpty == 0) {
         entryOrEmpty = gEmptyEntry;
     }
@@ -113,8 +113,8 @@ const char *battleMotionTextOrEmpty(s32 id) {
 
 char *messageTextGet(int index);
 
-/* Message 0 is the empty text. */
-char *messageGetOrEmpty(s32 messageId) {
+/* Message 0 gives the text "From the beginning" (はじめから), not an empty text; any other id is looked up in the message table. */
+char *messageGetOrFromBeginning(s32 messageId) {
     char *text;
 
     if (messageId == 0) {
@@ -176,11 +176,11 @@ void battleCountersDump(s32 fileNumber) {
         dumpWriteText(fd, gDumpLine);
         /* JP: 開始位置,%s\n
          * EN: Start position,%s */
-        sprintf(gDumpLine, "\263\253\273\317\260\314\303\326,%s\n", messageGetOrEmpty(counterRecord->startPosition));
+        sprintf(gDumpLine, "\263\253\273\317\260\314\303\326,%s\n", messageGetOrFromBeginning(counterRecord->startPosition));
         dumpWriteText(fd, gDumpLine);
         /* JP: 終了位置,%s\n
          * EN: End position,%s */
-        sprintf(gDumpLine, "\275\252\316\273\260\314\303\326,%s\n", messageGetOrEmpty(counterRecord->endPosition));
+        sprintf(gDumpLine, "\275\252\316\273\260\314\303\326,%s\n", messageGetOrFromBeginning(counterRecord->endPosition));
         dumpWriteText(fd, gDumpLine);
         /* JP: \n■キャラバトル\n\n
          * EN: \n■Character battles\n\n */
@@ -197,12 +197,12 @@ void battleCountersDump(s32 fileNumber) {
                     counterRecord->body.players[i].level,
                     counterRecord->body.players[i].battleEntryCount,
                     counterRecord->body.players[i].skillCount,
-                    battleTemplateTextOrEmpty(counterRecord->body.players[i].weaponLeft),
-                    battleTemplateTextOrEmpty(counterRecord->body.players[i].weaponRight),
-                    battleProfileTextOrEmpty(counterRecord->body.players[i].armor),
-                    battleTargetTextOrEmpty(counterRecord->body.players[i].accessories[0]),
-                    battleTargetTextOrEmpty(counterRecord->body.players[i].accessories[1]),
-                    battleTargetTextOrEmpty(counterRecord->body.players[i].accessories[2]));
+                    battleWeaponTextOrEmpty(counterRecord->body.players[i].weaponLeft),
+                    battleWeaponTextOrEmpty(counterRecord->body.players[i].weaponRight),
+                    battleArmorTextOrEmpty(counterRecord->body.players[i].armor),
+                    battleAccessoryTextOrEmpty(counterRecord->body.players[i].accessories[0]),
+                    battleAccessoryTextOrEmpty(counterRecord->body.players[i].accessories[1]),
+                    battleAccessoryTextOrEmpty(counterRecord->body.players[i].accessories[2]));
             dumpWriteText(fd, gDumpLine);
         }
 
@@ -220,21 +220,21 @@ void battleCountersDump(s32 fileNumber) {
             sprintf(gDumpLine, "%s,%d,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n",
                     batUnitNameGet(i + ES_UNIT_FIRST_ID),
                     counterRecord->body.es[i].battleEntryCount,
-                    battleTemplateTextOrEmpty(counterRecord->body.es[i].weaponLeft),
-                    battleTemplateTextOrEmpty(counterRecord->body.es[i].weaponRight),
-                    battleDefTextOrEmpty(counterRecord->body.es[i].frame),
-                    battleSequenceTextOrEmpty(counterRecord->body.es[i].generator),
-                    battleEffectTextOrEmpty(counterRecord->body.es[i].cpu),
-                    battleMotionTextOrEmpty(counterRecord->body.es[i].disks[0]),
-                    battleMotionTextOrEmpty(counterRecord->body.es[i].disks[1]),
-                    battleMotionTextOrEmpty(counterRecord->body.es[i].disks[2]),
-                    battleMotionTextOrEmpty(counterRecord->body.es[i].disks[3]),
-                    battleMotionTextOrEmpty(counterRecord->body.es[i].disks[4]),
-                    battleMotionTextOrEmpty(counterRecord->body.es[i].disks[5]),
-                    battleMotionTextOrEmpty(counterRecord->body.es[i].disks[6]),
-                    battleMotionTextOrEmpty(counterRecord->body.es[i].disks[7]),
-                    battleMotionTextOrEmpty(counterRecord->body.es[i].disks[8]),
-                    battleMotionTextOrEmpty(counterRecord->body.es[i].disks[9]));
+                    battleWeaponTextOrEmpty(counterRecord->body.es[i].weaponLeft),
+                    battleWeaponTextOrEmpty(counterRecord->body.es[i].weaponRight),
+                    battleEsFrameTextOrEmpty(counterRecord->body.es[i].frame),
+                    battleEsGeneratorTextOrEmpty(counterRecord->body.es[i].generator),
+                    battleEsCpuTextOrEmpty(counterRecord->body.es[i].cpu),
+                    battleEsDiskTextOrEmpty(counterRecord->body.es[i].disks[0]),
+                    battleEsDiskTextOrEmpty(counterRecord->body.es[i].disks[1]),
+                    battleEsDiskTextOrEmpty(counterRecord->body.es[i].disks[2]),
+                    battleEsDiskTextOrEmpty(counterRecord->body.es[i].disks[3]),
+                    battleEsDiskTextOrEmpty(counterRecord->body.es[i].disks[4]),
+                    battleEsDiskTextOrEmpty(counterRecord->body.es[i].disks[5]),
+                    battleEsDiskTextOrEmpty(counterRecord->body.es[i].disks[6]),
+                    battleEsDiskTextOrEmpty(counterRecord->body.es[i].disks[7]),
+                    battleEsDiskTextOrEmpty(counterRecord->body.es[i].disks[8]),
+                    battleEsDiskTextOrEmpty(counterRecord->body.es[i].disks[9]));
             dumpWriteText(fd, gDumpLine);
         }
 
@@ -281,19 +281,19 @@ void battleCountersDump(s32 fileNumber) {
         for (i = 0; i < ITEM_NUMBER_COUNT; i++) {
             sprintf(gDumpLine, "%d,", i + 1);
             if (i < ITEM_NUMBER_COUNT && (counterRecord->body.artsUses[i] & BATTLE_COUNTER_OWNED_FLAG)) {
-                sprintf(gDumpCell, "%s,%d,,", battleItemEntryTextGet(i + 1, 0), counterRecord->body.artsUses[i] & BATTLE_COUNTER_USE_MASK);
+                sprintf(gDumpCell, "%s,%d,,", battleArtsEntryTextGet(i + 1, 0), counterRecord->body.artsUses[i] & BATTLE_COUNTER_USE_MASK);
             } else {
                 sprintf(gDumpCell, ",,,");
             }
             strcat(gDumpLine, gDumpCell);
             if (i < SLOT_NUMBER_COUNT && (counterRecord->body.etherUses[i] & BATTLE_COUNTER_OWNED_FLAG)) {
-                sprintf(gDumpCell, "%s,%d,,", battleSlotEntryTextGet(i + 1, 0), counterRecord->body.etherUses[i] & BATTLE_COUNTER_USE_MASK);
+                sprintf(gDumpCell, "%s,%d,,", battleEtherEntryTextGet(i + 1, 0), counterRecord->body.etherUses[i] & BATTLE_COUNTER_USE_MASK);
             } else {
                 sprintf(gDumpCell, ",,,");
             }
             strcat(gDumpLine, gDumpCell);
             if (i < ACTION_KEY_NUMBER_COUNT && (counterRecord->body.specialUses[i] & BATTLE_COUNTER_OWNED_FLAG)) {
-                sprintf(gDumpCell, "%s,%d,,", battleActionEntryTextGet(i + 1, 0), counterRecord->body.specialUses[i] & BATTLE_COUNTER_USE_MASK);
+                sprintf(gDumpCell, "%s,%d,,", battleSpecialEntryTextGet(i + 1, 0), counterRecord->body.specialUses[i] & BATTLE_COUNTER_USE_MASK);
             } else {
                 sprintf(gDumpCell, ",,,");
             }

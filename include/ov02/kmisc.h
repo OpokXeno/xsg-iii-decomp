@@ -25,7 +25,7 @@ typedef struct ScalarKey {
 
 /* Catmull-Rom interpolation of the key values at time. Returns 0 when there is no segment. */
 int scalarKeysInterpolate(const ScalarKey *keys, int keyCount, float *valueOut, float time);
-float xglCameraGetDefaultScale(void);
+float xglCameraGetFrameStep(void);
 void vectorRowsZero(VectorRows *rows);
 void vectorRowsInit(VectorRows *rows, void *keys, int keyCount, const Vector4 *initial, float scale);
 

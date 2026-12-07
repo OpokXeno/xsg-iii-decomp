@@ -40,14 +40,15 @@ typedef struct RoboOrderTable {
 
 static RoboOrderTable gRoboOrderTable;
 
-/* The unit the order last set as current. */
-s32 roboOrderGetCurrentUnit(void) {
-    return gRoboBattleTable.orderCurrentUnit;
+/* Reads the special flag word of the battle (the field is named orderCurrentUnit, but it holds rule bits set by the
+ * script native specialFlag, not a unit). */
+s32 roboSpecialFlagsGet(void) {
+    return gRoboBattleTable.specialFlags;
 }
 
-/* Sets the current unit of the order. */
-void roboOrderSetCurrentUnit(s32 unitId) {
-    gRoboBattleTable.orderCurrentUnit = unitId;
+/* Writes the special flag word of the battle (script native specialFlag). */
+void roboSpecialFlagsSet(s32 unitId) {
+    gRoboBattleTable.specialFlags = unitId;
 }
 
 const char gRoboOrderCallerFile[24] = "robo_order.euc.c";
@@ -142,7 +143,7 @@ s32 roboOrderClearKey(s32 key) {
     return lastKey;
 }
 
-/* Advances the order in mode 0. */
+/* Advances the order in mode 0. The result of roboOrderAdvance(0) is left in $v0 and read by the caller. */
 void roboOrderAdvanceDefault(void) {
     roboOrderAdvance(0);
 }
@@ -222,14 +223,15 @@ s32 roboOrderEntryFindByKey(s32 key) {
     return -1;
 }
 
-/* Returns the order cursor (the flag read by roboBattleRoundStart and roboBattleTurnBegin). */
+/* Returns the order cursor (the position in the order; roboBattleStart and roboBattleTurnBegin compare it with 0 and
+ * the entry count). */
 s32 roboOrderGetCursor(void) {
     return gRoboOrderTable.orderCursor;
 }
 
 void roboOrderBuild(s32 orderMode);
 
-/* Advances the order to the next unit that has a handle and a nonzero stats amount and stores its key as the current
+/* Advances the order to the next unit that has a handle and nonzero HP and stores its key as the current
  * key. Past the last entry it calls roboOrderBuild(orderMode) and returns 1, otherwise 0. */
 s32 roboOrderAdvance(s32 orderMode) {
     /* Table held in a local: direct gRoboOrderTable access gives 81 words, not 74. */
@@ -261,7 +263,8 @@ s32 roboOrderAdvance(s32 orderMode) {
 
 s32 roboParamRollScore(BattleActor *);
 
-/* Compares two units by their roll score, then by slot; returns the difference of the two ranks. */
+/* Compares two units by their turn score ((100 - speed) * delay plus a roll), then by slot; returns the difference of
+ * the two ranks. */
 s32 roboOrderCompare(s32 *firstUnitId, s32 *secondUnitId) {
     BattleActor *firstActor;
     BattleActor *secondActor;
@@ -309,7 +312,7 @@ void roboOrderBuild(s32 orderMode) {
         leadSlot = -1;
         for (i = 0; i < unitCount; i++) {
             actor = roboBattleUnitGet(unitSlots[i], gRoboOrderCallerFile, 0x12D);
-            if (actor->active == 0) {
+            if (actor->isLeader == 0) {
                 continue;
             }
             leadSlot = unitSlots[i];

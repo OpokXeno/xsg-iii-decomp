@@ -3,24 +3,24 @@
 
 typedef int s32;
 
-void gsFlagBlockAClear(void);
+void gsLetterboxFadeClear(void);
 
-void gsFlagBlockASet(s32 enabled);
-
-/*
- * Steps the fade of block A (up by 0.1 per call while fadeIn is set, down otherwise, held in 0..1) and, while the
- * fade is not zero, adds the fade band to the scratchpad batch and flushes it.
- */
-void gsFadeBandDrawA(void);
-
-void gsFlagBlockBClear(void);
-
-void gsFlagBlockBSet(s32 enabled);
+void gsLetterboxFadeSet(s32 enabled);
 
 /*
- * Steps the fade of block B the same way, and while it is not zero adds the frame page 0 and the fade to the
- * batch through movieFrameSetFade.
+ * Steps the letterbox fade (up by 0.1 per call while fadeIn is set, down otherwise, held in 0..1) and, while the
+ * fade is not zero, adds the two black bands at the top and bottom of the screen to the scratchpad batch and flushes it.
  */
-void gsFadeOverlayDrawB(void);
+void gsLetterboxFadeDraw(void);
+
+void gsMenuDimFadeClear(void);
+
+void gsMenuDimFadeSet(s32 enabled);
+
+/*
+ * Steps the menu dim fade the same way, and while it is not zero adds the frame page 0 and the fade to the
+ * batch through fadeLayerAppend (which only appends a fade template to the batch).
+ */
+void gsMenuDimFadeDraw(void);
 
 #endif /* INCLUDE_MAIN_GS_PACKET_SETUP_H */

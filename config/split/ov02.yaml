@@ -73,8 +73,8 @@ segments:
       - [0x7BF8, c, ov02/battle_unit_slots]
       - [0x81B0, c, ov02/battle_drops]
       - [0x84A0, c, ov02/exp_record]
-      - [0x9A08, c, ov02/mons_slot]
-      - [0x9E28, c, ov02/targeting_slot]
+      - [0x9A08, c, ov02/battleMapRecord]
+      - [0x9E28, c, ov02/cursor_memory]
       - [0xA128, c, ov02/data_vpad]
       - [0xAF50, c, ov02/battle_unit_panel]
       - [0xB110, c, ov02/battle_menu]
@@ -82,29 +82,29 @@ segments:
       - [0xBC10, c, ov02/unit_motion]
       - [0xC2D0, c, ov02/battle_slot]
       - [0xC4B0, c, ov02/battle_task]
-      - [0xC620, c, ov02/mons_slot_run]
+      - [0xC620, c, ov02/battleMapRecords]
       - [0xC7A8, c, ov02/unit_side_table]
-      - [0xC9E8, c, ov02/obj_slot]
+      - [0xC9E8, c, ov02/battleStepStack]
       - [0xCAA0, c, ov02/battle_turn_order]
-      - [0xD5E8, c, ov02/sb_natives_unit]
-      - [0xDFB0, c, ov02/sb_natives]
-      - [0xE018, c, ov02/sb_natives_flag_se]
-      - [0xE0F8, c, ov02/sb_natives_se_voice]
-      - [0xE218, c, ov02/sb_natives_unit_035]
-      - [0xE710, c, ov02/battle_actor_light]
-      - [0xE900, c, ov02/sb_natives_unit_037]
-      - [0xEDB8, c, ov02/battle_srs_effect]
-      - [0xEEE8, c, ov02/sb_natives_unit_039]
+      - [0xD5E8, c, ov02/batNativesUnit]
+      - [0xDFB0, c, ov02/batNativesVPad]
+      - [0xE018, c, ov02/batNativesMsgOpen]
+      - [0xE0F8, c, ov02/batNativesMsgWindow]
+      - [0xE218, c, ov02/battleFogLight]
+      - [0xE710, c, ov02/batNativesMapLook]
+      - [0xE900, c, ov02/battleSoundNatives]
+      - [0xEDB8, c, ov02/batNativesRain]
+      - [0xEEE8, c, ov02/batNativesActor]
       - [0xF120, c, ov02/formation_records]
       - [0xF830, c, ov02/combat_session_place]
       - [0xFD30, c, ov02/unit_target_submit]
       - [0xFE98, c, ov02/battle_model_load]
-      - [0x10B00, c, ov02/mons_session]
+      - [0x10B00, c, ov02/actionSession]
       - [0x124D0, c, ov02/battle_action_state]
       - [0x13030, c, ov02/battle_unit_steps]
       - [0x13900, c, ov02/item_pool_bonus]
       - [0x13C88, c, ov02/battle_sound_slots]
-      - [0x146B8, c, ov02/battle_drop_action]
+      - [0x146B8, c, ov02/battle_special_action]
       - [0x14EA0, c, ov02/battle_stat_flags]
       - [0x157E8, c, ov02/battle_scene]
       - [0x15C68, c, ov02/battle_target]
@@ -133,12 +133,12 @@ segments:
       - [0x27518, c, ov02/robo_param]
       - [0x28160, c, ov02/robo_attackseq]
       - [0x28890, c, ov02/robo_attackseq_state]
-      - [0x2C628, c, ov02/armed_trigger]
+      - [0x2C628, c, ov02/battle_camera_shot]
       - [0x2CBC8, c, ov02/debug_camera]
       - [0x2CE08, c, ov02/robo_cmd]
       - [0x2DA68, c, ov02/robo_history]
       - [0x2DE98, c, ov02/robo_map]
-      - [0x2E1C8, c, ov02/monster_facing]
+      - [0x2E1C8, c, ov02/roboFacing]
       - [0x2E248, c, ov02/robo_menu]
       - [0x316C8, c, ov02/battle_slot_ready]
       - [0x31868, c, ov02/robo_pos]
@@ -156,13 +156,13 @@ segments:
       - [0x38950, data, ov02/battle_sef]
       - [0x38A80, data, ov02/scene_load]
       - [0x38AB0, data, ov02/battle_inventory]
-      - [0x38AD4, data, ov02/mons_slot]
-      - [0x38AD8, data, ov02/targeting_slot]
+      - [0x38AD4, data, ov02/battleMapRecord]
+      - [0x38AD8, data, ov02/cursor_memory]
       - [0x38AE0, data, ov02/battle_turn_order]
       - [0x38B00, data, ov02/formation_records]
-      - [0x38E80, data, ov02/mons_session]
+      - [0x38E80, data, ov02/actionSession]
       - [0x38EC0, data, ov02/battle_sound_slots]
-      - [0x38F70, data, ov02/battle_drop_action]
+      - [0x38F70, data, ov02/battle_special_action]
       - [0x38FA0, data, ov02/battle_stat_flags]
       - [0x38FB8, data, ov02/battle_counters_dump]
       - [0x38FC0, data, ov02/unit_cmd]
@@ -182,13 +182,13 @@ segments:
       - [0x39700, rodata, ov02/exp_record]
       - [0x39730, rodata, ov02/data_vpad]
       - [0x39790, rodata, ov02/battle_menu]
-      - [0x397B0, rodata, ov02/sb_natives_unit]
-      - [0x397D0, rodata, ov02/sb_natives_unit_035]
+      - [0x397B0, rodata, ov02/batNativesUnit]
+      - [0x397D0, rodata, ov02/battleFogLight]
       - [0x397F0, rodata, ov02/formation_records]
-      - [0x39AE0, rodata, ov02/mons_session]
+      - [0x39AE0, rodata, ov02/actionSession]
       - [0x39B60, rodata, ov02/battle_action_state]
       - [0x39B78, rodata, ov02/battle_sound_slots]
-      - [0x39C70, rodata, ov02/battle_drop_action]
+      - [0x39C70, rodata, ov02/battle_special_action]
       - [0x39CC0, rodata, ov02/battle_think]
       - [0x39DB8, rodata, ov02/battle_counters]
       - [0x39E30, rodata, ov02/battle_counters_dump]
@@ -205,7 +205,7 @@ segments:
       - [0x3B7E0, rodata, ov02/robo_attackseq]
       - [0x3B870, rodata, ov02/robo_attackseq_state]
       - [0x3BB90, rodata, ov02/debug_camera]
-      - [0x3BD30, rodata, ov02/armed_trigger]
+      - [0x3BD30, rodata, ov02/battle_camera_shot]
       - [0x3BDA0, rodata, ov02/robo_cmd]
       - [0x3C010, rodata, ov02/robo_history]
       - [0x3C048, rodata, ov02/robo_map]
@@ -226,23 +226,23 @@ segments:
       - { type: bss, vram: 0x00ABD1F0, name: ov02/scene_load }
       - { type: bss, vram: 0x00ABD1F8, name: ov02/battle_unit_slots }
       - { type: bss, vram: 0x00ABD2B0, name: ov02/battle_drops }
-      - { type: bss, vram: 0x00ABD31C, name: ov02/mons_slot }
+      - { type: bss, vram: 0x00ABD31C, name: ov02/battleMapRecord }
       - { type: bss, vram: 0x00ABD350, name: ov02/data_vpad }
       - { type: bss, vram: 0x00ABD4C8, name: ov02/battle_menu }
       - { type: bss, vram: 0x00ABFA70, name: ov02/battle_slot }
       - { type: bss, vram: 0x00ABFB30, name: ov02/battle_task }
-      - { type: bss, vram: 0x00ABFEB0, name: ov02/mons_slot_run }
+      - { type: bss, vram: 0x00ABFEB0, name: ov02/battleMapRecords }
       - { type: bss, vram: 0x00ABFF70, name: ov02/unit_side_table }
       - { type: bss, vram: 0x00AC1B00, name: ov02/battle_turn_order }
-      - { type: bss, vram: 0x00AC1BB0, name: ov02/sb_natives_unit_035 }
-      - { type: bss, vram: 0x00AC1D50, name: ov02/battle_actor_light }
-      - { type: bss, vram: 0x00AC1D54, name: ov02/sb_natives_unit_037 }
+      - { type: bss, vram: 0x00AC1BB0, name: ov02/battleFogLight }
+      - { type: bss, vram: 0x00AC1D50, name: ov02/batNativesMapLook }
+      - { type: bss, vram: 0x00AC1D54, name: ov02/battleSoundNatives }
       - { type: bss, vram: 0x00AC1D58, name: ov02/formation_records }
       - { type: bss, vram: 0x00AC1E58, name: ov02/battle_model_load }
-      - { type: bss, vram: 0x00AC1EE0, name: ov02/mons_session }
+      - { type: bss, vram: 0x00AC1EE0, name: ov02/actionSession }
       - { type: bss, vram: 0x00AC3320, name: ov02/battle_action_state }
       - { type: bss, vram: 0x00AC3328, name: ov02/battle_sound_slots }
-      - { type: bss, vram: 0x00AC3418, name: ov02/battle_drop_action }
+      - { type: bss, vram: 0x00AC3418, name: ov02/battle_special_action }
       - { type: bss, vram: 0x00AC34A8, name: ov02/battle_think }
       - { type: bss, vram: 0x00AC34B0, name: ov02/battle_action_pick }
       - { type: bss, vram: 0x00AC3660, name: ov02/battle_counters_dump }
@@ -254,7 +254,7 @@ segments:
       - { type: bss, vram: 0x00AC7DF8, name: ov02/robo_order }
       - { type: bss, vram: 0x00AC7E70, name: ov02/robo }
       - { type: bss, vram: 0x00AC7F90, name: ov02/robo_attackseq }
-      - { type: bss, vram: 0x00AC8080, name: ov02/armed_trigger }
+      - { type: bss, vram: 0x00AC8080, name: ov02/battle_camera_shot }
       - { type: bss, vram: 0x00AC80E0, name: ov02/robo_history }
       - { type: bss, vram: 0x00AC80F0, name: ov02/robo_menu }
       - { type: bss, vram: 0x00AC8EC0, name: ov02/robo_res }

@@ -2,14 +2,14 @@
 #include "ov02/robo.h"
 #include "ov02/command_queue.h"
 #include "shared.h"
-#include "main/res_get_path.h"
-#include "main/tu352.h"
+#include "main/saveScreen.h"
+#include "main/undulate.h"
 #include "main/battle_shared.h"
 #include "main/xenoActor.h"
 #include "ov02/battle_advance.h"
-#include "ov02/tu012.h"
+#include "ov02/scene_load.h"
 #include "ov02/battle_data_records.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 #include "ov02/unit_cmd.h"
 #include "ov02/unit_cmd_vanish.h"
 #include "ov02/battle_sef.h"
@@ -18,13 +18,12 @@
 #include "ov02/unit_motion.h"
 #include "ov02/unit_side_table.h"
 #include "ov02/battle_sound_slots.h"
-#include "ov02/unit_tbl.h"
 #include "main/xeno_actor_motion.h"
 
 struct XenoActor;
-void XenoActorEnableChannelB(struct XenoActor *actor);
-void XenoActorSetChannelValueB(struct XenoActor *actor, float value);
-void XenoActorSetSelector(struct XenoActor *actor, int selector);
+void XenoActorRequestLocalBlendB(struct XenoActor *actor);
+void XenoActorSetFaceBlendFrames(struct XenoActor *actor, float value);
+void XenoActorSetFaceMode(struct XenoActor *actor, int selector);
 struct BattleUnit;
 struct FadeTask;
 int unitCurrentPhase(BattleUnit *battleUnit);
@@ -46,8 +45,8 @@ BattleUnit *unitPlayerCreate(int id) {
     return playerUnit;
 }
 
-/* Creates an enemy unit, sets the 0xC bits of its targetingFlags word, then enters it in the enemy side of the unit
- * table; returns the unit or 0. */
+/* Creates an enemy unit and sets the 0xC bits of its targetingFlags word (before it checks the creation, so a failed
+ * creation would be dereferenced), then enters it in the enemy side of the unit table; returns the unit or 0. */
 BattleUnit *unitEnemyCreate(int id) {
     BattleUnit *enemyUnit;
 
@@ -106,17 +105,17 @@ void unitCreateActors(BattleUnit *battleUnit) {
     for (childIndex = 0; childIndex < UNIT_CHILD_ACTOR_COUNT; childIndex++) {
         battleUnit->children[childIndex] = 0;
         if (battleUnit->stats->weapons[childIndex] != 0
-            && RgBxxGetAltTexBase(battleUnit->stats->weapons[childIndex]) != 0) {
+            && weaponModelFileKeyGet(battleUnit->stats->weapons[childIndex]) != 0) {
             actor = battleUnit->children[childIndex] = XenoActorAlloc();
             actor->alpha = 0.0f;
         }
     }
 }
 
-/* Callees of this file. The func_ names are the original's; the others are declared where the file needs them. */
+/* Callees of this file, declared where the file needs them. */
 void XenoActorRelease(XenoActor *actor);
 s32 srsReleaseEffectRecordsByKey(s32 effectKey, s32 shouldRelease);
-s32 scKeyRangeSample(XenoActor *actor, s16 lookupKey);
+s32 scWaterCrossingSample(XenoActor *actor, s16 lookupKey);
 void XenoActorWrapRotation(XenoActor *actor);
 s32 unitCommandQueueRun(BattleUnit *battleUnit);
 
@@ -155,7 +154,7 @@ s32 unitTickCommandQueues(BattleUnit *battleUnit) {
 }
 
 void unitActorSetKey(BattleUnit *battleUnit) {
-    scKeyRangeSample(battleUnit->motionActor, battleUnit->stats->lookupKey);
+    scWaterCrossingSample(battleUnit->motionActor, battleUnit->stats->lookupKey);
 }
 
 void unitSetPositionPercent(BattleUnit *battleUnit, s32 xPercent, s32 zPercent) {
@@ -382,7 +381,7 @@ s32 unitCmdStartSlotCode(BattleUnit *battleUnit, BattleUnitCommand *command) {
         unitSetMotionPhase(battleUnit, combatCommand->code);
         battleUnit->commandQueue.commandSteps += 1;
     } else if (unitIsActorDone(battleUnit) != 0) {
-        if ((combatCommand->flags & BATTLE_SLOT_REFRESH_ON_DONE) != 0) {
+        if ((combatCommand->flags & BATTLE_SLOT_SHOT) != 0) {
             unitSetMotionPhase(battleUnit, 1);
         }
         return 1;
@@ -398,7 +397,7 @@ s32 unitCmdStartSlotCodeRefresh(BattleUnit *battleUnit, BattleUnitCommand *comma
         unitSetMotionPhase(battleUnit, combatCommand->code);
         battleUnit->commandQueue.commandSteps += 1;
     } else if (unitIsActorDone(battleUnit) != 0) {
-        if ((combatCommand->flags & BATTLE_SLOT_REFRESH_ON_DONE) != 0) {
+        if ((combatCommand->flags & BATTLE_SLOT_SHOT) != 0) {
             unitRefreshPhase(battleUnit);
         }
         return 1;
@@ -518,7 +517,7 @@ s32 unitCmdStartCodeA(BattleUnit *battleUnit) {
  * packed faceTarget word is read before the record: loading the record first differs by 2 words. The zero arm of the
  * reverse flag is a ternary: an if that sets reverse = 0 first differs by 3 words. */
 /* command->faceTarget carries the packed kind/flag word and command->code the record's unit pointer for this command
- * kind, as its producer in tu044.c (about line 657) stores them; BattleUnitCommand (main/res_get_path.h) declares them
+ * kind, as its producer in tu044.c (about line 657) stores them; BattleUnitCommand (main/saveScreen.h) declares them
  * as BattleUnit * and int. */
 s32 unitCmdSlotMotionStep(BattleUnit *battleUnit, BattleUnitCommand *command) {
     CombatCommand *combatCommand;
@@ -541,7 +540,7 @@ s32 unitCmdSlotMotionStep(BattleUnit *battleUnit, BattleUnitCommand *command) {
         battleUnit->commandQueue.commandSteps += 1;
         break;
     case 1:
-        if (faceKind != 2 && combatCommand != 0 && (combatCommand->flags & (BATTLE_SLOT_REFRESH_ON_DONE | BATTLE_SLOT_SINGLE_REACTION)) == 0
+        if (faceKind != 2 && combatCommand != 0 && (combatCommand->flags & (BATTLE_SLOT_SHOT | BATTLE_SLOT_SINGLE_REACTION)) == 0
             && (combatCommand->moveFlags & BATTLE_SLOT_NO_SHORT_STEP) == 0) {
             if (unitUpdateShortStep(battleUnit) != 0) {
                 battleUnit->commandQueue.commandSteps += 1;
@@ -603,7 +602,7 @@ s32 unitCmdShortStep(BattleUnit *battleUnit, BattleUnitCommand *command) {
         battleUnit->commandQueue.commandSteps += 1;
         break;
     case 1:
-        if (combatCommand != 0 && (combatCommand->flags & (BATTLE_SLOT_REFRESH_ON_DONE | BATTLE_SLOT_SINGLE_REACTION)) == 0
+        if (combatCommand != 0 && (combatCommand->flags & (BATTLE_SLOT_SHOT | BATTLE_SLOT_SINGLE_REACTION)) == 0
             && (combatCommand->moveFlags & BATTLE_SLOT_NO_SHORT_STEP) == 0) {
             if (unitUpdateShortStep(battleUnit) != 0) {
                 battleUnit->commandQueue.commandSteps += 1;
@@ -624,7 +623,7 @@ s32 unitCmdShortStep(BattleUnit *battleUnit, BattleUnitCommand *command) {
 int calcStatGet(BattleUnit *battleUnit, int row, int statMask);
 void calcStatSet(BattleUnit *unit, s32 row, s32 statMask);
 struct XenoActor *XenoActorAlloc(void);
-s32 RgBxxGetAltTexBase(s32 id);
+s32 weaponModelFileKeyGet(s32 id);
 s32 sefGroupHasMatch(struct XenoActor *actor, s32 flags);
 
 /* Runs the command state machine of the unit: a sound and setup step, the stat set-up, then the wait for the motion. */
@@ -840,7 +839,7 @@ s32 unitCmdPlayOwnerSound(BattleUnit *battleUnit, BattleUnitCommand *command) {
         unitSetMotionPhase(battleUnit, 5);
         /* Held in a local: the original reads it before the call; command->arg.owner in the ternary differs (21 words). */
         owner = command->arg.owner;
-        if ((battleSlotGet(command->code)->flags & BATTLE_SLOT_OWNER_VOICE) != 0) {
+        if ((battleItemRecordGet(command->code)->flags & BATTLE_SLOT_OWNER_VOICE) != 0) {
             unitSoundPlay(battleUnit, owner == battleUnit ? 8 : 9);
         }
         battleUnit->commandQueue.commandSteps += 1;
@@ -877,9 +876,9 @@ s32 unitCmdStartMotionSef(BattleUnit *battleUnit, BattleUnitCommand *command);
 s32 unitCmdPlayMotionAndWait(BattleUnit *battleUnit);
 s32 unitCmdVanish(BattleUnit *battleUnit);
 s32 counterReachesLimit(BattleUnit *battleUnit, BattleUnitCommand *command);
-s32 unitTryStartPending(void);
+s32 unitCmdSessionTryEnd(void);
 s32 unitCmdStartCode7(BattleUnit *battleUnit);
-void unitPollBusyState(void);
+void unitCmdFaceCutInsFree(void);
 
 s32 (*gUnitCommandHandlers[UNIT_COMMAND_COUNT + 3])(BattleUnit *battleUnit, BattleUnitCommand *command) = {
     unitCmdNoop,
@@ -908,9 +907,9 @@ s32 (*gUnitCommandHandlers[UNIT_COMMAND_COUNT + 3])(BattleUnit *battleUnit, Batt
     unitCmdResetPlacement,
     unitCmdVanish,
     counterReachesLimit,
-    unitTryStartPending,
+    unitCmdSessionTryEnd,
     unitCmdStartCode7,
-    unitPollBusyState,
+    unitCmdFaceCutInsFree,
     0,
     0,
     0,

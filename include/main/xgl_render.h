@@ -30,7 +30,7 @@ typedef struct XglRenderVram {
     u16 width;                         /* sRender+0x10: the display page */
     u16 height;                        /* sRender+0x12: the draw page */
     unsigned short flip_base;          /* sRender+0x14: sRenderFrameBase */
-    unsigned short draw_base;          /* sRender+0x16: res_get_path.c builds the jpeg bitblt word from it (page << 5) */
+    unsigned short draw_base;          /* sRender+0x16: saveScreen.c builds the jpeg bitblt word from it (page << 5) */
     unsigned short unmodeled_18;
     unsigned short second_base;        /* sRender+0x1A: the second page the movie player uploads movie strips to; the talk and
                                           text frames read it as the font texture base (in 32-word units) */
@@ -74,15 +74,15 @@ typedef struct XglRenderStateBlock {
     unsigned short zbuf_base;           /* +0x08: the Z-buffer page xglRenderDrawEnvMove copies into both zbuf fields */
     unsigned short dispfb_base;         /* +0x0A */
     unsigned short prev_dispfb_base;    /* +0x0C */
-    /* +0x0E: the third full-screen page (X2 work_buffer_base; tu163.c reads it as movieBackdropBasePage) */
+    /* +0x0E: the third full-screen page (X2 work_buffer_base; tu163.c reads it as gRenderWorkBufferBase) */
     unsigned short work_buffer_base;
     unsigned short aux_page;            /* +0x10: a VRAM page xglRenderSetReso sets; no reader in this build */
     unsigned short texture_base;        /* +0x12: the texture buffer page (Packet.c's texture transfer) */
     unsigned short aux_page2;           /* +0x14: a VRAM page xglRenderSetReso sets; no reader in this build */
-    /* +0x16: the page shown (X2 sRenderDisplayBase); swapped with flip_base every frame; read by the drop-shadow
-     * packets of XenoActorUnpack.c */
+    /* +0x16: the page the packet being built draws into (0xE0 in the scaled mode); swapped with flip_base every frame; read by the drop-shadow
+     * packets of actorGroundShadow.c */
     unsigned short display_buffer_base;
-    unsigned short flip_base;           /* +0x18: the next display page (X2 sRenderFlipBase) */
+    unsigned short flip_base;           /* +0x18: the page that holds the previous picture (0xE0 in the scaled mode) (X2 sRenderFlipBase) */
     unsigned char unmodeled_1a[2];      /* +0x1A..+0x1B */
     XglRenderFadeCallback finalPacketCallbacks[RENDER_FINAL_CALLBACK_COUNT]; /* +0x1C: run by xglRenderFinalPacket */
     XglRenderFadeCallback globalFadeCallback; /* +0x70: run with the packet before the global fade */
@@ -99,9 +99,9 @@ typedef struct XglRenderStateBlock {
      * progressiveMode is set, else NTSC interlaced); xglRenderStart sets progressiveMode. */
     unsigned char palMode;              /* +0x80 */
     unsigned char progressiveMode;      /* +0x81 */
-    /* +0x82: the base swap sends the movie frame instead of swapping pages */
-    unsigned char movieMode;
-    unsigned char movieFullColor;       /* +0x83: the movie frame is PSMCT32 without dithering (else PSMCT16) */
+    /* +0x82: the scaled 640-pixel display mode is on: the base swap sends the stretch pass instead of swapping pages */
+    unsigned char scaledDisplayMode;
+    unsigned char stretchFullColor;       /* +0x83: the stretch pass output is PSMCT32 without dithering, used during FMV playback (else PSMCT16) */
     unsigned char syncBacklogFull;      /* +0x84 */
     unsigned char unmodeled_85;         /* +0x85 */
     unsigned char fade_gain;            /* +0x86 */
@@ -205,12 +205,12 @@ void sceGsSetDefDispEnv(GsDispEnv *env, short psm, short width, short height, in
 /* Sprites of the clear packet: 64-pixel strips over the 512-pixel frame. */
 #define RENDER_CLEAR_SPRITES 8
 
-/* The clear packet at gEnvFlags (0x004C8240, 0x150 = 0x15 quadwords, sent whole by the base swap in movie
+/* The clear packet at gEnvFlags (0x004C8240, 0x150 = 0x15 quadwords, sent whole by the base swap in the scaled
  * mode): the VIF words (a DIRECT code for the rest), then the GIF packet that xglRenderMove sends by DMA
  * from +0x10 (the ClearEnv label): A+D writes of TEST (the value xglRenderClearDepth / xglRenderClearFrame
  * select), PRIM (a sprite), RGBAQ (the clear colour) and the two corners of each clear sprite. */
 typedef struct XglClearPacket {
-    u64 vifCodes[2];                    /* +0x00: two VIF NOPs, then DIRECT with the packet's quadword count */
+    u64 vifCodes[2];                    /* +0x00: two VIF NOPs, then DIRECTHL with the packet's quadword count */
     u64 gifTag[2];                      /* +0x10: the GIF tag, start of the packet xglRenderMove sends */
     u64 test;                           /* +0x20: GS TEST_1 value of the clear */
     u64 testRegister;                   /* +0x28 */
@@ -239,7 +239,7 @@ extern XglClearPacket gEnvFlags;
 #define SPAWN_DELAY_TABLE_COUNT 12 /* gSpawnDelayMinimums and gSpawnDelayMaximums */
 #define CHARACTER_MODEL_BUFFER_SIZE 0x82000
 #define CHARACTER_MOTION_BUFFER_SIZE 0x10000
-#define CUE_ORDER_COUNT 4 /* the sound cues played while the stages load */
+#define LOADING_VOICE_COUNT 4 /* the sound cues played while the stages load */
 #define SE_BANK_ID_BASE 0x100 /* sound effect bank ids are the bank number plus this */
 #define PLACED_RECORD_FADE_LAST 125 /* placed records 0..125 fade out */
 #define LOAD_SECTION_RESOURCES 0 /* gResourcePaths, then the characters, then the stages */

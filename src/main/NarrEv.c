@@ -4,8 +4,8 @@
 #include "gs.h"
 #include "main/Packet.h"
 #include "main/xgl_render.h"
-#include "main/tu007.h"
-#include "main/pxy_profile_037.h"
+#include "main/xgl_pad.h"
+#include "main/pxyProfile.h"
 
 /* One value of the scratchpad block at 0x70000000 (the effect work area). */
 #define SEF_SCRATCHPAD(type, offset) (*(type *) (0x70000000 + (offset)))
@@ -19,15 +19,16 @@ typedef float f32;
 
 typedef unsigned char u8;
 
-extern s8 gXglCdDiskStatus;
+extern s8 gNarrEvPictureAlpha;
 
-void xglCdSetDiskStatus(s8 diskStatus) {
-    gXglCdDiskStatus = diskStatus;
+/* Stores alpha in gNarrEvPictureAlpha, the fade alpha of the narrated-event picture (not a disc status). */
+void narrEvSetPictureAlpha(s8 alpha) {
+    gNarrEvPictureAlpha = alpha;
 }
 
-extern u64 D_003EBBC0[];
-extern u64 D_003EBC20[];
-extern u64 D_003EBC40[];
+extern u64 gNarrEvPushGifPacket[];
+extern u64 gNarrEvPushDmaTagHead[];
+extern u64 gNarrEvPushDmaTagTail[];
 extern u16 gRenderStateBlock[];
 /* The render state block at 0x004C8390 (include/main/xgl_render.h). */
 #define gRenderState (*(XglRenderStateBlock *) &gRenderStateBlock)
@@ -35,12 +36,12 @@ extern u16 gRenderStateBlock[];
 /* Stride of one NarrEv entry (the NarrEvEntryTable records) and of one 0x7EC-byte text block of entryTextBlock. */
 #define NARR_EV_ENTRY_SIZE 0x290
 #define NARR_EV_TEXT_STRIDE 0x7EC
-extern s32 D_00550D98;
-extern s32 D_00550D9C;
-extern s32 D_00550DA4;
-extern s32 D_00550DA8;
-extern s32 D_00550DAC;
-extern s32 D_00550DB0;
+extern s32 gNarrEvOriginX;
+extern s32 gNarrEvOriginY;
+extern s32 gNarrEvSpriteOffsetX;
+extern s32 gNarrEvSpriteOffsetY;
+extern s32 gNarrEvPictureWidth;
+extern s32 gNarrEvPictureHeight;
 XglPacket *xglPacketGetCurrent(void);
 void sceVif1PkCnt(void *packet, u32 count);
 void sceVif1PkAddDataN(void *packet, void *data, u32 qwc);
@@ -53,125 +54,126 @@ void gifStateFlush(void);
 s32 narrEvPushPictureGif(s32 status);
 
 /* Sends one GIF packet that shows the two picture pages at imageAddress (the second one 0x70000 further on), then
- * advances the 8-bit alpha in gXglCdDiskStatus by 3, wrapping to -128 once it passes 128. */
+ * advances the 8-bit picture alpha in gNarrEvPictureAlpha by 3, wrapping to -128 once it passes 128. */
 s32 narrEvPushPictureGif(s32 imageAddress) {
     void *packet;
     s32 nextAlpha;
     u64 *gifHeader;
 
-    gifHeader = D_003EBBC0;
+    gifHeader = gNarrEvPushGifPacket;
     packet = xglPacketGetCurrent();
     gifHeader[4] = ((u64) gRenderState.work_buffer_base << 37) | ((u64) 0x8000 << 36);
     sceVif1PkCnt(packet, 0);
     sceVif1PkAddDataN(packet, gifHeader, 24);
     {
         u32 zeroWord = 0;
-        sceVif1PkRef(packet, D_003EBC20, 2, zeroWord, zeroWord, zeroWord);
+        sceVif1PkRef(packet, gNarrEvPushDmaTagHead, 2, zeroWord, zeroWord, zeroWord);
     }
     sceVif1PkRef(packet, (void *) imageAddress, 28672, 0, 0x51007000, 0);
-    sceVif1PkRef(packet, D_003EBC20, 2, 0, 0, 0);
+    sceVif1PkRef(packet, gNarrEvPushDmaTagHead, 2, 0, 0, 0);
     sceVif1PkRef(packet, (void *) (imageAddress + 0x70000), 28672, 0, 0x51007000, 0);
-    sceVif1PkRef(packet, D_003EBC40, 3, 0, 0, 0);
+    sceVif1PkRef(packet, gNarrEvPushDmaTagTail, 3, 0, 0, 0);
     sceVif1PkCnt(packet, 0);
     sceVif1PkOpenDirectHLCode(packet, 0);
     gifStateReset();
     gifStateAddReg(GS_TEXFLUSH, 0);
     gifStateAddReg(GS_ZBUF_1, GS_SET_ZBUF(0, GS_PSMZ24, 1));
     gifStateAddReg(GS_TEST_1, GS_TEST_ZTE_ALWAYS);
-    gifStateAddReg(GS_ALPHA_1, GS_SET_ALPHA(0, 1, 2, 1, (u8) gXglCdDiskStatus));
+    gifStateAddReg(GS_ALPHA_1, GS_SET_ALPHA(0, 1, 2, 1, (u8) gNarrEvPictureAlpha));
     gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(gRenderState.display_buffer_base, 8, GS_PSMCT32,
                                             0xFF000000));
     gifStateAddReg(GS_TEX0_1, GS_SET_TEX0(gRenderState.work_buffer_base << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
     gifStateAddReg(GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, 0x3F800000));
     gifStateAddReg(GS_PRIM, GS_PRIM_TEXTURED_SPRITE);
     gifStateAddReg(GS_UV, GS_SET_UV(0, 0));
-    gifStateAddReg(GS_XYZF2, GS_SET_XYZ(((D_00550D98 + D_00550DA4) << 4) - 8,
-                                        ((D_00550D9C + D_00550DA8) << 4) - 9, 0xFFFFFF));
+    gifStateAddReg(GS_XYZF2, GS_SET_XYZ(((gNarrEvOriginX + gNarrEvSpriteOffsetX) << 4) - 8,
+                                        ((gNarrEvOriginY + gNarrEvSpriteOffsetY) << 4) - 9, 0xFFFFFF));
     gifStateAddReg(GS_UV, GS_SET_UV(512 * 16, 448 * 16));
-    gifStateAddReg(GS_XYZF2, GS_SET_XYZ(((D_00550D98 + D_00550DAC) << 4) - 8,
-                                        ((D_00550D9C + D_00550DB0) << 4) - 9, 0xFFFFFF));
+    gifStateAddReg(GS_XYZF2, GS_SET_XYZ(((gNarrEvOriginX + gNarrEvPictureWidth) << 4) - 8,
+                                        ((gNarrEvOriginY + gNarrEvPictureHeight) << 4) - 9, 0xFFFFFF));
     gifStateFlush();
     sceVif1PkCloseDirectHLCode(packet);
-    nextAlpha = (u8) gXglCdDiskStatus + 3;
+    nextAlpha = (u8) gNarrEvPictureAlpha + 3;
     if ((u8) nextAlpha >= 129) {
-        gXglCdDiskStatus = -128;
+        gNarrEvPictureAlpha = -128;
     } else {
-        gXglCdDiskStatus = nextAlpha;
+        gNarrEvPictureAlpha = nextAlpha;
     }
 }
 
-extern unsigned char gXglCdReadJob[];
+extern unsigned char gNarrEvReadJob[];
 void *memset(void *, int, unsigned int);
 
-/* The 0x38-byte CD read request block (gXglCdReadJob). xglCdReadJobReset resets it, xglCdReadFileBlocking waits for it
- * and reads loadTarget and completionFlags, and xglCdReadJobDecodeNext hands it to xglJpegDecode once the read is done. */
-typedef struct XglCdReadJob {
+/* The 0x38-byte read-and-decode job of the narrated-event pictures (gNarrEvReadJob). narrEvReadJobReset resets it, narrEvReadFileBlocking waits for it
+ * and reads loadTarget and completionFlags, and narrEvReadJobDecodeNext hands it to xglJpegDecode once the read is done. */
+typedef struct NarrEvReadJob {
     s32 jpegSource;                 /* +0x00: the request word xglJpegDecode reads, set to loadTarget */
-    s32 unk_04;                     /* +0x04: set to 0xE00000 by xglCdReadJobReset */
+    s32 unk_04;                     /* +0x04: set to 0xE00000 by narrEvReadJobReset */
     u8 unk_08[0x18];
     s32 pageBufferAddress[2];       /* +0x20: the two page buffers, picked by pageBufferIndex */
     s32 loadTarget;                /* +0x28 */
     u8 unk_2C[4];
     s32 pageBufferIndex;            /* +0x30: toggled 0 / 1 after every decode */
     s32 completionFlags;            /* +0x34: bit 0 = the read finished */
-} XglCdReadJob;
+} NarrEvReadJob;
 
-#define xglCdReadJob (*(XglCdReadJob *) gXglCdReadJob)
+#define narrEvReadJob (*(NarrEvReadJob *) gNarrEvReadJob)
 
 /* Resets the read request block and points it at the two page buffers (0xEE0000, 0xFC0000). */
-void xglCdReadJobReset(void) {
-    memset(gXglCdReadJob, 0, 0x38);
-    xglCdReadJob.pageBufferAddress[0] = 0xEE0000;
-    xglCdReadJob.pageBufferAddress[1] = 0xFC0000;
-    xglCdReadJob.unk_04 = 0xE00000;
-    xglCdReadJob.loadTarget = *(s32 *) &xglCdReadJob.pageBufferAddress[0];
-    xglCdReadJob.pageBufferIndex = 0;
-    xglCdReadJob.completionFlags = 0;
+void narrEvReadJobReset(void) {
+    memset(gNarrEvReadJob, 0, 0x38);
+    narrEvReadJob.pageBufferAddress[0] = 0xEE0000;
+    narrEvReadJob.pageBufferAddress[1] = 0xFC0000;
+    narrEvReadJob.unk_04 = 0xE00000;
+    narrEvReadJob.loadTarget = *(s32 *) &narrEvReadJob.pageBufferAddress[0];
+    narrEvReadJob.pageBufferIndex = 0;
+    narrEvReadJob.completionFlags = 0;
 }
 
 s32 xglCdReadFile(s32 fileId, s32 destination, s32 mode, s32 notify);
 s32 xglCdServiceIfPending();
 
 /* Waits until the CD service is idle, starts the read of fileId into the load address and marks the request done. */
-void xglCdReadFileBlocking(s32 fileId) {
+void narrEvReadFileBlocking(s32 fileId) {
     while (xglCdServiceIfPending() != 0) {
     }
-    xglCdReadFile(fileId, xglCdReadJob.loadTarget, 1, 0);
-    xglCdReadJob.completionFlags |= 1;
+    xglCdReadFile(fileId, narrEvReadJob.loadTarget, 1, 0);
+    narrEvReadJob.completionFlags |= 1;
 }
 
 s32 xglJpegDecode(s32 *request);
 
 /* Once the CD read is done, decodes the JPEG it loaded, flips the page buffer and points the next read at it. */
-void xglCdReadJobDecodeNext(void) {
+void narrEvReadJobDecodeNext(void) {
     s32 pageBufferIndex;
     s32 nextPage;
-    XglCdReadJob *job;
+    NarrEvReadJob *job;
 
-    if (xglCdServiceIfPending() == 0 && (xglCdReadJob.completionFlags & 1) != 0) {
-        xglCdReadJob.jpegSource = xglCdReadJob.loadTarget;
+    if (xglCdServiceIfPending() == 0 && (narrEvReadJob.completionFlags & 1) != 0) {
+        narrEvReadJob.jpegSource = narrEvReadJob.loadTarget;
         pxyProfileBegin("DecodeJpeg");
-        xglJpegDecode((s32 *) &xglCdReadJob);
+        xglJpegDecode((s32 *) &narrEvReadJob);
         pxyProfileEnd("DecodeJpeg");
-        if (xglCdReadJob.pageBufferIndex != 0) {
-            xglCdReadJob.pageBufferIndex = 0;
+        if (narrEvReadJob.pageBufferIndex != 0) {
+            narrEvReadJob.pageBufferIndex = 0;
         } else {
-            xglCdReadJob.pageBufferIndex = 1;
+            narrEvReadJob.pageBufferIndex = 1;
         }
-        job = &xglCdReadJob;
+        job = &narrEvReadJob;
         pageBufferIndex = job->pageBufferIndex;
         nextPage = job->pageBufferAddress[pageBufferIndex];
         job->completionFlags &= ~1;
         job->loadTarget = nextPage;
-        xglCdSetDiskStatus(0);
+        narrEvSetPictureAlpha(0);
         /* kept: the empty do-while(0) fixes the instruction order around the flag update */
         do {
         } while (0);
     }
 }
 
-void xglCdFlushStatus(void) {
-    narrEvPushPictureGif(((s32 *) gXglCdReadJob)[1]);
+/* Sends the picture GIF packet for the image address in word 1 of the picture read job (gNarrEvReadJob). */
+void narrEvPushJobPicture(void) {
+    narrEvPushPictureGif(((s32 *) gNarrEvReadJob)[1]);
 }
 
 /* The pad record PadData up to its button words: buttons.allButtons is the doubleword of the four button halfwords,
@@ -184,20 +186,20 @@ typedef struct PadRecordButtons {
     } buttons;
 } PadRecordButtons;
 
-extern s32 D_00550DB4;
-extern s32 D_00550DB8;
+extern s32 gNarrEvTypeCount;
+extern s32 gNarrEvUseAlternateText;
 extern PadRecordButtons PadData;
-extern const char D_0053B040[];
-extern const char D_0053B068[];
-extern const char D_0053B0B0[];
-extern u8 D_005A8080[];
+extern const char gNarrEvTestTextDefault[];
+extern const char gNarrEvTestTextAlternate[];
+extern const char gNarrEvTextStyle[];
+extern u8 gNarrEvTestTextBuffer[];
 s32 xglSleep();
 void xglRenderClearDepth(void);
 void xglFontPrint(s32 x, s32 y, s32 color, const u8 *text);
 void xglFontPrintDirect(const u8 *text);
 
 /* Test loop of the cat pictures (_prog/iwase): clears the screen, then streams cat.jpg and cat2.jpg while it types
- * the test text (D_0053B040 or D_0053B068) into D_005A8080, until the buttons of mask 0x08000100 are pressed. */
+ * the test text (gNarrEvTestTextDefault or gNarrEvTestTextAlternate) into gNarrEvTestTextBuffer, until the buttons of mask 0x08000100 are pressed. */
 void narrEvCatPictureTest(void) {
     XglPacket *packet;
     s32 frameCounter;
@@ -208,8 +210,8 @@ void narrEvCatPictureTest(void) {
     char *alternateText;
     u64 depthBits;
 
-    defaultText = D_0053B040;
-    alternateText = D_0053B068;
+    defaultText = gNarrEvTestTextDefault;
+    alternateText = gNarrEvTestTextAlternate;
     depthBits = (u64) -1 << 40 >> 8;
     frameCounter = 0;
     xglPacketGetCurrent();
@@ -221,40 +223,40 @@ void narrEvCatPictureTest(void) {
                              ((0xFF000000ULL << 16 | 8) << 16));
     gifStateAddReg(1, (u64) 0xFE00 << 46);
     gifStateAddReg(GS_PRIM, GS_PRIM_SPRITE);
-    gifStateAddReg(GS_XYZF2, ((D_00550D98 * 16) - 8) | (((u64) ((D_00550D9C * 16) - 9)) << 16) | depthBits);
-    gifStateAddReg(GS_XYZF2, ((D_00550D98 * 16) + 0x1FF8) | (((u64) ((D_00550D9C * 16) + 0x1BF7)) << 16) | depthBits);
+    gifStateAddReg(GS_XYZF2, ((gNarrEvOriginX * 16) - 8) | (((u64) ((gNarrEvOriginY * 16) - 9)) << 16) | depthBits);
+    gifStateAddReg(GS_XYZF2, ((gNarrEvOriginX * 16) + 0x1FF8) | (((u64) ((gNarrEvOriginY * 16) + 0x1BF7)) << 16) | depthBits);
     gifStateFlush();
     sceVif1PkCloseDirectHLCode(packet);
     xglSleep();
     xglRenderClearDepth();
-    xglCdReadJobReset();
-    xglCdReadFileBlocking((s32) "_prog/iwase/cat.jpg");
+    narrEvReadJobReset();
+    narrEvReadFileBlocking((s32) "_prog/iwase/cat.jpg");
     if ((PadData.buttons.allButtons & 0x08000100) != 0x08000100) {
         do {
             if (frameCounter == 60) {
-                xglCdReadFileBlocking((s32) "_prog/iwase/cat2.jpg");
+                narrEvReadFileBlocking((s32) "_prog/iwase/cat2.jpg");
             } else if (frameCounter == 0) {
-                xglCdReadFileBlocking((s32) "_prog/iwase/cat.jpg");
+                narrEvReadFileBlocking((s32) "_prog/iwase/cat.jpg");
             }
             frameCounter += 1;
             if (frameCounter >= 121) {
                 frameCounter = 0;
             }
             if (PadData.buttons.buttonHalves[1] & 0x10) {
-                xglCdReadFileBlocking((s32) "_prog/iwase/cat.jpg");
+                narrEvReadFileBlocking((s32) "_prog/iwase/cat.jpg");
             }
             if (PadData.buttons.buttonHalves[1] & 0x40) {
-                xglCdReadFileBlocking((s32) "_prog/iwase/cat2.jpg");
+                narrEvReadFileBlocking((s32) "_prog/iwase/cat2.jpg");
             }
-            visibleText = D_005A8080;
-            xglCdReadJobDecodeNext();
-            xglCdFlushStatus();
+            visibleText = gNarrEvTestTextBuffer;
+            narrEvReadJobDecodeNext();
+            narrEvPushJobPicture();
             sourceText = alternateText;
-            if (D_00550DB8 == 0) {
+            if (gNarrEvUseAlternateText == 0) {
                 sourceText = defaultText;
             }
             memset(visibleText, 0, 256);
-            for (i = 0; i < D_00550DB4; i++) {
+            for (i = 0; i < gNarrEvTypeCount; i++) {
                 if (*sourceText == 0) {
                     *visibleText = *sourceText;
                     break;
@@ -266,15 +268,15 @@ void narrEvCatPictureTest(void) {
                     *visibleText++ = *sourceText++;
                 }
             }
-            xglFontPrint(20, 30, 0xFFFFFF, D_0053B0B0);
-            xglFontPrintDirect(D_005A8080);
-            D_00550DB4++;
-            if (D_00550DB4 >= 64) {
-                D_00550DB4 = 0;
-                if (D_00550DB8 != 0) {
-                    D_00550DB8 = 0;
+            xglFontPrint(20, 30, 0xFFFFFF, gNarrEvTextStyle);
+            xglFontPrintDirect(gNarrEvTestTextBuffer);
+            gNarrEvTypeCount++;
+            if (gNarrEvTypeCount >= 64) {
+                gNarrEvTypeCount = 0;
+                if (gNarrEvUseAlternateText != 0) {
+                    gNarrEvUseAlternateText = 0;
                 } else {
-                    D_00550DB8 = 1;
+                    gNarrEvUseAlternateText = 1;
                 }
             }
             xglSleep();
@@ -282,14 +284,14 @@ void narrEvCatPictureTest(void) {
     }
 }
 
-const char D_0053B040[40] = {
+const char gNarrEvTestTextDefault[40] = {
     186, 199, 182, 175, 164, 206, 192, 239,
     187, 206, 164, 203, 161, 162, 10, 186,
     199, 182, 175, 164, 206, 165, 181, 165,
     208, 165, 164, 165, 208, 165, 235, 165,
     213, 161, 188, 165, 201, 161, 163, 0
 };
-const char D_0053B068[72] = {
+const char gNarrEvTestTextAlternate[72] = {
     165, 171, 165, 237, 165, 234, 161, 188,
     165, 225, 165, 164, 165, 200, 10, 192,
     184, 164, 173, 200, 180, 164, 173, 164,
@@ -300,7 +302,7 @@ const char D_0053B068[72] = {
     198, 165, 185, 165, 200, 164, 199, 164,
     185, 161, 163, 0, 0, 0, 0, 0
 };
-const char D_0053B0B0[48] = "$bg3;$prop1;$han1;$xx0,36;$xx1,8;$xx2,0;";
+const char gNarrEvTextStyle[48] = "$bg3;$prop1;$han1;$xx0,36;$xx1,8;$xx2,0;";
 
 /* Returns the number of CR LF line ends in the zero-terminated script text. */
 s32 narrEvCountLineEnds(s8 *text) {
@@ -318,7 +320,7 @@ s32 narrEvCountLineEnds(s8 *text) {
     return lineEndCount;
 }
 
-extern const u8 D_00550DC0[];
+extern const u8 gNarrEvEmptyString[];
 
 typedef struct EnvelopeRecordView {
     AlignedVector4 head;
@@ -357,7 +359,7 @@ void narrEvResetEnvelopeTable(EnvelopeTableView *envelopeTable) {
         envelopeTable->envelopeRecords[recordNumber].rate = defaultRate;
         envelopeTable->envelopeRecords[recordNumber].level = 0;
         envelopeTable->envelopeRecords[recordNumber].time = 0;
-        envelopeTable->envelopeRecords[recordNumber].unk_4C = D_00550DC0[0];
+        envelopeTable->envelopeRecords[recordNumber].unk_4C = gNarrEvEmptyString[0];
     }
 }
 
@@ -367,16 +369,16 @@ typedef struct NarrEvEntryTableView {
     s32 narrEntryCount;           /* 0x08 */
     unsigned char *narrEntryBase; /* 0x0C */
     unsigned char unk_10[4];
-    unsigned char unk_14; /* 0x14, reset from D_00550DC0 */
+    unsigned char unk_14; /* 0x14, reset from gNarrEvEmptyString */
     unsigned char unk_15[0x4B];
     s32 timer; /* 0x60 */
     unsigned char unk_64[4];
     s32 unk_68;
-    s32 elapsedPaused; /* 0x6C */
+    s32 paused; /* 0x6C */
     s32 unk_70;        /* 0x70 */
 } NarrEvEntryTableView;
 
-/* Resets the NarrEv entry table to its start state (the mode comes from D_00550DC0). */
+/* Resets the NarrEv entry table to its start state (the mode comes from gNarrEvEmptyString). */
 void narrEvResetEntryTable(NarrEvEntryTableView *narrTable) {
     narrTable->elapsedTicks = 0;
     narrTable->unk_04 = 0;
@@ -384,14 +386,14 @@ void narrEvResetEntryTable(NarrEvEntryTableView *narrTable) {
     narrTable->narrEntryBase = 0;
     narrTable->timer = 0;
     narrTable->unk_68 = 0;
-    narrTable->elapsedPaused = 0;
+    narrTable->paused = 0;
     narrTable->unk_70 = 0;
-    narrTable->unk_14 = D_00550DC0[0];
+    narrTable->unk_14 = gNarrEvEmptyString[0];
 }
 
-extern u64 D_003EBC70[];
-extern u64 D_003EBCD0[];
-extern u64 D_003EBCF0[];
+extern u64 gNarrEvUploadBitbltPacket[];
+extern u64 gNarrEvUploadDmaTagHead[];
+extern u64 gNarrEvUploadDmaTagTail[];
 
 /* Uploads one picture: a BITBLT packet that copies the pixel block behind pictureHeader (its offset is the u16 at +0x1C)
  * into the work page, then sets the GS state for drawing it. */
@@ -400,16 +402,16 @@ void narrEvUploadPicture(u8 *pictureHeader) {
     u8 *pictureData;
     u64 *bitbltPacket;
 
-    bitbltPacket = D_003EBC70;
+    bitbltPacket = gNarrEvUploadBitbltPacket;
     pictureData = pictureHeader + 16;
     pictureData += *(u16 *) (pictureData + 12);
     packet = xglPacketGetCurrent();
     bitbltPacket[4] = ((u64) gRenderState.work_buffer_base << 37) | (0x8000ULL << 36);
     sceVif1PkCnt(packet, 0);
     sceVif1PkAddDataN(packet, bitbltPacket, 0x18);
-    sceVif1PkRef(packet, D_003EBCD0, 2, 0, 0, 0);
+    sceVif1PkRef(packet, gNarrEvUploadDmaTagHead, 2, 0, 0, 0);
     sceVif1PkRef(packet, pictureData, 0x7000, 0, 0x51007000, 0);
-    sceVif1PkRef(packet, D_003EBCF0, 3, 0, 0, 0);
+    sceVif1PkRef(packet, gNarrEvUploadDmaTagTail, 3, 0, 0, 0);
     sceVif1PkCnt(packet, 0);
     sceVif1PkOpenDirectHLCode(packet, 0);
     gifStateReset();
@@ -425,17 +427,17 @@ void narrEvUploadPicture(u8 *pictureHeader) {
     gifStateAddReg(GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, 0x3F800000));
     gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 1, 0, 1, 0, 0));
     gifStateAddReg(GS_UV, GS_SET_UV(0, 0));
-    gifStateAddReg(GS_XYZF2, GS_SET_XYZ((D_00550D98 << 4) + 72, (D_00550D9C << 4) + 5735, 0xFFFFFF));
+    gifStateAddReg(GS_XYZF2, GS_SET_XYZ((gNarrEvOriginX << 4) + 72, (gNarrEvOriginY << 4) + 5735, 0xFFFFFF));
     gifStateAddReg(GS_UV, GS_SET_UV(0x880, 0x5A0));
-    gifStateAddReg(GS_XYZF2, GS_SET_XYZ((D_00550D98 << 4) + 2248, (D_00550D9C << 4) + 7175, 0xFFFFFF));
+    gifStateAddReg(GS_XYZF2, GS_SET_XYZ((gNarrEvOriginX << 4) + 2248, (gNarrEvOriginY << 4) + 7175, 0xFFFFFF));
     gifStateFlush();
     sceVif1PkCloseDirectHLCode(packet);
 }
 
 int __fixunssfdi(f32 value);
-extern u64 D_003EBD20[];
-extern u64 D_003EBD80[];
-extern u64 D_003EBDA0[];
+extern u64 gNarrEvSpriteBitbltPacket[];
+extern u64 gNarrEvSpriteDmaTagHead[];
+extern u64 gNarrEvSpriteDmaTagTail[];
 
 typedef struct SpriteRect {
     u8 unk_00[0x30];
@@ -461,16 +463,16 @@ void narrEvDrawEnvelopeSprite(s32 imageAddress, void *spriteRecord) {
 
     imageData = (u8 *) imageAddress;
     sprite = spriteRecord;
-    bitbltPacket = D_003EBD20;
+    bitbltPacket = gNarrEvSpriteBitbltPacket;
     packet = xglPacketGetCurrent();
     bitbltPacket[4] = ((u64) gRenderState.work_buffer_base << 37) | (0x8000ULL << 36);
     sceVif1PkCnt(packet, 0);
     sceVif1PkAddDataN(packet, bitbltPacket, 0x18);
-    sceVif1PkRef(packet, D_003EBD80, 2, 0, 0, 0);
+    sceVif1PkRef(packet, gNarrEvSpriteDmaTagHead, 2, 0, 0, 0);
     sceVif1PkRef(packet, imageData, 0x7000, 0, 0x51007000, 0);
-    sceVif1PkRef(packet, D_003EBD80, 2, 0, 0, 0);
+    sceVif1PkRef(packet, gNarrEvSpriteDmaTagHead, 2, 0, 0, 0);
     sceVif1PkRef(packet, imageData + 0x70000, 0x7000, 0, 0x51007000, 0);
-    sceVif1PkRef(packet, D_003EBDA0, 3, 0, 0, 0);
+    sceVif1PkRef(packet, gNarrEvSpriteDmaTagTail, 3, 0, 0, 0);
     sceVif1PkCnt(packet, 0);
     sceVif1PkOpenDirectHLCode(packet, 0);
     gifStateReset();
@@ -486,12 +488,12 @@ void narrEvDrawEnvelopeSprite(s32 imageAddress, void *spriteRecord) {
     gifStateAddReg(GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, 0x3F800000));
     gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 1, 0, 1, 0, 0));
     gifStateAddReg(GS_UV, GS_SET_UV(0, 0));
-    xyCoords = __fixunssfdi(((f32) D_00550D98 + sprite->offsetX0) * 16.0f - 8.0f);
-    xyCoords |= (u64) __fixunssfdi(((f32) D_00550D9C + sprite->offsetY0) * 16.0f - 9.0f) << 16;
+    xyCoords = __fixunssfdi(((f32) gNarrEvOriginX + sprite->offsetX0) * 16.0f - 8.0f);
+    xyCoords |= (u64) __fixunssfdi(((f32) gNarrEvOriginY + sprite->offsetY0) * 16.0f - 9.0f) << 16;
     gifStateAddReg(GS_XYZF2, GS_SET_XYZ(0, 0, 0xFFFFFF) | xyCoords);
     gifStateAddReg(GS_UV, GS_SET_UV(0x2000, 0x1C00));
-    xyCoords = __fixunssfdi(((f32) D_00550D98 + sprite->offsetX1) * 16.0f - 8.0f);
-    xyCoords |= (u64) __fixunssfdi(((f32) D_00550D9C + sprite->offsetY1) * 16.0f - 9.0f) << 16;
+    xyCoords = __fixunssfdi(((f32) gNarrEvOriginX + sprite->offsetX1) * 16.0f - 8.0f);
+    xyCoords |= (u64) __fixunssfdi(((f32) gNarrEvOriginY + sprite->offsetY1) * 16.0f - 9.0f) << 16;
     gifStateAddReg(GS_XYZF2, GS_SET_XYZ(0, 0, 0xFFFFFF) | xyCoords);
     gifStateFlush();
     sceVif1PkCloseDirectHLCode(packet);
@@ -525,7 +527,9 @@ typedef struct EnvelopeTable {
     } envelopeSteps;
 } EnvelopeTable;
 
-void xglEnvelopeTableUpdate(EnvelopeTable *envelopeTable, s32 time) {
+/* Steps the envelope table at time: each active step whose time has been reached draws its sprite (with the image
+ * address of the entry before it) and raises its level by rate, clamped to 128. */
+void narrEvEnvelopeTableUpdate(EnvelopeTable *envelopeTable, s32 time) {
     f32 level;
     u32 envelopeStepIndex;
     EnvelopeEntry *envelopeEntry;
@@ -636,12 +640,12 @@ typedef struct NarrEvStateView {
 
 s32 strcmp();
 
-/* Decodes every slot whose file name passes the test against D_00550DC0. */
+/* Decodes every slot whose file name passes the test against gNarrEvEmptyString. */
 void narrEvDecodeSlots(NarrEvStateView *narrState) {
     unsigned int slotNumber;
 
     for (slotNumber = 0; slotNumber < narrState->decodeSlotCount; slotNumber++) {
-        if (strcmp(narrState->decodeSlots[slotNumber].fileName, D_00550DC0) != 0) {
+        if (strcmp(narrState->decodeSlots[slotNumber].fileName, gNarrEvEmptyString) != 0) {
             narrEvDecodeSlot(&narrState->decodeSlots[slotNumber]);
         }
     }
@@ -666,12 +670,12 @@ void narrEvLoadSlotFile(NarrEvSlotView *decodeSlot) {
     xglCdReadFile(decodeSlot->fileName, decodeSlot->primaryHandle, 1, 0);
 }
 
-/* Loads every slot whose file name passes the test against D_00550DC0 (narrEvLoadSlotFile per slot). */
+/* Loads every slot whose file name passes the test against gNarrEvEmptyString (narrEvLoadSlotFile per slot). */
 void narrEvLoadMatchingSlots(NarrEvStateView *narrState) {
     unsigned int slotNumber;
 
     for (slotNumber = 0; slotNumber < narrState->decodeSlotCount; slotNumber++) {
-        if (strcmp(narrState->decodeSlots[slotNumber].fileName, D_00550DC0) != 0) {
+        if (strcmp(narrState->decodeSlots[slotNumber].fileName, gNarrEvEmptyString) != 0) {
             narrEvLoadSlotFile(&narrState->decodeSlots[slotNumber]);
         }
     }
@@ -683,7 +687,7 @@ typedef struct NarrEvEntryTableAlt {
     s32 narrEntryCount;           /* 0x08 */
     unsigned char *narrEntryBase; /* 0x0C */
     unsigned char unk_10[0x5C];
-    s32 elapsedPaused; /* 0x6C */
+    s32 paused; /* 0x6C */
 } NarrEvEntryTableAlt;
 
 void narrEvReleaseSlots(NarrEvState *narrState);
@@ -701,36 +705,40 @@ void narrEvAdvanceEntry(NarrEvEntryTableAlt *narrTable) {
 }
 
 extern s32 gNarrEvActionCode[];
-extern const char gNarrEvMatchName[];
-extern s32 gNarrEvMatchFound;
+extern const char gNarrEvStringPool[];
+extern s32 gNarrEvVisibleLines;
 
-/* Table read by narrEvStartOnNameMatch and narrEvIncrementCounter: entries of 0x290 bytes start at narrEntryBase. */
+/* Table read by narrEvStartNamedEntry and narrEvIncrementCounter: entries of 0x290 bytes start at narrEntryBase; paused is the pause flag of the cut timer. */
 typedef struct NarrEvEntryTable {
     s32 elapsedTicks;                    /* 0x00, advanced by narrEvIncrementCounter */
     unsigned char unk_04[4];
     s32 narrEntryCount;                 /* 0x08 */
     unsigned char *narrEntryBase;       /* 0x0C */
     unsigned char unk_10[0x5C];
-    s32 elapsedPaused;                       /* 0x6C */
+    s32 paused;                       /* 0x6C */
 } NarrEvEntryTable;
 
-void narrEvStartOnNameMatch(NarrEvEntryTable *narrTable) {
-    if (strcmp(narrTable->narrEntryBase + (narrTable->narrEntryCount * NARR_EV_ENTRY_SIZE) + 0x250, gNarrEvMatchName) != 0) {
+/* When the name at +0x250 of the current entry is not the "NULL" sentinel (the first string of gNarrEvStringPool), sets
+ * the action code 0x3C and shows the first text line only. */
+void narrEvStartNamedEntry(NarrEvEntryTable *narrTable) {
+    if (strcmp(narrTable->narrEntryBase + (narrTable->narrEntryCount * NARR_EV_ENTRY_SIZE) + 0x250, gNarrEvStringPool) != 0) {
         gNarrEvActionCode[0] = 0x3C;
-        gNarrEvMatchFound = 1;
+        gNarrEvVisibleLines = 1;
     }
 }
 
+/* Advances elapsedTicks by one unless the table is paused (paused is not 0; nothing in this file sets it). */
 void narrEvIncrementCounter(NarrEvEntryTable *narrTable) {
-    if (narrTable->elapsedPaused == 0) {
+    if (narrTable->paused == 0) {
         narrTable->elapsedTicks += 1;
     }
 }
 
 s32 xglCdGetServicePending();
-void narrEvStartOnNameMatch(NarrEvEntryTable *narrTable);
+void narrEvStartNamedEntry(NarrEvEntryTable *narrTable);
 
-/* Advances to the next entry once the CD is idle, starts its entry and returns 1 when the table is used up. */
+/* Waits for the CD service, releases the pictures of the current cut and moves to the next one: decodes its pictures,
+ * applies narrEvStartNamedEntry and preloads the cut after it. Returns 1 when the table is used up, else 0. */
 s32 narrEvAdvanceWhenIdle(NarrEvEntryTableAlt *narrTable) {
     unsigned int nextEntryNumber;
 
@@ -743,10 +751,10 @@ s32 narrEvAdvanceWhenIdle(NarrEvEntryTableAlt *narrTable) {
         return 1;
     }
     narrEvDecodeSlots(narrTable->narrEntryBase + nextEntryNumber * NARR_EV_ENTRY_SIZE);
-    narrEvStartOnNameMatch(narrTable);
+    narrEvStartNamedEntry(narrTable);
     narrEvAdvanceEntry(narrTable);
     narrTable->elapsedTicks = 0;
-    gNarrEvMatchFound = 1;
+    gNarrEvVisibleLines = 1;
     return 0;
 }
 
@@ -806,7 +814,7 @@ void strcat(char *dest, const void *source);
 int xglFontGetStringWidth(const char *text);
 int printf(const char *format, ...);
 
-const char gNarrEvMatchName[192] = {
+const char gNarrEvStringPool[192] = {
     78, 85, 76, 76, 0, 0, 0, 0,
     99, 97, 110, 39, 116, 32, 102, 105,
     110, 100, 32, 115, 116, 114, 32, 37,
@@ -840,12 +848,12 @@ void narrEvCopyEntryText(char *entryText, char *text) {
     char lineHeader[4];
     s32 frameNumber;
     s32 lineWidth;
-    char ch;
-    char nextCh;
+    char currentChar;
+    char nextChar;
 
     xglFontGetStringWidth(
         "$bg0;$prop1;$han1;$xx0,24;$xx1,8;$xx2,0;$xx6,1;$alpha0,2,0,2,0,0x80;$shadow+1,+1,01000000;");
-    *entryText = D_00550DC0[0];
+    *entryText = gNarrEvEmptyString[0];
     lineBuffer = &SEF_SCRATCHPAD(char, 0x0);
     while (*text != 0 && *text != '#') {
         if (*text == 'F' && text[1] == 'R' && text[2] == 'A' && text[3] == 'M' && text[4] == 'E') {
@@ -860,9 +868,9 @@ void narrEvCopyEntryText(char *entryText, char *text) {
                 text++;
             }
         } else {
-            ch = *text;
-            if (ch == '\r' && text[1] == '\n') {
-                nextCh = text[1];
+            currentChar = *text;
+            if (currentChar == '\r' && text[1] == '\n') {
+                nextChar = text[1];
                 *lineBuffer = 0;
                 lineBuffer = &SEF_SCRATCHPAD(char, 0x0);
                 text += 2;
@@ -871,8 +879,8 @@ void narrEvCopyEntryText(char *entryText, char *text) {
                     lineWidth = 500;
                 }
                 lineHeader[0] = 1;
-                lineHeader[2] = ch;
-                lineHeader[3] = nextCh;
+                lineHeader[2] = currentChar;
+                lineHeader[3] = nextChar;
                 lineHeader[1] = ~(lineWidth / 2);
                 strcat(entryText, lineHeader);
                 strcat(entryText, lineBuffer);
@@ -884,7 +892,7 @@ void narrEvCopyEntryText(char *entryText, char *text) {
     }
 }
 
-extern char *D_00550DD0;
+extern char *gNarrEvMessageFormat;
 
 typedef struct NarrEvLoad {
     unsigned char unmodeled_00[16]; /* 0..15 */
@@ -907,7 +915,7 @@ s32 narrEvLoadEntryText(s32 fileHandle, char *fileBuffer, NarrEvLoad *narrLoad) 
     narrLoad->fileBuffer = cursor;
     entriesFound = 0;
     while ((cursor = ((char *(*) (char *text, s32 remaining, s32 limit)) narrEvFindText)(
-                cursor, fileBytes - (cursor - fileBuffer), D_00550DD0)) != 0) {
+                cursor, fileBytes - (cursor - fileBuffer), gNarrEvMessageFormat)) != 0) {
         cursor = narrEvSkipLine(cursor);
         entriesFound++;
     }
@@ -926,7 +934,7 @@ s32 narrEvLoadEntryText(s32 fileHandle, char *fileBuffer, NarrEvLoad *narrLoad) 
     cursor = fileBuffer;
     entryNumber = 0;
     while ((cursor = ((char *(*) (char *text, s32 remaining, s32 limit)) narrEvFindText)(
-                cursor, fileBytes - (cursor - fileBuffer), D_00550DD0)) != 0) {
+                cursor, fileBytes - (cursor - fileBuffer), gNarrEvMessageFormat)) != 0) {
         cursor = narrEvSkipLine(cursor);
         narrEvCopyEntryText(narrLoad->entryTextBlock + entryNumber * 2028, cursor);
         entryNumber++;
@@ -957,24 +965,24 @@ typedef struct NarrEvLabel9 {
     unsigned char labelBytes[9];
 } NarrEvLabel9;
 
-extern char *D_00550DC8;
-extern char *D_00550DCC;
-extern char *D_00550DD4;
-extern char *D_00550DD8;
-extern char *D_00550DDC;
-extern char *D_00550DE0;
-extern char *D_00550DE4;
+extern char *gNarrEvMactFormat;
+extern char *gNarrEvMesfileFormat;
+extern char *gNarrEvCutFormat;
+extern char *gNarrEvAdxFormat;
+extern char *gNarrEvImgReadFormat;
+extern char *gNarrEvImgFrameFormat;
+extern char *gNarrEvImgAnimFormat;
 
-const u8 D_00550DC0[] = "";
-char *D_00550DC4 = (char *) gNarrEvMatchName + 8;
-char *D_00550DC8 = (char *) gNarrEvMatchName + 32;
-char *D_00550DCC = (char *) gNarrEvMatchName + 48;
-char *D_00550DD0 = (char *) gNarrEvMatchName + 64;
-char *D_00550DD4 = (char *) gNarrEvMatchName + 80;
-char *D_00550DD8 = (char *) gNarrEvMatchName + 96;
-char *D_00550DDC = (char *) gNarrEvMatchName + 112;
-char *D_00550DE0 = (char *) gNarrEvMatchName + 136;
-char *D_00550DE4 = (char *) gNarrEvMatchName + 168;
+const u8 gNarrEvEmptyString[] = "";
+char *gNarrEvNotFoundFormat = (char *) gNarrEvStringPool + 8;
+char *gNarrEvMactFormat = (char *) gNarrEvStringPool + 32;
+char *gNarrEvMesfileFormat = (char *) gNarrEvStringPool + 48;
+char *gNarrEvMessageFormat = (char *) gNarrEvStringPool + 64;
+char *gNarrEvCutFormat = (char *) gNarrEvStringPool + 80;
+char *gNarrEvAdxFormat = (char *) gNarrEvStringPool + 96;
+char *gNarrEvImgReadFormat = (char *) gNarrEvStringPool + 112;
+char *gNarrEvImgFrameFormat = (char *) gNarrEvStringPool + 136;
+char *gNarrEvImgAnimFormat = (char *) gNarrEvStringPool + 168;
 
 /* Parses the episode script of the file: the entry count and the per-entry lines (labels, positions, scales and
  * envelope), reading into gNarrEvEntryTable and the entry blocks. Returns 0 when the file is malformed. */
@@ -1001,16 +1009,16 @@ s32 narrEvParseScript(s32 fileHandle, char *fileBuffer) {
     if (fileSize == 0) {
         return 0;
     }
-    cursor = narrEvFindText(fileBuffer, fileSize, D_00550DC8);
+    cursor = narrEvFindText(fileBuffer, fileSize, gNarrEvMactFormat);
     if (cursor == 0) {
         assertFailed("0", "NarrEv.euc.c", 927);
     }
-    sscanf(cursor, D_00550DC8, &gNarrHud.scriptEntryCount);
-    cursor = narrEvFindText(fileBuffer, fileSize, D_00550DCC);
+    sscanf(cursor, gNarrEvMactFormat, &gNarrHud.scriptEntryCount);
+    cursor = narrEvFindText(fileBuffer, fileSize, gNarrEvMesfileFormat);
     if (cursor == 0) {
         return 0;
     }
-    sscanf(cursor, D_00550DCC, gNarrEvEntryTable + 20);
+    sscanf(cursor, gNarrEvMesfileFormat, gNarrEvEntryTable + 20);
     gNarrHud.narrEntryBase =
         (char *) poolBlockAlloc(gNarrHud.scriptEntryCount * NARR_EV_ENTRY_SIZE);
     if (gNarrHud.narrEntryBase == 0) {
@@ -1032,29 +1040,29 @@ s32 narrEvParseScript(s32 fileHandle, char *fileBuffer) {
             if (!((cursor - fileBuffer) < fileSize)) {
                 return 0;
             }
-            matchPos = narrEvFindText(cursor, fileSize - (cursor - fileBuffer), D_00550DD4);
+            matchPos = narrEvFindText(cursor, fileSize - (cursor - fileBuffer), gNarrEvCutFormat);
             if (matchPos == 0) {
                 return 0;
             }
-            sscanf(matchPos, D_00550DD4, &entryNumber);
+            sscanf(matchPos, gNarrEvCutFormat, &entryNumber);
             cursor = narrEvSkipLine(matchPos);
             if (!(entryNumber < gNarrHud.scriptEntryCount)) {
                 return 0;
             }
             hudRecord = (unsigned char *) gNarrHud.narrEntryBase + entryNumber * NARR_EV_ENTRY_SIZE;
-            matchPos = narrEvFindText(cursor, fileSize - (cursor - fileBuffer), D_00550DD8);
+            matchPos = narrEvFindText(cursor, fileSize - (cursor - fileBuffer), gNarrEvAdxFormat);
             if (matchPos == 0) {
                 return 0;
             }
-            sscanf(matchPos, D_00550DD8, hudRecord + 592);
+            sscanf(matchPos, gNarrEvAdxFormat, hudRecord + 592);
             fractionDivisor = 100.0f;
             cursor = narrEvSkipLine(matchPos);
             /* kept: the HUD record is addressed as bytes; the label, position and scale slots are 144-byte
              * strides with fields at +64..+92, which the struct view would not reproduce in the same codegen. */
             do {
-                if (narrEvTextStartsWith(cursor, D_00550DDC) == 0) {
+                if (narrEvTextStartsWith(cursor, gNarrEvImgReadFormat) == 0) {
                     memset(textBuf, 0, 64);
-                    ((s32 (*)()) sscanf)(cursor, D_00550DDC, &labelSlot, textBuf);
+                    ((s32 (*)()) sscanf)(cursor, gNarrEvImgReadFormat, &labelSlot, textBuf);
                     if (!(labelSlot < 4)) {
                         return 0;
                     }
@@ -1062,8 +1070,8 @@ s32 narrEvParseScript(s32 fileHandle, char *fileBuffer) {
                     ((s32 (*)()) strcat)(hudRecord + labelSlot * 144 + 92, textBuf);
                     *(s32 *) hudRecord = *(s32 *) hudRecord + 1;
                     cursor = narrEvSkipLine(cursor);
-                } else if (narrEvTextStartsWith(cursor, D_00550DE0) == 0) {
-                    ((s32 (*)()) sscanf)(cursor, D_00550DE0, &positionSlot, &positionUnk, &originX, &originY, &scaleSource);
+                } else if (narrEvTextStartsWith(cursor, gNarrEvImgFrameFormat) == 0) {
+                    ((s32 (*)()) sscanf)(cursor, gNarrEvImgFrameFormat, &positionSlot, &positionUnk, &originX, &originY, &scaleSource);
                     if (!(positionSlot < 4)) {
                         return 0;
                     }
@@ -1073,15 +1081,15 @@ s32 narrEvParseScript(s32 fileHandle, char *fileBuffer) {
                     *(float *) (hudRecord + positionSlot * 144 + 72) = ((float) scaleSource / fractionDivisor) * 512.0f + (float) originX;
                     *(float *) (hudRecord + positionSlot * 144 + 76) = ((float) scaleSource / fractionDivisor) * 448.0f + (float) originY;
                     cursor = narrEvSkipLine(cursor);
-                } else if (narrEvTextStartsWith(cursor, D_00550DE4) == 0) {
-                    ((s32 (*)()) sscanf)(cursor, D_00550DE4, &scaleSlot, &scaleValue);
+                } else if (narrEvTextStartsWith(cursor, gNarrEvImgAnimFormat) == 0) {
+                    ((s32 (*)()) sscanf)(cursor, gNarrEvImgAnimFormat, &scaleSlot, &scaleValue);
                     if (!(scaleSlot < 4)) {
                         return 0;
                     }
                     *(float *) (hudRecord + scaleSlot * 144 + 84) = 128.0f / (float) scaleValue;
                     cursor = narrEvSkipLine(cursor);
                 } else {
-                    if (narrEvTextStartsWith(cursor, D_00550DD4) == 0) {
+                    if (narrEvTextStartsWith(cursor, gNarrEvCutFormat) == 0) {
                         break;
                     }
                     cursor++;
@@ -1103,7 +1111,7 @@ typedef struct NarrEvEntryTableLocal {
     char *textBuffer;          /* 0x5C */
     s32 timer;                 /* 0x60 */
     unsigned char unk_64[8];
-    s32 elapsedPaused;    /* 0x6C */
+    s32 paused;    /* 0x6C */
     unsigned char *unk70; /* 0x70: image passed to narrEvUploadPicture */
 } NarrEvEntryTableLocal;
 
@@ -1115,12 +1123,13 @@ typedef long long s64;
 void sprintf(char *, const char *, const char *, const char *, s32);
 void xglFontFlush(void);
 
+/* Returns the byte `back` positions before textEnd (back 1 is the byte just before it). */
 static inline char NarrEvPrevChar(char *textEnd, s32 back) {
     return textEnd[-back];
 }
 
 /* Per-frame NarrEv HUD: advances the envelope table, draws the text lines of the current entry (the centred block when
- * gNarrEvMatchFound is 2 or more), advances the entry timer and sends the scissor GIF packet. */
+ * gNarrEvVisibleLines is 2 or more), advances the entry timer and sends the scissor GIF packet. */
 void narrEvDrawHud(void) {
     char hudText[0x100];
     s32 lineCount;
@@ -1133,7 +1142,7 @@ void narrEvDrawHud(void) {
     u64 depthWide;
     u64 depthMask;
 
-    xglEnvelopeTableUpdate(
+    narrEvEnvelopeTableUpdate(
         (EnvelopeTable *) (gNarrEvEntry.narrEntryBase +
                            gNarrEvEntry.narrEntryCount * NARR_EV_ENTRY_SIZE),
         gNarrEvEntry.elapsedTicks);
@@ -1143,7 +1152,7 @@ void narrEvDrawHud(void) {
     memset(gNarrEvEntry.textBuffer, 0, 0x1000);
     textOut = gNarrEvEntry.textBuffer;
     lineCount = 0;
-    while (lineCount < gNarrEvMatchFound) {
+    while (lineCount < gNarrEvVisibleLines) {
         *textOut++ = *textSrc++;
         if (textOut[-1] == 0) {
             break;
@@ -1158,7 +1167,7 @@ void narrEvDrawHud(void) {
         lineCount++;
     }
     *textOut = 0;
-    if (gNarrEvMatchFound == 1) {
+    if (gNarrEvVisibleLines == 1) {
         sprintf(
             hudText, "%s%s%d;",
             "$bg0;$prop1;$han1;$xx0,24;$xx1,8;$xx2,0;$xx6,1;$alpha0,2,0,2,0,0x80;$shadow+1,+1,01000000;",
@@ -1166,7 +1175,7 @@ void narrEvDrawHud(void) {
             (s32) ((f32) gNarrEvEntry.timer * 2.1333334f));
         xglFontPrint(0x14, 0x28, 0xFFFFF0, hudText);
         xglFontPrintDirect(gNarrEvEntry.textBuffer);
-    } else if (gNarrEvMatchFound >= 2) {
+    } else if (gNarrEvVisibleLines >= 2) {
         textOut -= 2;
         lineY = (s32) ((f32) gNarrEvEntry.timer * 2.1333334f);
         lineX =
@@ -1201,15 +1210,15 @@ void narrEvDrawHud(void) {
         xglFontPrint(0x14, lineX, 0xFFFFF0, hudText);
         xglFontPrintDirect(gNarrEvEntry.textBuffer);
     }
-    if (gNarrEvEntry.elapsedPaused == 0) {
+    if (gNarrEvEntry.paused == 0) {
         if (gNarrEvEntry.timer < 0x3C) {
             gNarrEvEntry.timer =
                 gNarrEvEntry.timer + 1;
-        } else if (gNarrEvMatchFound <
+        } else if (gNarrEvVisibleLines <
                    narrEvCountLineEnds(gNarrEvEntry.entryTextBlock +
                                  gNarrEvEntry.narrEntryCount * NARR_EV_TEXT_STRIDE)) {
             gNarrEvEntry.timer = 0;
-            gNarrEvMatchFound = gNarrEvMatchFound + 1;
+            gNarrEvVisibleLines = gNarrEvVisibleLines + 1;
         }
     }
     packet = xglPacketGetCurrent();
@@ -1229,8 +1238,8 @@ void narrEvDrawHud(void) {
                           ((u64) 0xC800 << 0x13));
     gifStateAddReg(1, ((s64) 0xFE00) << 0x2E);
     gifStateAddReg(0, 0x46);
-    gifStateAddReg(4, ((D_00550D98 * 0x10) - 8) | ((u64) ((D_00550D9C * 0x10) - 9) << 0x10) | depthMask);
-    gifStateAddReg(4, ((D_00550D98 * 0x10) + 0x1FF8) | ((u64) ((D_00550D9C * 0x10) + 0x1BF7) << 0x10) |
+    gifStateAddReg(4, ((gNarrEvOriginX * 0x10) - 8) | ((u64) ((gNarrEvOriginY * 0x10) - 9) << 0x10) | depthMask);
+    gifStateAddReg(4, ((gNarrEvOriginX * 0x10) + 0x1FF8) | ((u64) ((gNarrEvOriginY * 0x10) + 0x1BF7) << 0x10) |
                           depthMask);
     gifStateFlush();
     sceVif1PkCloseDirectHLCode(packet);
@@ -1251,8 +1260,8 @@ typedef struct NarrEvEntryTableOther {
     s32 pszStrWork;                   /* 0x5C */
     unsigned char unmodeled_60[4];    /* 0x60: gNarrEvActionCode[0] */
     s32 pSoundBuf;                    /* 0x64 */
-    s32 pauseCount;                   /* 0x68 */
-    s32 elapsedPaused;                /* 0x6C */
+    s32 waitAfterNarration;                   /* 0x68 */
+    s32 paused;                /* 0x6C */
     s32 loadedAddr;                   /* 0x70 */
 } NarrEvEntryTableOther;
 
@@ -1270,12 +1279,12 @@ typedef struct NarrEvFrameHook {
     void (*frameCallback)(void);
 } NarrEvFrameHook;
 
-extern const NarrEvFileList D_0053B380;
-extern const NarrEvFileList D_0053B428;
-extern const char D_0053B2F0[];
-extern const char D_0053B398[];
-extern char *D_00550DEC;
-extern char *D_00550DF0;
+extern const NarrEvFileList gNarrEvScriptList;
+extern const NarrEvFileList gNarrEvLogoList;
+extern const char gNarrEvStrWorkName[];
+extern const char gNarrEvPathFormats[];
+extern char *gNarrEvScriptPathFormat;
+extern char *gNarrEvLogoPathFormat;
 extern signed char gVsyncsPerFrame;
 void poolBlockWalkReport(void);
 void xglRenderLockClear(void);
@@ -1289,16 +1298,16 @@ unsigned short xglGetLanguageCode(char *buffer);
  * until the pad button is pressed or the script ends, then frees the buffers. */
 void narrEvPlayEpisode(s32 episode) {
     NarrEvFileList episodeFiles;
-    unsigned char movieInfo[0x40];
+    unsigned char scriptPath[0x40];
     NarrEvFileList logoFiles;
-    unsigned char logoInfo[0x20];
+    unsigned char logoPath[0x20];
     s32 soundWorkSize;
     s32 scriptBuffer;
     s32 scriptDone = 0;
     s32 lineCount;
     unsigned int entryNumber;
 
-    gNarrEvMatchFound = 1;
+    gNarrEvVisibleLines = 1;
     poolBlockWalkReport();
     xglRenderLockClear();
     while (xglCdGetServicePending() != 0) {
@@ -1314,22 +1323,22 @@ void narrEvPlayEpisode(s32 episode) {
     soundWorkSource(0, gNarrEvEntryOther.pSoundBuf, soundWorkSize);
     gNarrEvEntryOther.pszStrWork = poolBlockAlloc(0x1000);
     if (gNarrEvEntryOther.pszStrWork == 0) {
-        assertFailed(D_0053B2F0, "NarrEv.euc.c", 1246);
+        assertFailed(gNarrEvStrWorkName, "NarrEv.euc.c", 1246);
     }
     while (xglCdGetServicePending() != 0) {
         xglSleep();
     }
     narrEvResetEntryTable(&gNarrEvEntryTable);
-    episodeFiles = D_0053B380;
+    episodeFiles = gNarrEvScriptList;
     scriptBuffer = poolBlockAlloc(0x19000);
     if (narrEvParseScript(episodeFiles.names[episode], scriptBuffer) == 0) {
-        assertFailed(D_0053B398, "NarrEv.euc.c", 1267);
+        assertFailed(gNarrEvPathFormats, "NarrEv.euc.c", 1267);
     }
-    xglGetLanguageCode(D_00550DEC + 8);
+    xglGetLanguageCode(gNarrEvScriptPathFormat + 8);
     ((void (*)(void *dst, s32 a, const char *name)) sprintf)(
-        movieInfo, D_00550DEC, (const char *) &gNarrEvEntryOther.unmodeled_14);
+        scriptPath, gNarrEvScriptPathFormat, (const char *) &gNarrEvEntryOther.unmodeled_14);
     narrEvLoadEntryText(
-        movieInfo, scriptBuffer, &gNarrEvEntryTable);
+        scriptPath, scriptBuffer, &gNarrEvEntryTable);
     narrEvLoadMatchingSlots(gNarrEvEntryOther.narrEntryBase +
                   gNarrEvEntryOther.narrEntryCount * NARR_EV_ENTRY_SIZE);
     while (xglCdGetServicePending() != 0) {
@@ -1337,36 +1346,36 @@ void narrEvPlayEpisode(s32 episode) {
     }
     narrEvDecodeSlots(gNarrEvEntryOther.narrEntryBase +
                   gNarrEvEntryOther.narrEntryCount * NARR_EV_ENTRY_SIZE);
-    logoFiles = D_0053B428;
-    xglGetLanguageCode(D_00550DF0 + 8);
-    ((void (*)(void *dst, s32 a, const char *name)) sprintf)(logoInfo, D_00550DF0,
+    logoFiles = gNarrEvLogoList;
+    xglGetLanguageCode(gNarrEvLogoPathFormat + 8);
+    ((void (*)(void *dst, s32 a, const char *name)) sprintf)(logoPath, gNarrEvLogoPathFormat,
                                                                    logoFiles.names[episode]);
-    narrEvLoadFile(&gNarrEvEntryOther.loadedAddr, (s32) logoInfo);
-    narrEvStartOnNameMatch(&gNarrEvEntryTable);
+    narrEvLoadFile(&gNarrEvEntryOther.loadedAddr, (s32) logoPath);
+    narrEvStartNamedEntry(&gNarrEvEntryTable);
     narrEvAdvanceEntry(&gNarrEvEntryTable);
     (*(NarrEvFrameHook *) &gRenderStateBlock).frameCallback = narrEvDrawHud;
     if (((*(PadRecord *) &PadData).pressed & 0x40) == 0) {
         do {
             narrEvIncrementCounter(&gNarrEvEntryTable);
             if (soundSlotStatus(0) == 5) {
-                gNarrEvEntryOther.pauseCount += 1;
+                gNarrEvEntryOther.waitAfterNarration += 1;
             }
             if ((*(PadRecord *) &PadData).pressed & 0x20) {
                 lineCount = narrEvCountLineEnds(gNarrEvEntryOther.pCut +
                                       gNarrEvEntryOther.narrEntryCount * NARR_EV_TEXT_STRIDE);
-                if (gNarrEvMatchFound < lineCount) {
-                    gNarrEvMatchFound = lineCount;
+                if (gNarrEvVisibleLines < lineCount) {
+                    gNarrEvVisibleLines = lineCount;
                 } else {
-                    gNarrEvEntryOther.pauseCount = 30;
+                    gNarrEvEntryOther.waitAfterNarration = 30;
                 }
             }
-            if (xglCdServiceIfPending() == 0 && gNarrEvEntryOther.pauseCount >= 30 &&
-                gNarrEvMatchFound >=
+            if (xglCdServiceIfPending() == 0 && gNarrEvEntryOther.waitAfterNarration >= 30 &&
+                gNarrEvVisibleLines >=
                     narrEvCountLineEnds(gNarrEvEntryOther.pCut +
                                   gNarrEvEntryOther.narrEntryCount * NARR_EV_TEXT_STRIDE)) {
                 scriptDone = narrEvAdvanceWhenIdle(&gNarrEvEntryTable);
-                gNarrEvMatchFound = 1;
-                gNarrEvEntryOther.pauseCount = 0;
+                gNarrEvVisibleLines = 1;
+                gNarrEvEntryOther.waitAfterNarration = 0;
             }
             if (scriptDone != 0) {
                 break;
@@ -1396,77 +1405,78 @@ void narrEvPlayEpisode(s32 episode) {
     gVsyncsPerFrame = 1;
 }
 
+/* Sleeps until the CD service is no longer pending. */
 void xglCdWaitForService(void) {
     while (xglCdGetServicePending() != 0) {
         xglSleep();
     }
 }
 
-s32 D_00550D98 = 1792;
-s32 D_00550D9C = 1824;
-s8 gXglCdDiskStatus = -128;
-s32 D_00550DA4 = 0;
-s32 D_00550DA8 = 0;
-s32 D_00550DAC = 512;
-s32 D_00550DB0 = 448;
-s32 D_00550DB4 = 0;
-s32 D_00550DB8 = 0;
-s32 gNarrEvMatchFound = 1;
-u64 D_003EBBC0[12] = {
+s32 gNarrEvOriginX = 1792;
+s32 gNarrEvOriginY = 1824;
+s8 gNarrEvPictureAlpha = -128;
+s32 gNarrEvSpriteOffsetX = 0;
+s32 gNarrEvSpriteOffsetY = 0;
+s32 gNarrEvPictureWidth = 512;
+s32 gNarrEvPictureHeight = 448;
+s32 gNarrEvTypeCount = 0;
+s32 gNarrEvUseAlternateText = 0;
+s32 gNarrEvVisibleLines = 1;
+u64 gNarrEvPushGifPacket[12] = {
     0, 0x5100000500000000ULL, 0x1000000000000004ULL, 14, 0, 80, 0, 81,
     0x1C000000200ULL, 82, 0, 83
 };
-u64 D_003EBC20[4] = {
+u64 gNarrEvPushDmaTagHead[4] = {
     0, 0x5100000100000000ULL, 0x800000000007000ULL, 0
 };
-u64 D_003EBC40[6] = {
+u64 gNarrEvPushDmaTagTail[6] = {
     0, 0x5100000200000000ULL, 0x1000000000008001ULL, 14, 0, 63
 };
-u64 D_003EBC70[12] = {
+u64 gNarrEvUploadBitbltPacket[12] = {
     0, 0x5100000500000000ULL, 0x1000000000000004ULL, 14, 0, 80, 0, 81,
     0x5A00000088ULL, 82, 0, 83
 };
-u64 D_003EBCD0[4] = {
+u64 gNarrEvUploadDmaTagHead[4] = {
     0, 0x5100000100000000ULL, 0x800000000007000ULL, 0
 };
-u64 D_003EBCF0[6] = {
+u64 gNarrEvUploadDmaTagTail[6] = {
     0, 0x5100000200000000ULL, 0x1000000000008001ULL, 14, 0, 63
 };
-u64 D_003EBD20[12] = {
+u64 gNarrEvSpriteBitbltPacket[12] = {
     0, 0x5100000500000000ULL, 0x1000000000000004ULL, 14, 0, 80, 0, 81,
     0x1C000000200ULL, 82, 0, 83
 };
-u64 D_003EBD80[4] = {
+u64 gNarrEvSpriteDmaTagHead[4] = {
     0, 0x5100000100000000ULL, 0x800000000007000ULL, 0
 };
-u64 D_003EBDA0[6] = {
+u64 gNarrEvSpriteDmaTagTail[6] = {
     0, 0x5100000200000000ULL, 0x1000000000008001ULL, 14, 0, 63
 };
-unsigned char gXglCdReadJob[56] = { 0 };
+unsigned char gNarrEvReadJob[56] = { 0 };
 unsigned char gNarrEvEntryTable[96] = { 0 };
 s32 gNarrEvActionCode[6] = { 0 };
-u8 D_005A8080[256];
+u8 gNarrEvTestTextBuffer[256];
 
-const char D_0053B2F0[24] = "g_sEpisode.pszStrWork";
-const char D_0053B308[24] = "mnu/pse/episode1.txt";
-const char D_0053B320[24] = "mnu/pse/episode2.txt";
-const char D_0053B338[24] = "mnu/pse/ep_action.txt";
-const char D_0053B350[24] = "mnu/pse/ep_pp.txt";
-const char D_0053B368[24] = "mnu/pse/test.txt";
-const NarrEvFileList D_0053B380 = {
-    { D_0053B308, D_0053B320, D_0053B338, D_0053B350, D_0053B368 },
+const char gNarrEvStrWorkName[24] = "g_sEpisode.pszStrWork";
+const char gNarrEvEpisodeOneScriptPath[24] = "mnu/pse/episode1.txt";
+const char gNarrEvEpisodeTwoScriptPath[24] = "mnu/pse/episode2.txt";
+const char gNarrEvScriptActionPath[24] = "mnu/pse/ep_action.txt";
+const char gNarrEvScriptPpPath[24] = "mnu/pse/ep_pp.txt";
+const char gNarrEvScriptTestPath[24] = "mnu/pse/test.txt";
+const NarrEvFileList gNarrEvScriptList = {
+    { gNarrEvEpisodeOneScriptPath, gNarrEvEpisodeTwoScriptPath, gNarrEvScriptActionPath, gNarrEvScriptPpPath, gNarrEvScriptTestPath },
 };
-const char D_0053B398[64] = "psEpReadScript(pszEpisode[nEpisode], pWork)\0\0\0\0\0mnu/pse/xx/%s";
-const char D_0053B3D8[16] = "logo_ep1.tm2";
-const char D_0053B3E8[16] = "logo_ep2.tm2";
-const char D_0053B3F8[16] = "logo_act.tm2";
-const char D_0053B408[16] = "logo_pp.tm2";
-const char D_0053B418[16] = "logo_test.tm2";
-const NarrEvFileList D_0053B428 = {
-    { D_0053B3D8, D_0053B3E8, D_0053B3F8, D_0053B408, D_0053B418 },
+const char gNarrEvPathFormats[64] = "psEpReadScript(pszEpisode[nEpisode], pWork)\0\0\0\0\0mnu/pse/xx/%s";
+const char gNarrEvLogoEpisodeOneFile[16] = "logo_ep1.tm2";
+const char gNarrEvLogoEpisodeTwoFile[16] = "logo_ep2.tm2";
+const char gNarrEvLogoActName[16] = "logo_act.tm2";
+const char gNarrEvLogoPpName[16] = "logo_pp.tm2";
+const char gNarrEvLogoTestName[16] = "logo_test.tm2";
+const NarrEvFileList gNarrEvLogoList = {
+    { gNarrEvLogoEpisodeOneFile, gNarrEvLogoEpisodeTwoFile, gNarrEvLogoActName, gNarrEvLogoPpName, gNarrEvLogoTestName },
 };
-char *D_00550DEC = (char *) D_0053B398 + 48;
-char *D_00550DF0 = (char *) D_0053B398 + 48;
-s32 D_00550DF4 = 0;
-s32 D_00550DF8 = 0;
-s32 D_00550DFC = 0;
+char *gNarrEvScriptPathFormat = (char *) gNarrEvPathFormats + 48;
+char *gNarrEvLogoPathFormat = (char *) gNarrEvPathFormats + 48;
+s32 gNarrEvSpareWordA = 0;
+s32 gNarrEvSpareWordB = 0;
+s32 gNarrEvSpareWordC = 0;

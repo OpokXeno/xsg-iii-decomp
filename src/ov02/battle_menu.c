@@ -2,7 +2,7 @@
  * OV02 original TU 22: 0x00a8a110..0x00a8abb0 (19 functions)
  */
 #include "common.h"
-#include "main/tu361.h"
+#include "main/sceneStateLayout.h"
 #include "ov02/battle_data_records.h"
 #include "ov02/exp_record.h"
 #include "ov02/battle_inventory.h"
@@ -10,25 +10,25 @@
 #include "ov02/command_usable.h"
 #include "ov02/data_vpad.h"
 #include "ov02/calc_hit.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 #include "ov02/battle_menu.h"
 #include "ov02/calc.h"
 #include "ov02/battle_roster.h"
-#include "ov02/targeting_slot.h"
+#include "ov02/cursor_memory.h"
 
 /* First scene slot of the panels filled by vpadReservePanelsUpdate (kept: the scene index, not proven). */
 #define BATTLE_PANEL_SCENE_SLOT_BASE 6
 
 extern s8 gVPadSlotIds[];
-s32 scenePlaneSelect(s32 mode);
+s32 hudCommandListOpen(s32 mode);
 s32 mrPackModeBAppendLatchRecords();
 s32 sceneStateDispatch();
 
 extern VPadMenuSlot battleSlotRecords[];
 
-/* Builds the item menu: one line per item entry flagged for the unit (entry ids up to 0x58, kept: count not proven),
+/* Builds the Arts menu: one line per Arts entry flagged for the unit (entry ids up to 0x58, kept: count not proven),
  * then selects scene plane 2 and dispatches the scene state. */
-void buildActiveSlotTable(BattleUnit *battleUnit)
+void vpadArtsMenuBuild(BattleUnit *battleUnit)
 {
     s32 entryNumber;
     s32 previousEntry;
@@ -45,16 +45,16 @@ void buildActiveSlotTable(BattleUnit *battleUnit)
     do
     {
         entryNumber = previousEntry + 1;
-        if (battleItemFlagIsSet(battleUnit->stats->lookupKey, entryNumber) != 0)
+        if (techAttackIsLearned(battleUnit->stats->lookupKey, entryNumber) != 0)
         {
-            entryCommand = battleItemEntryGet(entryNumber);
+            entryCommand = battleArtsEntryGet(entryNumber);
             slotCost = entryCostGet(battleUnit, entryCommand);
-            nameText = battleItemEntryTextGet(entryNumber, 0);
+            nameText = battleArtsEntryTextGet(entryNumber, 0);
             menuLine->name = nameText;
-            helpText = battleItemEntryTextGet(entryNumber, 1);
+            helpText = battleArtsEntryTextGet(entryNumber, 1);
             menuLine->cost = slotCost;
             menuLine->help = helpText;
-            isUsable = unitSlotUsable(battleUnit, entryNumber);
+            isUsable = unitTechAttackUsable(battleUnit, entryNumber);
             gVPadSlotIds[activeSlotCount] = entryNumber;
             activeSlotCount += 1;
             menuLine->isUsable = isUsable;
@@ -64,32 +64,32 @@ void buildActiveSlotTable(BattleUnit *battleUnit)
     }
     while (previousEntry < 0x58);
     mrPackModeBAppendLatchRecords(battleSlotRecords, activeSlotCount);
-    scenePlaneSelect(2);
-    sceneStateDispatch(targetingSlotGet(battleUnit, BATTLE_MENU_ITEM)->line);
+    hudCommandListOpen(2);
+    sceneStateDispatch(cursorMemoryGet(battleUnit, BATTLE_MENU_ITEM)->line);
 }
 
-/* Returns the entry id picked in the item menu (0 when the line is not usable) and targets it. */
-s8 vpadItemMenuSelect(BattleUnit *battleUnit)
+/* Returns the entry id picked in the Arts menu (0 when the line is not usable) and targets it. */
+s8 vpadArtsMenuSelect(BattleUnit *battleUnit)
 {
     s32 menuIndex;
 
     menuIndex = vpadMenuInput();
     if (battleSlotRecords[menuIndex].isUsable != 0) {
-        targetingSlotSet(battleUnit, BATTLE_MENU_ITEM, menuIndex, gVPadSlotIds[menuIndex]);
+        cursorMemorySet(battleUnit, BATTLE_MENU_ITEM, menuIndex, gVPadSlotIds[menuIndex]);
         return gVPadSlotIds[menuIndex];
     }
     return 0;
 }
 
-void stateFlag0002ClearAndReset(void);
+void hudCommandListClose(void);
 
-/* Clears state flag 0x0002 (stateFlag0002ClearAndReset). battleFlagClearA to battleFlagClearF share this body. */
-void battleFlagClearA(void) {
-    stateFlag0002ClearAndReset();
+/* Closes the Arts menu: clears state flag 0x0002 (hudCommandListClose). vpadArtsMenuClose to vpadSmallMenuClose are six identical bodies, one after each menu. */
+void vpadArtsMenuClose(void) {
+    hudCommandListClose();
 }
 
-/* Builds the slot menu: one line per slot entry flagged for the unit (entry ids up to 0x57, kept: count not proven). */
-void vpadSlotMenuBuild(BattleUnit *battleUnit)
+/* Builds the Ether menu: one line per Ether entry flagged for the unit (entry ids up to 0x57, kept: count not proven). */
+void vpadEtherMenuBuild(BattleUnit *battleUnit)
 {
     s32 entryNumber;
     s32 previousEntry;
@@ -106,16 +106,16 @@ void vpadSlotMenuBuild(BattleUnit *battleUnit)
     do
     {
         entryNumber = previousEntry + 1;
-        if (slotFlagIsSet(battleUnit->stats->lookupKey, entryNumber) != 0)
+        if (etherIsLearned(battleUnit->stats->lookupKey, entryNumber) != 0)
         {
-            entryCommand = battleSlotEntryGet(entryNumber);
+            entryCommand = battleEtherEntryGet(entryNumber);
             slotCost = entryCostGet(battleUnit, entryCommand);
-            nameText = battleSlotEntryTextGet(entryNumber, 0);
+            nameText = battleEtherEntryTextGet(entryNumber, 0);
             menuLine->name = nameText;
-            helpText = battleSlotEntryTextGet(entryNumber, 1);
+            helpText = battleEtherEntryTextGet(entryNumber, 1);
             menuLine->cost = slotCost;
             menuLine->help = helpText;
-            isUsable = unitRecordSlotUsable(battleUnit, entryNumber);
+            isUsable = unitEtherUsable(battleUnit, entryNumber);
             gVPadSlotIds[activeSlotCount] = entryNumber;
             activeSlotCount += 1;
             menuLine->isUsable = isUsable;
@@ -125,31 +125,31 @@ void vpadSlotMenuBuild(BattleUnit *battleUnit)
     }
     while (previousEntry < 0x57);
     mrPackModeBAppendLatchRecords(battleSlotRecords, activeSlotCount);
-    scenePlaneSelect(3);
-    sceneStateDispatch(targetingSlotGet(battleUnit, BATTLE_MENU_SLOT)->line);
+    hudCommandListOpen(3);
+    sceneStateDispatch(cursorMemoryGet(battleUnit, BATTLE_MENU_SLOT)->line);
 }
 
-/* Returns the entry id picked in the slot menu (0 when the line is not usable) and targets it. */
-s8 vpadSlotMenuSelect(BattleUnit *battleUnit)
+/* Returns the entry id picked in the Ether menu (0 when the line is not usable) and targets it. */
+s8 vpadEtherMenuSelect(BattleUnit *battleUnit)
 {
     s32 menuIndex;
 
     menuIndex = vpadMenuInput();
     if (battleSlotRecords[menuIndex].isUsable != 0)
     {
-        targetingSlotSet(battleUnit, BATTLE_MENU_SLOT, menuIndex, gVPadSlotIds[menuIndex]);
+        cursorMemorySet(battleUnit, BATTLE_MENU_SLOT, menuIndex, gVPadSlotIds[menuIndex]);
         return gVPadSlotIds[menuIndex];
     }
     return 0;
 }
 
-void battleFlagClearB(void) {
-    stateFlag0002ClearAndReset();
+void vpadEtherMenuClose(void) {
+    hudCommandListClose();
 }
 
-/* Builds the battle slot menu: entries with a count above 0 whose readyFlags has both bits of mask 0xA
+/* Builds the item menu: entries with a count above 0 whose readyFlags has both bits of mask 0xA
  * (entry ids up to 0x40, kept: count and mask not proven). */
-void vpadBattleSlotMenuBuild(BattleUnit *battleUnit)
+void vpadBattleItemMenuBuild(BattleUnit *battleUnit)
 {
     s32 entryNumber;
     s32 previousEntry;
@@ -169,14 +169,14 @@ void vpadBattleSlotMenuBuild(BattleUnit *battleUnit)
         slotCost = battleItemCountGet(entryNumber);
         if (slotCost > 0)
         {
-            if ((battleSlotGet(entryNumber)->readyFlags & 0xA) == 0xA)
+            if ((battleItemRecordGet(entryNumber)->readyFlags & 0xA) == 0xA)
             {
-                nameText = battleSlotTextGet(entryNumber, 0);
+                nameText = battleItemRecordTextGet(entryNumber, 0);
                 menuLine->name = nameText;
-                helpText = battleSlotTextGet(entryNumber, 1);
+                helpText = battleItemRecordTextGet(entryNumber, 1);
                 menuLine->cost = slotCost;
                 menuLine->help = helpText;
-                isUsable = unitStatUsable(battleUnit, entryNumber);
+                isUsable = unitItemUsable(battleUnit, entryNumber);
                 gVPadSlotIds[activeSlotCount] = entryNumber;
                 activeSlotCount += 1;
                 menuLine->isUsable = isUsable;
@@ -187,24 +187,24 @@ void vpadBattleSlotMenuBuild(BattleUnit *battleUnit)
     }
     while (previousEntry < 0x40);
     mrPackModeBAppendLatchRecords(battleSlotRecords, activeSlotCount);
-    scenePlaneSelect(5);
-    sceneStateDispatch(targetingSlotGet(battleUnit, BATTLE_MENU_BATTLE_SLOT)->line);
+    hudCommandListOpen(5);
+    sceneStateDispatch(cursorMemoryGet(battleUnit, BATTLE_MENU_BATTLE_SLOT)->line);
 }
 
-/* Returns the entry id picked in the battle slot menu (0 when the line is not usable) and targets it. */
-s8 vpadBattleSlotMenuSelect(BattleUnit *battleUnit) {
+/* Returns the entry id picked in the item menu (0 when the line is not usable) and targets it. */
+s8 vpadBattleItemMenuSelect(BattleUnit *battleUnit) {
     s32 menuIndex;
 
     menuIndex = vpadMenuInput();
     if (battleSlotRecords[menuIndex].isUsable != 0) {
-        targetingSlotSet(battleUnit, BATTLE_MENU_BATTLE_SLOT, menuIndex, gVPadSlotIds[menuIndex]);
+        cursorMemorySet(battleUnit, BATTLE_MENU_BATTLE_SLOT, menuIndex, gVPadSlotIds[menuIndex]);
         return gVPadSlotIds[menuIndex];
     }
     return 0;
 }
 
-void battleFlagClearC(void) {
-    stateFlag0002ClearAndReset();
+void vpadBattleItemMenuClose(void) {
+    hudCommandListClose();
 }
 
 /* One line of the action menu: a VPadMenuSlot with the level added. */
@@ -235,25 +235,25 @@ void vpadActionMenuBuild(BattleUnit *battleUnit)
     /* kept: action ids 1..0x36 (the lineCount is not proven as a table size). */
     for (i = 0; i < 0x36; i++) {
         actionNumber = i + 1;
-        if (battleActionKeyIsHeld(battleUnit->stats->lookupKey, actionNumber) != 0) {
-            cost = entryCostGet(battleUnit, battleActionEntryGet(actionNumber));
+        if (specialAttackIsLearned(battleUnit->stats->lookupKey, actionNumber) != 0) {
+            cost = entryCostGet(battleUnit, battleSpecialEntryGet(actionNumber));
             if (actionNumber == 0x11 || actionNumber == 0x15) {
                 level = slotLevelGet(battleUnit->stats->lookupKey);
             } else {
-                level = battleGetClampedLevel(battleUnit->stats->lookupKey, actionNumber);
+                level = specialAttackLevelGet(battleUnit->stats->lookupKey, actionNumber);
             }
-            gVPadActionSlots[lineCount].name = battleActionEntryTextGet(actionNumber, 0);
-            gVPadActionSlots[lineCount].help = battleActionEntryTextGet(actionNumber, 1);
+            gVPadActionSlots[lineCount].name = battleSpecialEntryTextGet(actionNumber, 0);
+            gVPadActionSlots[lineCount].help = battleSpecialEntryTextGet(actionNumber, 1);
             gVPadActionSlots[lineCount].cost = cost;
             gVPadActionSlots[lineCount].level = level;
-            gVPadActionSlots[lineCount].isUsable = unitStockSlotUsable(battleUnit, actionNumber);
+            gVPadActionSlots[lineCount].isUsable = unitSpecialAttackUsable(battleUnit, actionNumber);
             gVPadSlotIds[lineCount] = actionNumber;
             lineCount++;
         }
     }
     mrPackModeBAppendWideRecords(gVPadActionSlots, lineCount);
-    scenePlaneSelect(4);
-    sceneStateDispatch(targetingSlotGet(battleUnit, BATTLE_MENU_ACTION)->line);
+    hudCommandListOpen(4);
+    sceneStateDispatch(cursorMemoryGet(battleUnit, BATTLE_MENU_ACTION)->line);
 }
 
 /* Returns the action id picked in the action menu (0 when the line is not usable) and targets it. */
@@ -262,14 +262,14 @@ s8 vpadActionMenuSelect(BattleUnit *battleUnit) {
 
     menuIndex = vpadMenuInputVertical();
     if (gVPadActionSlots[menuIndex].isUsable != 0) {
-        targetingSlotSet(battleUnit, BATTLE_MENU_ACTION, menuIndex, gVPadSlotIds[menuIndex]);
+        cursorMemorySet(battleUnit, BATTLE_MENU_ACTION, menuIndex, gVPadSlotIds[menuIndex]);
         return gVPadSlotIds[menuIndex];
     }
     return 0;
 }
 
-void battleFlagClearD(void) {
-    stateFlag0002ClearAndReset();
+void vpadActionMenuClose(void) {
+    hudCommandListClose();
 }
 
 /* Unit keys of the reserve panels (vpadReservePanelsUpdate). */
@@ -309,7 +309,7 @@ void vpadReservePanelsUpdate(BattleUnit *battleUnit)
         }
     }
 
-    scenePlaneSelect(7);
+    hudCommandListOpen(7);
 }
 
 /* Returns the battleSlotValues entry at the vertical menu cursor. */
@@ -320,8 +320,8 @@ s32 activeSlotGetValue(BattleUnit *battleUnit) {
     return battleSlotValues[menuIndex];
 }
 
-void battleFlagClearE(void) {
-    stateFlag0002ClearAndReset();
+void vpadReserveMenuClose(void) {
+    hudCommandListClose();
 }
 
 /* Builds the small menu from the robo key table of the unit: keys 0..6 (kept: limit 7) that are nonzero. */
@@ -340,7 +340,7 @@ void buildSmallSlotTable(BattleUnit *battleUnit)
     do
     {
         /* element address kept in a pointer local: base first, as in the original */
-        slotIdSource = roboKeyTableGet(battleUnit->stats->lookupKey) + keyIndex;
+        slotIdSource = unitCommandListGet(battleUnit->stats->lookupKey) + keyIndex;
         chunkedId = *slotIdSource;
         if (chunkedId != 0)
         {
@@ -358,7 +358,7 @@ void buildSmallSlotTable(BattleUnit *battleUnit)
     }
     while (keyIndex < 7);
     mrPackModeBAppendLatchRecords(battleSlotRecords, smallSlotCount);
-    scenePlaneSelect(4);
+    hudCommandListOpen(4);
 }
 
 /* Returns the 1-based entry at the vertical menu cursor, 0 when the line is not usable. */
@@ -372,8 +372,8 @@ s32 activeSlotGetNumber(BattleUnit *battleUnit) {
     return gVPadSlotIds[menuIndex] + 1;
 }
 
-void battleFlagClearF(void) {
-    stateFlag0002ClearAndReset();
+void vpadSmallMenuClose(void) {
+    hudCommandListClose();
 }
 
 /* Shows the name text of one command on the scene layout. action->kind picks the table: 0 chunked (robo key
@@ -387,20 +387,20 @@ void unitShowCommandName(BattleUnit *battleUnit, s32 entryNumber, CombatCommand 
 
     switch (action->kind) {
     case 0:
-        keyEntry = roboKeyTableGet(battleUnit->stats->lookupKey) + entryNumber;
+        keyEntry = unitCommandListGet(battleUnit->stats->lookupKey) + entryNumber;
         text = battleChunkedEntryTextGet(*keyEntry, 0);
         break;
     case BATTLE_MENU_ITEM:
-        text = battleItemEntryTextGet(entryNumber, 0);
+        text = battleArtsEntryTextGet(entryNumber, 0);
         break;
     case BATTLE_MENU_SLOT:
-        text = battleSlotEntryTextGet(entryNumber, 0);
+        text = battleEtherEntryTextGet(entryNumber, 0);
         break;
     case BATTLE_MENU_ACTION:
-        text = battleActionEntryTextGet(entryNumber, 0);
+        text = battleSpecialEntryTextGet(entryNumber, 0);
         break;
     case BATTLE_MENU_BATTLE_SLOT:
-        text = battleSlotTextGet(entryNumber, 0);
+        text = battleItemRecordTextGet(entryNumber, 0);
         break;
     default:
         text = 0;
@@ -423,7 +423,7 @@ void unitShowCommandName(BattleUnit *battleUnit, s32 entryNumber, CombatCommand 
         drawFlagB = 0;
         break;
     }
-    sceneStateSetup(text, drawFlagB, (battleUnit->stats->lookupKey < BATTLE_UNIT_COUNT) ? 2 : 1);
+    captionShow(text, drawFlagB, (battleUnit->stats->lookupKey < BATTLE_UNIT_COUNT) ? 2 : 1);
 }
 
 /* .bss: the uninitialized data of this file, in address order. */
@@ -431,5 +431,5 @@ VPadMenuSlot battleSlotRecords[256];
 BattleSlotLevelRecord gVPadActionSlots[256];
 s8 gVPadSlotIds[256];
 static s32 battleSlotValues[10];
-u64 gTargetingSlotTable[15];
-u64 gTargetingSharedSlot[1];
+u64 gCursorMemory[15];
+u64 gCursorMemorySharedEntry[1];

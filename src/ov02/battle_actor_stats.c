@@ -18,14 +18,14 @@ void battleActorAdvanceMoveScript(BattleActor *actor) {
     if (owner->motionActor == 0) {
         return;
     }
-    moveScriptAdvance(&actor->moveScript, xglCameraGetDefaultScale());
+    moveScriptAdvance(&actor->moveScript, xglCameraGetFrameStep());
 }
 
 void unitSetCommandUnitIndex(BattleActor *actor, s32 commandArg);
 
 /* Stores the actor's unit index and hands it to unitSetCommandUnitIndex (ov02/robo_history). */
 void battleActorStoreAndRefresh(BattleActor *actor, s32 storedValue) {
-    actor->unitIndex = storedValue;
+    actor->targetSlot = storedValue;
     unitSetCommandUnitIndex(actor, storedValue);
 }
 

@@ -211,6 +211,7 @@ s16 boardPasswordEncode(s16 boardIndex, unsigned char *packedData)
             }
         }
     }
+    /* The count has 2 bits: four start cells are written as 0 but all four entries follow (game behaviour, kept). */
     bitStreamWrite(startCellCount, PASSWORD_BITS_START_COUNT, packedData, &bitOffset);
     for (j = 0; j < startCellCount; j++) {
         bitStreamWrite(startCellIndices[j], PASSWORD_BITS_START_CELL, packedData, &bitOffset);
@@ -219,8 +220,8 @@ s16 boardPasswordEncode(s16 boardIndex, unsigned char *packedData)
             return -1;
         }
     }
-    bitStreamWrite(board->counterA, PASSWORD_BITS_COUNTER, packedData, &bitOffset);
-    bitStreamWrite(board->counterB, PASSWORD_BITS_COUNTER, packedData, &bitOffset);
+    bitStreamWrite(board->quota, PASSWORD_BITS_COUNTER, packedData, &bitOffset);
+    bitStreamWrite(board->characterCount, PASSWORD_BITS_COUNTER, packedData, &bitOffset);
     if (bitOffset / PASSWORD_BITS_PER_BYTE >= PASSWORD_BYTES) {
         return -1;
     }
@@ -431,8 +432,8 @@ void boardPasswordDecode(unsigned char *packedData, s16 boardIndex)
         cellColumn = startCellIndex % BOARD_COLUMNS;
         board->cells[BOARD_CELL_INDEX(cellGroup, cellRow, cellColumn)] = bitStreamRead(PASSWORD_BITS_START_KIND, packedData, &bitOffset) + BOARD_CELL_START_FIRST;
     }
-    board->counterA = bitStreamRead(PASSWORD_BITS_COUNTER, packedData, &bitOffset);
-    board->counterB = bitStreamRead(PASSWORD_BITS_COUNTER, packedData, &bitOffset);
+    board->quota = bitStreamRead(PASSWORD_BITS_COUNTER, packedData, &bitOffset);
+    board->characterCount = bitStreamRead(PASSWORD_BITS_COUNTER, packedData, &bitOffset);
 }
 
 /* Moves (cellGroup, cellRow, cellColumn) on by steps cells in board order. Returns 1 when that passes the last cell. */
@@ -696,8 +697,8 @@ void textFormatWrapped(unsigned char *passwordText, char *wrappedText)
     s16 wrappedOffset = PASSWORD_HEADER_BYTES;
     s16 lineBytes = 1;
     s16 passwordOffset = 0;
-    s16 foundOffset;
-    s16 foundEnd;
+    s16 matchEnd;
+    s16 matchStart;
 
     /* kept: __builtin_memcpy of the constant 12 bytes is the inline copy the original emits */
     __builtin_memcpy(wrappedText, "<s0>$prop0;", PASSWORD_HEADER_BYTES);
@@ -715,17 +716,17 @@ void textFormatWrapped(unsigned char *passwordText, char *wrappedText)
         lineBytes++;
     }
     if (strlen(gPasswordWrongText) != 0) {
-        foundEnd = textFindSkippingAscii(wrappedText, gPasswordWrongText, &foundOffset);
-        if (foundEnd != -1) {
-            textInsert(wrappedText, "$colc0c0c0;", foundOffset + 1, -1);
-            textInsert(wrappedText, "$col6060c0;", foundEnd, -1);
+        matchStart = textFindSkippingAscii(wrappedText, gPasswordWrongText, &matchEnd);
+        if (matchStart != -1) {
+            textInsert(wrappedText, "$colc0c0c0;", matchEnd + 1, -1);
+            textInsert(wrappedText, "$col6060c0;", matchStart, -1);
         }
     }
     if (strlen(gPasswordWrongCheck) != 0) {
-        foundEnd = textFindSkippingAscii(wrappedText, gPasswordWrongCheck, &foundOffset);
-        if (foundEnd != -1) {
-            textInsert(wrappedText, "$colc0c0c0;", foundOffset + 1, -1);
-            textInsert(wrappedText, "$col6060c0;", foundEnd, -1);
+        matchStart = textFindSkippingAscii(wrappedText, gPasswordWrongCheck, &matchEnd);
+        if (matchStart != -1) {
+            textInsert(wrappedText, "$colc0c0c0;", matchEnd + 1, -1);
+            textInsert(wrappedText, "$col6060c0;", matchStart, -1);
         }
     }
 }

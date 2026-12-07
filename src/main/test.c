@@ -27,8 +27,8 @@ int testLoadFile(int *bufferCursor, const char *name) {
     return loadAddress;
 }
 
-/* Converts the two-byte character at leadByte/trailByte in place: the lead byte is doubled and both bytes are
- * moved into the Shift-JIS ranges. Only yg2PathReadTaggedText calls it, for each high-bit character. */
+/* Converts the Shift-JIS two-byte character at leadByte/trailByte to EUC in place: the lead byte is doubled and
+ * both bytes are moved into the EUC ranges. No function of this source calls it. */
 void sjisToEuc(unsigned char *leadByte, unsigned char *trailByte)
 {
     unsigned int leadDoubled;

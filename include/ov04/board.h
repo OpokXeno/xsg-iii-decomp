@@ -21,8 +21,8 @@ typedef struct BoardImage {
     EntryCoord liftCoords[10];     /* 0x1690: the cell of each lift */
     s16 liftTravel[10];            /* 0x16CC: cells each lift travels, -1 no lift */
     s16 liftDirection[10];         /* 0x16E0: LIFT_DIRECTION_* */
-    s16 counterA;                  /* 0x16F4 */
-    s16 counterB;                  /* 0x16F6 */
+    s16 quota;                  /* 0x16F4 */
+    s16 characterCount;                  /* 0x16F6 */
     u8 unmodeled_16F8[8];
     /* 0x1700: the camera saved with the board; boards load into ScreenModeControl.cameraFocus (+0xB30), +0xB58,
        cameraYaw and +0xB50. */
@@ -53,7 +53,7 @@ extern s16 gDirectionCellStepZ[6];
 extern f32 gDirectionFacingYaw[4]; /* radians, the facing of each of the four board directions */
 
 /* The model and motion file numbers of each character (indexed by gOptionWords.characterIndex), as
-   CHARACTER_FILES(index). gCharacterFiles is declared as words: actorTableStartCharacterSwap (tu002) reads it as pairs
+   CHARACTER_FILES(index). gCharacterFiles is declared as words: actorTableStartCharacterSwap reads it as pairs
    of words, and only matches with an int array. */
 typedef struct CharacterFiles {
     int modelFile;
@@ -64,8 +64,8 @@ typedef struct CharacterFiles {
 extern int gCharacterFiles[];
 #define CHARACTER_FILES(index) (((CharacterFiles *) gCharacterFiles)[index])
 
-/* One 0x1C-byte entry of the cell kind table (and of the screen effect table, same layout). */
-typedef struct ScreenEffectEntry {
+/* One 0x1C-byte entry of the cell kind table (the model, angle, standable flag and preview colour of a cell value; the screen effect table has the same layout). */
+typedef struct CellKindEntry {
     int modelKind;             /* 0x00 */
     int angle;                 /* 0x04: degrees */
     int standable;             /* 0x08: 1 when an actor can stand on the cell (boardSolidSlotAtPoint) */
@@ -76,17 +76,17 @@ typedef struct ScreenEffectEntry {
     u8 unmodeled_15[3];
     u8 blue;                     /* 0x18: preview blue */
     u8 unmodeled_19[3];
-} ScreenEffectEntry;
+} CellKindEntry;
 
-extern ScreenEffectEntry gBoardCellKindTable[25]; /* by cell value 0..24 */
+extern CellKindEntry gBoardCellKindTable[25]; /* by cell value 0..24 */
 
 /* Entry `kind` of the cell kind table, addressed by a 16-bit word index: the original truncates kind * 7 to a short in
    the functions that use this; gBoardCellKindTable[kind] does not. */
-static inline ScreenEffectEntry *cellKindEntry(s16 wordIndex)
+static inline CellKindEntry *cellKindEntry(s16 wordIndex)
 {
-    return (ScreenEffectEntry *) ((int *) gBoardCellKindTable + wordIndex);
+    return (CellKindEntry *) ((int *) gBoardCellKindTable + wordIndex);
 }
-#define CELL_KIND_ENTRY(kind) cellKindEntry((kind) * (sizeof(ScreenEffectEntry) / sizeof(int)))
+#define CELL_KIND_ENTRY(kind) cellKindEntry((kind) * (sizeof(CellKindEntry) / sizeof(int)))
 
 /* TransformSlot.flags bits. */
 #define TRANSFORM_FLAG_FALLING 0x2 /* moves by velocity, which loses 0.02 of y per frame */
@@ -117,7 +117,7 @@ typedef struct TransformSlot {
 #define TRANSFORM_POOL_FIRST_GENERAL 7   /* 7..156: the models of the cells */
 #define LIFT_COUNT 10
 #define LIFT_FIRST_SLOT 157              /* 157..166: the lifts */
-#define LIFT_END_FIRST_SLOT 167          /* 167..176: a second model of each lift, at its far end; not sure what it shows */
+#define LIFT_GHOST_FIRST_SLOT 167          /* 167..176: a second model of each lift, at its far end; not sure what it shows */
 #define SPAWN_POINT_FIRST_SLOT 177       /* 177..180: the models of the start cells (kind C) */
 #define LIFT_RAIL_FIRST_SLOT 181         /* 181..: LIFT_RAIL_SLOTS rail models per lift */
 #define LIFT_RAIL_SLOTS 6
@@ -197,7 +197,7 @@ typedef struct MovingActorSlot {
     u8 unmodeled_1C8[8];
     TransformPosition startC; /* 0x1D0 */
     TransformPosition followC; /* 0x1E0 */
-    ScreenVector4 screenPosition;  /* 0x1F0: the projected position (uwamonoProjectToScreen) */
+    ScreenVector4 screenPosition;  /* 0x1F0: the projected position (boardProjectToScreen) */
     f32 targetPitch;               /* 0x200 */
     f32 targetHeading;             /* 0x204 */
     f32 targetRoll;                /* 0x208 */

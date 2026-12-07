@@ -442,7 +442,7 @@ s32 Check_RangeOverlap(f32 leftMin, f32 leftMax, f32 rightMin, f32 rightMax)
 
 /* True when the origin sees the midpoint of each edge of the quad (cornerA..cornerD) without that
    ray crossing another edge: the four midpoints are tested against the three other edges. */
-int uwamonoQuadEdgesVisible(const Vector4 *origin, const Vector4 *cornerA, const Vector4 *cornerB,
+int quadEdgesVisible(const Vector4 *origin, const Vector4 *cornerA, const Vector4 *cornerB,
                   const Vector4 *cornerC, const Vector4 *cornerD)
 {
     Vector4 edgeMidpoints[QUAD_EDGE_COUNT];

@@ -10,13 +10,13 @@ f32 xacGetKeyInTangentAngle(TiXacKey *key);
 f32 xacEvalCubicSegment(f32 animTime, const TiXacKey *key, const f32 *coeffs);
 extern f32 tiXacAnimCurveTimeScale;
 f32 xacEvalLinearKeys(f32 animTime, TiXacKey *key, TiXacKey *nextKey);
-extern f32 D_005501A0;
+extern f32 gXacFallbackSlope;
 
 void xacBuildCubicSegment(f32 *outCoeffs, f32 *keyTimes, f32 *keyValues);
 
 /* Builds the cubic of one key segment in local time from four key times and values: outCoeffs[0] is the leading term,
    outCoeffs[3] the constant. The start slope comes from the first segment and the end slope from the last one;
-   a zero-length segment keeps the fallback slope D_005501A0. */
+   a zero-length segment keeps the fallback slope gXacFallbackSlope. */
 void xacBuildCubicSegment(f32 *outCoeffs, f32 *keyTimes, f32 *keyValues)
 {
     f32 firstKeyValue;
@@ -42,7 +42,7 @@ void xacBuildCubicSegment(f32 *outCoeffs, f32 *keyTimes, f32 *keyValues)
     firstKeyValue = keyValues[0];
     timeSpan = timeEnd - timeStart;
     valueDelta = lastKeyValue - firstKeyValue;
-    startSlope = D_005501A0;
+    startSlope = gXacFallbackSlope;
     endSlope = startSlope;
     if (keyTimeStep != 0.0f) {
         startSlope = (keyValues[1] - firstKeyValue) / keyTimeStep;
@@ -74,6 +74,8 @@ void xacGetStartKeyValueAngle(TiXacKey *keyHeader, f32 *keyValue, f32 *outTangen
     *outTangentAngle = xacGetKeyOutTangentAngle(keyHeader);
 }
 
+/* Reads the value and the in-tangent angle of the key header keyHeader: keyValue through xacGetKeyValue and
+   inTangentAngle through xacGetKeyInTangentAngle. Used for the end key of a segment. */
 void xacGetEndKeyValueAngle(TiXacKey *keyHeader, f32 *keyValue, f32 *inTangentAngle)
 {
     *keyValue = xacGetKeyValue(keyHeader);
@@ -144,4 +146,4 @@ f32 xacEvalLinearKeys(f32 animTime, TiXacKey *key, TiXacKey *nextKey)
 f32 tiXacAnimCurveTimeScale = 1.0f / 30.0f;
 
 /* Fallback slope of xacBuildCubicSegment for a zero-length segment. */
-f32 D_005501A0 = 5729578.0;
+f32 gXacFallbackSlope = 5729578.0;

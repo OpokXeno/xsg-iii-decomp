@@ -3,20 +3,20 @@
 #include "main/xgl_font.h"
 
 #include "main/xgl_2.h"
-#include "main/tu007.h"
+#include "main/xgl_pad.h"
 #include "gs.h"
 #include "main/xgl_render.h"
-#include "main/xgl_cd_clock.h"
+#include "main/optionsSceneReturn.h"
 
 /* One value of the scratchpad block at 0x70000000 (the effect work area). */
 #define SEF_SCRATCHPAD(type, offset) (*(type *) (0x70000000 + (offset)))
 typedef unsigned char u8;
 
 typedef struct {
-    u8 bytes[40];
+    u8 tagBytes[40];
 } TagTableBytes;
 
-const TagTableBytes D_00539020 = {
+const TagTableBytes gPoolTagMasks = {
     {
         0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
         0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
@@ -26,7 +26,7 @@ const TagTableBytes D_00539020 = {
     }
 };
 
-const TagTableBytes D_00539048 = {
+const TagTableBytes gPoolExpectedTags = {
     {
         0x00, 0x00, 0x01, 0xcf, 0x01, 0x00, 0x01, 0xcf,
         0x00, 0x01, 0x01, 0xcf, 0x01, 0x01, 0x01, 0xcf,
@@ -38,21 +38,21 @@ const TagTableBytes D_00539048 = {
 
 /* JP: メモリがたりないくさい
  * EN: Looks like we're short on memory. */
-const char D_00539070[24] = "\xa5" "\xe1" "\xa5" "\xe2" "\xa5" "\xea" "\xa4" "\xac" "\xa4" "\xbf" "\xa4" "\xea" "\xa4" "\xca" "\xa4" "\xa4" "\xa4" "\xaf" "\xa4" "\xb5" "\xa4" "\xa4" "";
+const char gLowMemoryMessageJp[24] = "\xa5" "\xe1" "\xa5" "\xe2" "\xa5" "\xea" "\xa4" "\xac" "\xa4" "\xbf" "\xa4" "\xea" "\xa4" "\xca" "\xa4" "\xa4" "\xa4" "\xaf" "\xa4" "\xb5" "\xa4" "\xa4" "";
 
-extern u32 D_00550CA8;
+extern u32 gEventHeapSize;
 void assertFailed(const char *message, const char *file, int line);
 
 typedef int s32;
 
 s32 poolReleaseMatching(s32 fieldNumber, s32 expected, s32 mask);
 void poolBlockWalkReport();
-u32 func_001B6840(void);
+u32 poolBlockLargestFree(void);
 s32 poolBlockAlloc(u32);
 
-/* Frees pool tags, last table entry first, until func_001B6840 reports at least
+/* Frees pool tags, last table entry first, until poolBlockLargestFree reports at least
  * `limit` free; then returns poolBlockAlloc of that free amount (0 when limit is 0). */
-s32 func_002437A0(u32 limit) {
+s32 xenoActorEventAllocStreamPool(u32 limit) {
     s32 tagMasks[10];
     s32 expectedTags[10];
     s32 *expected;
@@ -65,11 +65,11 @@ s32 func_002437A0(u32 limit) {
 
     /* kept: the expected pointer is a separate variable; the array name decides the register order. */
     expected = expectedTags;
-    *(TagTableBytes *) tagMasks = D_00539020;
-    *(TagTableBytes *) expected = D_00539048;
+    *(TagTableBytes *) tagMasks = gPoolTagMasks;
+    *(TagTableBytes *) expected = gPoolExpectedTags;
     fitResult = 0;
     if (limit != 0) {
-        D_00550CA8 = limit;
+        gEventHeapSize = limit;
         tagCount = 0;
         if (expected[0] != -1) {
             endTag = -1;
@@ -79,9 +79,9 @@ s32 func_002437A0(u32 limit) {
                 tagCount++;
             } while (*walk != endTag);
         }
-        if (func_001B6840() >= D_00550CA8) {
+        if (poolBlockLargestFree() >= gEventHeapSize) {
         emitResult:
-            fitResult = poolBlockAlloc(func_001B6840());
+            fitResult = poolBlockAlloc(poolBlockLargestFree());
         } else {
             tagSlot = tagCount;
             for (;;) {
@@ -90,7 +90,7 @@ s32 func_002437A0(u32 limit) {
                 poolReleaseMatching(1, *(s32 *) ((u8 *) expected + tagOffset),
                                     *(s32 *) ((u8 *) tagMasks + tagOffset));
                 poolBlockWalkReport();
-                if (func_001B6840() >= D_00550CA8) {
+                if (poolBlockLargestFree() >= gEventHeapSize) {
                     goto emitResult;
                 }
                 if (tagSlot == 0) {
@@ -99,7 +99,7 @@ s32 func_002437A0(u32 limit) {
             }
         }
         if (fitResult == 0) {
-            if (&D_00539070 != 0) {
+            if (&gLowMemoryMessageJp != 0) {
                 /* JP: メモリがたりないくさい
                  * EN: Looks like we're short on memory. */
                 assertFailed(
@@ -111,27 +111,29 @@ s32 func_002437A0(u32 limit) {
     return fitResult;
 }
 
-extern s32 gEventViewerReadItem;
-s32 xglCdAddReadyBits(s32);
-s32 xglCdGetDriveStatus();
+extern s32 gEventBlock;
+s32 xevAddModeBits(s32);
+s32 xevGetMode();
 s32 xglCdGetSectorAlignedFileSize();
-s32 xglCdDriveStatusLowBitSet();
-s32 xenoActorLoadItemStream();
+s32 xevModeIsGame();
+s32 xevResourceStreamLoad();
 s32 eventViewerSilenceSound();
 
+/* Silences the sound; when mode bit 0x1 (the game's own event files) is set and mode bit 0x8 is clear, loads the event
+ * resource stream if the file has a size, then adds mode bit 0x8. */
 void eventViewerCdPoll(void) {
     eventViewerSilenceSound();
-    if ((xglCdDriveStatusLowBitSet() != 0) && !(xglCdGetDriveStatus() & 8)) {
+    if ((xevModeIsGame() != 0) && !(xevGetMode() & 8)) {
         if (xglCdGetSectorAlignedFileSize() > 0) {
-            gEventViewerReadItem = xenoActorLoadItemStream();
+            gEventBlock = xevResourceStreamLoad();
         }
-        xglCdAddReadyBits(8);
+        xevAddModeBits(8);
     }
 }
 
 s32 xenoActorEventGetBufferA(void);
 s32 xenoActorEventGetBufferC(void);
-s32 func_001B2F60(s32, u8 *, s32);
+s32 captionLoadFile(s32, u8 *, s32);
 void XenoActorReleaseAll(void);
 s32 XenoActorPoolInitDefault();
 void XenoActorInitHeap(s32, s32);
@@ -140,7 +142,7 @@ void setCurrentStudio(s32);
 void xglStudioMainCameraInit(void);
 void xglCameraSetPadPort(XglCamera *camera, s32 port);
 void xglCdSetReadBuffers(u32, u32, u32, u32);
-s32 xglCdDriveStatusFifthBitSet(void);
+s32 xevModeLooseFiles(void);
 s32 xglCdGetCachedFileSize(void);
 s32 xglCdServiceIfPending();
 void xenoActorEventPrefetchBlock(void);
@@ -149,12 +151,12 @@ void xenoActorEventReadNextChunk(void);
 void xenoActorPlayAdxSound(s32);
 void eventViewerCdPoll(void);
 
-/* Size of the event area at gEventViewerReadItem. */
+/* Size of the event area at gEventBlock. */
 #define EVENT_AREA_BYTES 0x80000
 
-/* Event-viewer boot: resets actors and the studio, sets camera 2 on pad port 1, reads the
- * event file (func_002437A0) when the disc is ready or waits for the CD, then starts the
- * actor heap after the loaded event block. */
+/* Event-player boot: resets actors and the studio, sets camera 2 on pad port 1, then loads the event file into the event
+ * block (sized by xenoActorEventAllocStreamPool when the files are loose, or after the CD poll otherwise) and starts the
+ * actor heap after it, reads the first chunk and starts the event ADX track. */
 void eventViewerBoot(void) {
     XglCamera *camera;
     s32 eventAreaBase;
@@ -170,27 +172,27 @@ void eventViewerBoot(void) {
     camera->cameraState = 1;
     xglCameraSetPadPort(camera, 1);
     xglCdSetReadBuffers(0x980000, 0x9C0000, 0xA00000, 0xA40000);
-    if (xglCdDriveStatusFifthBitSet() != 0 || xglCdDriveStatusLowBitSet() == 0) {
+    if (xevModeLooseFiles() != 0 || xevModeIsGame() == 0) {
         xenoActorEventPrefetchBlock();
-        eventAreaBase = func_002437A0(D_00550CA8 - 0xFF);
-        gEventViewerReadItem = eventAreaBase;
+        eventAreaBase = xenoActorEventAllocStreamPool(gEventHeapSize - 0xFF);
+        gEventBlock = eventAreaBase;
         if (eventAreaBase == 0) {
             assertFailed("g_pEvAddrTop!=0", "EventViewer.euc.c", 0xA8);
         }
-        heapBase = func_001B2F60(gEventViewerReadItem, "evt/", xenoActorEventGetBufferC());
-        heapUsed = heapBase - gEventViewerReadItem;
+        heapBase = captionLoadFile(gEventBlock, "evt/", xenoActorEventGetBufferC());
+        heapUsed = heapBase - gEventBlock;
         XenoActorInitHeap(heapBase, EVENT_AREA_BYTES - heapUsed);
-        xenoActorEventReadDispatch(gEventViewerReadItem + EVENT_AREA_BYTES);
-    } else if (xglCdDriveStatusLowBitSet() != 0) {
+        xenoActorEventReadDispatch(gEventBlock + EVENT_AREA_BYTES);
+    } else if (xevModeIsGame() != 0) {
         eventViewerCdPoll();
         do {
         } while (xglCdServiceIfPending() != 0);
         xenoActorEventPrefetchBlock();
         if (xglCdGetCachedFileSize() > 0) {
-            heapBase = func_001B2F60(gEventViewerReadItem, "evt/", xenoActorEventGetBufferC());
-            heapUsed = heapBase - gEventViewerReadItem;
+            heapBase = captionLoadFile(gEventBlock, "evt/", xenoActorEventGetBufferC());
+            heapUsed = heapBase - gEventBlock;
             XenoActorInitHeap(heapBase, EVENT_AREA_BYTES - heapUsed);
-            xenoActorEventReadDispatch(gEventViewerReadItem + EVENT_AREA_BYTES);
+            xenoActorEventReadDispatch(gEventBlock + EVENT_AREA_BYTES);
             poolBlockWalkReport();
         }
     }
@@ -203,6 +205,7 @@ void eventViewerBoot(void) {
 s32 xglFontPrintDirect();
 s32 xglFontPrint();
 
+/* Loading caption: draws `caption` at (10, 30), then NOW LOADING... at (300, 350), each with its font style string. */
 void eventViewerDrawCaption(u8 *caption) {
     xglFontPrint(0xA, 0x1E, 0xFFFFFF, "$bg3;$prop1;$han1;$xx0,36;$xx1,8;$xx2,0;$col60c000;");
     xglFontPrintDirect(caption);
@@ -216,7 +219,7 @@ void *memset(void *, s32, unsigned int);
 
 /* Reads the text file `path` into buffer and splits it into 128-byte lines (CR LF or LF)
  * in the table at 0x1F97000; returns the line count, or -1 when the read fails. */
-s32 func_00243C00(char *buffer, const char *path) {
+s32 eventViewerLoadLineFile(char *fileBuffer, const char *path) {
     s32 fileSize;
     s32 i;
     s32 lineCount;
@@ -225,8 +228,8 @@ s32 func_00243C00(char *buffer, const char *path) {
     char *lineBuffer;
 
     fileSize = xglCdGetFileSize(path);
-    memset(buffer, 0, fileSize);
-    if (xglCdReadFile(path, buffer, 0, 0) <= 0) {
+    memset(fileBuffer, 0, fileSize);
+    if (xglCdReadFile(path, fileBuffer, 0, 0) <= 0) {
         return -1;
     }
     memset((void *) 0x1F97000, 0, 0x19000);
@@ -240,13 +243,13 @@ s32 func_00243C00(char *buffer, const char *path) {
     lineCount = 0;
     column = 0;
     for (i = 0; i < fileSize; i++) {
-        if (buffer[i] == '\r' && buffer[i + 1] == '\n') {
+        if (fileBuffer[i] == '\r' && fileBuffer[i + 1] == '\n') {
             lineTable[lineCount][column] = 0;
             lineCount++;
             column = 0;
             lineTable = gEventViewerLineTable;
-        } else if (buffer[i] != '\n') {
-            lineTable[lineCount][column] = buffer[i];
+        } else if (fileBuffer[i] != '\n') {
+            lineTable[lineCount][column] = fileBuffer[i];
             column++;
             lineTable = gEventViewerLineTable;
         }
@@ -256,8 +259,8 @@ s32 func_00243C00(char *buffer, const char *path) {
 }
 
 extern PadRecord PadData[2];
-extern u8 gBattleSceneRunning[];
-extern s32 D_00550CB0;
+extern u8 gSubtitlesOption[];
+extern s32 gEventHeapTopAddress;
 extern char *gEventViewerTextBuffer;
 void xglSleep();
 void xglRenderClearFrame();
@@ -270,8 +273,8 @@ s32 sprintf(char *dst, const char *fmt, ...);
 u32 soundWorkBufferSize();
 void poolInit(s32, s32);
 void soundWorkSource();
-void xglCdSetDriveStatus();
-void eventViewerResetStart(s32 mode);
+void xevSetMode();
+void eventViewerResetStart(s32 eventName);
 void eventViewerRunEvent(void *arg);
 
 /* Event file menu: draws the lines of evt.flist (15 per page) with the selected one
@@ -295,9 +298,9 @@ void eventViewerFileMenu(void) {
     listText = gEventViewerTextBuffer;
     xglSleep();
     xglSleep();
-    lineCount = func_00243C00(listText, "evt\\.flist");
+    lineCount = eventViewerLoadLineFile(listText, "evt\\.flist");
     if (lineCount >= 0) {
-        gBattleSceneRunning[0] = 1;
+        gSubtitlesOption[0] = 1;
         if ((PadData[0].heldAndPressed & 0x08000100) != 0x08000100) {
             lastLine = lineCount - 1;
             do {
@@ -358,19 +361,19 @@ void eventViewerFileMenu(void) {
                     sprintf(pathBuffer, "evt\\%s", gEventViewerLineTable[selectedLine]);
                     {
                         gEventViewerTextBuffer = (char *) 0xE00000;
-                        D_00550CB0 = 0x01FB0000;
-                        D_00550CA8 = 0x011B0000;
+                        gEventHeapTopAddress = 0x01FB0000;
+                        gEventHeapSize = 0x011B0000;
                         poolInit(0xE00000, 0x011B0000);
                     }
                     reservedSize = soundWorkBufferSize(8);
                     soundWorkSource(1, poolBlockAlloc(reservedSize), reservedSize);
-                    D_00550CA8 = D_00550CA8 - reservedSize;
+                    gEventHeapSize = gEventHeapSize - reservedSize;
                     if (PadData[0].pressed & 0x80) {
-                        xglCdSetDriveStatus(0x32);
+                        xevSetMode(0x32);
                     } else if (PadData[0].held & 1) {
-                        xglCdSetDriveStatus(0x13);
+                        xevSetMode(0x13);
                     } else {
-                        xglCdSetDriveStatus(0x12);
+                        xevSetMode(0x12);
                     }
                     eventViewerDrawCaption(gEventViewerLineTable[selectedLine]);
                     xglSleep();
@@ -396,60 +399,65 @@ void eventViewerFileMenu(void) {
 
 typedef long long s64;
 
-extern s32 gEventViewerExchangeSuspended;
+extern s32 gEventViewerDisplayMode;
 s64 xenoActorEventGetCurrentRangeLength(void);
-s32 xglCdDriveReadyStatusLowBitSet(void);
-s32 xenoActorEventFindTableInterval(void);
+s32 xevFrameStatusLowBitSet(void);
+s32 xevCurrentCut(void);
 s32 xenoActorEventGetCurrentDataBase(void);
-s32 xenoActorEventGetStatus23C(void);
-s32 xenoActorEventGetStatus240(void);
-s32 xenoActorEventGetStatus244(void);
-s32 xenoActorEventGetStatus248(void);
+s32 xenoActorEventGetMemorySizeA(void);
+s32 xenoActorEventGetMemorySizeB(void);
+s32 xenoActorEventGetMemorySizeC(void);
+s32 xenoActorEventGetGameModeMemorySize(void);
 s32 xenoActorEventCountInactive(void);
 s32 xenoActorEventCountActive(void);
-s32 xenoActorEventGetStatus210(void);
+s32 xenoActorEventGetEffectCapacity(void);
 s32 xenoActorEventGetCurrentField38(void);
 s32 xenoActorEventGetCurrentField18(void);
 s32 xenoActorEventGetCurrentField30(void);
-s32 xenoActorEventGetStatus234(void);
-s32 func_0019D4E8(const char *text, s32 x, s32 y, f32 weight, s32 kind, s32 count, s32 mode);
+s32 xevGetDisplayCounter(void);
+s32 debugDrawStringShadow(const char *text, s32 x, s32 y, f32 weight, s32 kind, s32 count, s32 mode);
 
 #define EV_SCRATCH (&SEF_SCRATCHPAD(char, 0x0))
 
-static __inline__ s32 evBcdHour(s32 status) {
-    s32 h = status / 1800;
-    return ((h / 10) << 4) + (h % 10);
+/* Two-digit BCD of frameNumber / 1800 (frames at 30 per second, so whole minutes): the first field of the debug TIME line. */
+static __inline__ s32 evBcdMinutes(s32 frameNumber) {
+    s32 minuteField = frameNumber / 1800;
+    return ((minuteField / 10) << 4) + (minuteField % 10);
 }
 
-static __inline__ s32 evBcdMin(s32 status, s32 sixty) {
-    s32 m = (status / 30) % sixty;
-    return ((m / 10) << 4) + (m % 10);
+/* Two-digit BCD of (frameNumber / 30) % modulus: the seconds field of the TIME line (the caller passes 60). */
+static __inline__ s32 evBcdSeconds(s32 frameNumber, s32 modulus) {
+    s32 secondField = (frameNumber / 30) % modulus;
+    return ((secondField / 10) << 4) + (secondField % 10);
 }
 
-static __inline__ s32 evBcdSec(s32 status) {
-    s32 x = status % 30;
-    return ((x / 10) << 4) + (x % 10);
+/* Two-digit BCD of frameNumber % 30: the frame field of the TIME line. */
+static __inline__ s32 evBcdFrames(s32 frameNumber) {
+    s32 remainder = frameNumber % 30;
+    return ((remainder / 10) << 4) + (remainder % 10);
 }
 
-static __inline__ double dbits_to_f64(s64 vector) {
+/* Reinterprets the 64-bit pattern `bits` as a double (through a union, no conversion). */
+static __inline__ double dbits_to_f64(s64 bits) {
     union {
-        double d;
-        s64 i;
+        double asDouble;
+        s64 asBits;
     } u;
-    u.i = vector;
-    return u.d;
+    u.asBits = bits;
+    return u.asDouble;
 }
 
-static __inline__ s64 f64_to_dbits(double d) {
+/* Reinterprets the double `doubleValue` as its 64-bit pattern (through a union, no conversion). */
+static __inline__ s64 f64_to_dbits(double doubleValue) {
     union {
-        double d;
-        s64 i;
+        double asDouble;
+        s64 asBits;
     } u;
-    u.d = d;
-    return u.i;
+    u.asDouble = doubleValue;
+    return u.asBits;
 }
 
-s32 xenoActorEventGetStatus224(void);
+s32 xevGetGlobalFrame(void);
 
 /* Event-viewer debug HUD: prints the frame, CUT, TIME, DISP and the MB figures of the
  * CD stream (memStat*) or of the heap (mapCount, objCount, effCount), each in a fixed screen
@@ -479,71 +487,71 @@ void eventViewerDebugHud(void) {
     f32 roundHalf;
     const char *memFormat;
 
-    frameNumber = xenoActorEventGetStatus224();
+    frameNumber = xevGetGlobalFrame();
     rangeLength = xenoActorEventGetCurrentRangeLength();
-    readyBitSet = xglCdDriveReadyStatusLowBitSet();
-    driveBitSet = xglCdDriveStatusLowBitSet();
-    cutCount = xenoActorEventFindTableInterval();
+    readyBitSet = xevFrameStatusLowBitSet();
+    driveBitSet = xevModeIsGame();
+    cutCount = xevCurrentCut();
     streamDataBase = (s32) (f32) xenoActorEventGetCurrentDataBase();
     roundHalf = 0.5f;
-    memStat23C = (f32) xenoActorEventGetStatus23C() * 9.5367431640625e-07f;
+    memStat23C = (f32) xenoActorEventGetMemorySizeA() * 9.5367431640625e-07f;
     memLimitMB = 17.6875f;
-    memStat240 = (f32) xenoActorEventGetStatus240() * 9.5367431640625e-07f;
-    memStat244 = (f32) xenoActorEventGetStatus244() * 9.5367431640625e-07f;
-    memStat248 = (f32) xenoActorEventGetStatus248() * 9.5367431640625e-07f;
+    memStat240 = (f32) xenoActorEventGetMemorySizeB() * 9.5367431640625e-07f;
+    memStat244 = (f32) xenoActorEventGetMemorySizeC() * 9.5367431640625e-07f;
+    memStat248 = (f32) xenoActorEventGetGameModeMemorySize() * 9.5367431640625e-07f;
     eventBufferC = xenoActorEventGetBufferC();
     sprintf(EV_SCRATCH, "%s", eventBufferC);
-    func_0019D4E8(EV_SCRATCH, 10, 2, 1.7f, 0xFFF06060, 0xFFFFFF, 1);
+    debugDrawStringShadow(EV_SCRATCH, 10, 2, 1.7f, 0xFFF06060, 0xFFFFFF, 1);
     if (cutCount < 0) {
         cutCount = 0;
     }
     if (cutCount >= 0) {
         sprintf(EV_SCRATCH, "CUT %d", cutCount);
-        func_0019D4E8(EV_SCRATCH, 10, 20, 1.2f, 0xFFF06060, 0xFFFFFF, 1);
+        debugDrawStringShadow(EV_SCRATCH, 10, 20, 1.2f, 0xFFF06060, 0xFFFFFF, 1);
     }
     memUsedMB = 1.2f;
     sprintf(EV_SCRATCH, "FRAME %4d / %4d", frameNumber, rangeLength);
-    func_0019D4E8(EV_SCRATCH, 100, 2, memUsedMB, -1, 0xFFFFFF, 1);
-    sprintf(EV_SCRATCH, "TIME %2x/%2x/%2x", evBcdHour(frameNumber), evBcdMin(frameNumber, 60), evBcdSec(frameNumber));
-    func_0019D4E8(EV_SCRATCH, 250, 15, memUsedMB, -1, 0xFFFFFF, 1);
-    sprintf(EV_SCRATCH, "DISP   %3d / 30", 30 - xenoActorEventGetStatus234());
-    func_0019D4E8(EV_SCRATCH, 100, 15, memUsedMB, -1, 0xFFFFFF, 1);
-    if (gEventViewerExchangeSuspended == 2) {
+    debugDrawStringShadow(EV_SCRATCH, 100, 2, memUsedMB, -1, 0xFFFFFF, 1);
+    sprintf(EV_SCRATCH, "TIME %2x/%2x/%2x", evBcdMinutes(frameNumber), evBcdSeconds(frameNumber, 60), evBcdFrames(frameNumber));
+    debugDrawStringShadow(EV_SCRATCH, 250, 15, memUsedMB, -1, 0xFFFFFF, 1);
+    sprintf(EV_SCRATCH, "DISP   %3d / 30", 30 - xevGetDisplayCounter());
+    debugDrawStringShadow(EV_SCRATCH, 100, 15, memUsedMB, -1, 0xFFFFFF, 1);
+    if (gEventViewerDisplayMode == 2) {
         if (readyBitSet != 0) {
             sprintf(EV_SCRATCH, "LIGHT EVENT");
         } else {
             sprintf(EV_SCRATCH, "LIGHT CF");
         }
-        func_0019D4E8(EV_SCRATCH, 330, 380, 1.2f, -1, 0xFFFFFF, 1);
+        debugDrawStringShadow(EV_SCRATCH, 330, 380, 1.2f, -1, 0xFFFFFF, 1);
         if (driveBitSet != 0) {
             sprintf(EV_SCRATCH, "READ VCD");
         } else {
             sprintf(EV_SCRATCH, "READ EV_EP3");
         }
         textScale = 1.2f;
-        func_0019D4E8(EV_SCRATCH, 330, 395, textScale, -1, 0xFFFFFF, 1);
+        debugDrawStringShadow(EV_SCRATCH, 330, 395, textScale, -1, 0xFFFFFF, 1);
         sprintf(EV_SCRATCH, "STREAM %6d Byte", streamDataBase);
-        func_0019D4E8(EV_SCRATCH, 330, 410, textScale, -1, 0xFFFFFF, 1);
-        if (xglCdDriveStatusLowBitSet() != 0) {
+        debugDrawStringShadow(EV_SCRATCH, 330, 410, textScale, -1, 0xFFFFFF, 1);
+        if (xevModeIsGame() != 0) {
             memUsedMB = memStat248 + roundHalf;
             if (memLimitMB < memStat248 + 2.0f) {
                 {
                     const char *allFormat = "ALL %2.2f / %2.2fMB";
                     sprintf(EV_SCRATCH, allFormat, memUsedMB, 17.6875);
                 }
-                func_0019D4E8(EV_SCRATCH, 150, 380, textScale, 0xFF0000FF, 0xFFFFFF, 1);
+                debugDrawStringShadow(EV_SCRATCH, 150, 380, textScale, 0xFF0000FF, 0xFFFFFF, 1);
             } else if (memLimitMB < memStat248 + 5.0f) {
                 {
                     const char *allFormat = "ALL %2.2f / %2.2fMB";
                     sprintf(EV_SCRATCH, allFormat, memUsedMB, 17.6875);
                 }
-                func_0019D4E8(EV_SCRATCH, 150, 380, textScale, 0xFF00FFFF, 0xFFFFFF, 1);
+                debugDrawStringShadow(EV_SCRATCH, 150, 380, textScale, 0xFF00FFFF, 0xFFFFFF, 1);
             } else {
                 {
                     const char *allFormat = "ALL %2.2f / %2.2fMB";
                     sprintf(EV_SCRATCH, allFormat, memUsedMB, 17.6875);
                 }
-                func_0019D4E8(EV_SCRATCH, 150, 380, textScale, -1, 0xFFFFFF, 1);
+                debugDrawStringShadow(EV_SCRATCH, 150, 380, textScale, -1, 0xFFFFFF, 1);
             }
             {
                 const char *matFormat;
@@ -554,33 +562,33 @@ void eventViewerDebugHud(void) {
             }
             {
                 const char *xepFormat = "XEP %2.2f / %2.2fMB";
-                func_0019D4E8(EV_SCRATCH, 150, 395, memUsedMB, -1, 0xFFFFFF, 1);
+                debugDrawStringShadow(EV_SCRATCH, 150, 395, memUsedMB, -1, 0xFFFFFF, 1);
                 sprintf(EV_SCRATCH, xepFormat, memStat248, dbits_to_f64(memBits));
             }
-            func_0019D4E8(EV_SCRATCH, 150, 410, memUsedMB, -1, 0xFFFFFF, 1);
+            debugDrawStringShadow(EV_SCRATCH, 150, 410, memUsedMB, -1, 0xFFFFFF, 1);
         } else {
             s32 objUsed;
             mapCapacity = xenoActorEventCountInactive();
             objCapacity = xenoActorEventCountActive();
-            effCapacity = xenoActorEventGetStatus210();
+            effCapacity = xenoActorEventGetEffectCapacity();
             allCapacity = mapCapacity + objCapacity + effCapacity;
             mapUsed = xenoActorEventGetCurrentField38();
             objUsed = xenoActorEventGetCurrentField18();
             effUsed = xenoActorEventGetCurrentField30();
             memUsedMB = memStat23C + memStat240 + memStat244 + roundHalf;
             sprintf(EV_SCRATCH, "ALL %3d / %3d", objUsed + mapUsed + effUsed, allCapacity);
-            func_0019D4E8(EV_SCRATCH, 20, 380, textScale, -1, 0xFFFFFF, 1);
+            debugDrawStringShadow(EV_SCRATCH, 20, 380, textScale, -1, 0xFFFFFF, 1);
             sprintf(EV_SCRATCH, "OBJ %3d / %3d", objUsed, objCapacity);
-            func_0019D4E8(EV_SCRATCH, 20, 395, textScale, -1, 0xFFFFFF, 1);
+            debugDrawStringShadow(EV_SCRATCH, 20, 395, textScale, -1, 0xFFFFFF, 1);
             sprintf(EV_SCRATCH, "MAP %3d / %3d", mapUsed, mapCapacity);
-            func_0019D4E8(EV_SCRATCH, 20, 410, textScale, -1, 0xFFFFFF, 1);
+            debugDrawStringShadow(EV_SCRATCH, 20, 410, textScale, -1, 0xFFFFFF, 1);
             sprintf(EV_SCRATCH, "EFF %3d / %3d", effUsed, effCapacity);
-            func_0019D4E8(EV_SCRATCH, 20, 425, textScale, -1, 0xFFFFFF, 1);
+            debugDrawStringShadow(EV_SCRATCH, 20, 425, textScale, -1, 0xFFFFFF, 1);
             if (memLimitMB < memUsedMB + 2.0f) {
                 double limitMB = 17.6875;
                 memFormat = "MEM %2.2f / %2.2fMB";
                 sprintf(EV_SCRATCH, memFormat, memUsedMB, limitMB);
-                func_0019D4E8(EV_SCRATCH, 150, 380, textScale, 0xFF0000FF, 0xFFFFFF, 1);
+                debugDrawStringShadow(EV_SCRATCH, 150, 380, textScale, 0xFF0000FF, 0xFFFFFF, 1);
             } else if (memLimitMB < memUsedMB + 5.0f) {
                 double limitMB = 17.6875;
                 {
@@ -588,39 +596,39 @@ void eventViewerDebugHud(void) {
                     memBits = f64_to_dbits(memUsedMB);
                     sprintf(EV_SCRATCH, memLineFormat, dbits_to_f64(memBits), limitMB);
                 }
-                func_0019D4E8(EV_SCRATCH, 150, 380, textScale, 0xFF00FFFF, 0xFFFFFF, 1);
+                debugDrawStringShadow(EV_SCRATCH, 150, 380, textScale, 0xFF00FFFF, 0xFFFFFF, 1);
             } else {
                 {
                     const char *memLineFormat = "MEM %2.2f / %2.2fMB";
                     memBits = f64_to_dbits(memUsedMB);
                     sprintf(EV_SCRATCH, memLineFormat, dbits_to_f64(memBits), 17.6875);
                 }
-                func_0019D4E8(EV_SCRATCH, 150, 380, textScale, -1, 0xFFFFFF, 1);
+                debugDrawStringShadow(EV_SCRATCH, 150, 380, textScale, -1, 0xFFFFFF, 1);
             }
             {
                 float lineScale;
 
                 sprintf(EV_SCRATCH, "    %2.2f / %2.2fMB", (double) memStat23C, (double) memUsedMB);
                 lineScale = 1.2f;
-                func_0019D4E8(EV_SCRATCH, 150, 395, lineScale, -1, 0xFFFFFF, 1);
+                debugDrawStringShadow(EV_SCRATCH, 150, 395, lineScale, -1, 0xFFFFFF, 1);
                 sprintf(EV_SCRATCH, "    %2.2f / %2.2fMB", memStat240, (double) memUsedMB);
-                func_0019D4E8(EV_SCRATCH, 150, 410, lineScale, -1, 0xFFFFFF, 1);
+                debugDrawStringShadow(EV_SCRATCH, 150, 410, lineScale, -1, 0xFFFFFF, 1);
                 sprintf(EV_SCRATCH, "    %2.2f / %2.2fMB", memStat244, (double) memUsedMB);
-                func_0019D4E8(EV_SCRATCH, 150, 425, lineScale, -1, 0xFFFFFF, 1);
+                debugDrawStringShadow(EV_SCRATCH, 150, 425, lineScale, -1, 0xFFFFFF, 1);
             }
         }
     }
-    if (xglCdDriveStatusLowBitSet() != 0) {
+    if (xevModeIsGame() != 0) {
         memUsedMB = memStat248 + roundHalf;
     } else {
         memUsedMB = memStat23C + memStat240 + memStat244 + roundHalf;
     }
     if (memLimitMB < memUsedMB + 2.0f) {
         sprintf(EV_SCRATCH, "WARNING BREAK CF MAP MEM");
-        func_0019D4E8(EV_SCRATCH, 100, 30, 1.2f, 0xFF0000FF, 0xFFFFFF, 1);
+        debugDrawStringShadow(EV_SCRATCH, 100, 30, 1.2f, 0xFF0000FF, 0xFFFFFF, 1);
     } else if (memLimitMB < memUsedMB + 5.0f) {
         sprintf(EV_SCRATCH, "WARNING BREAK CF MEM");
-        func_0019D4E8(EV_SCRATCH, 100, 30, 1.2f, 0xFF00FFFF, 0xFFFFFF, 1);
+        debugDrawStringShadow(EV_SCRATCH, 100, 30, 1.2f, 0xFF00FFFF, 0xFFFFFF, 1);
     }
 }
 
@@ -637,8 +645,9 @@ void xglFontFlush(void);
 extern s32 gEventViewerPaused;
 void eventViewerFrameCallback(void *packet);
 
-/* Writes one GIF packet that sets the scissor to 0..512 x 0..448, then leaves the
- * exchange: xglFontSelectFinalCallback while the exchange runs, else gameClearRuntimeFlag. */
+/* Frame callback of the event player: writes one GIF packet that sets the scissor to 0..512 x 0..448, then either
+ * selects the final font callback (paused outside display mode 2) or clears the game runtime flag, steps the captions
+ * and flushes the font. */
 void eventViewerFrameCallback(void *packet) {
     sceVif1PkCnt(packet, 0);
     sceVif1PkOpenDirectHLCode(packet, 0);
@@ -646,19 +655,22 @@ void eventViewerFrameCallback(void *packet) {
     gifStateAddReg(GS_SCISSOR_1, GS_SET_SCISSOR(0, 512, 0, 448));
     gifStateFlush();
     sceVif1PkCloseDirectHLCode(packet);
-    if (gEventViewerPaused != 0 && gEventViewerExchangeSuspended != 2) {
+    if (gEventViewerPaused != 0 && gEventViewerDisplayMode != 2) {
         xglFontSelectFinalCallback(1);
     } else {
         gameClearRuntimeFlag();
     }
-    captionStepText(xenoActorEventGetStatus224(), gEventViewerExchangeSuspended != 2);
+    captionStepText(xevGetGlobalFrame(), gEventViewerDisplayMode != 2);
     xglFontFlush();
 }
 
 extern s32 gEventViewerWindowTop;
-s32 xglCdSetReadyFlag();
+s32 xevResetGameMode();
 s32 gifStateResetTimings();
 
+/* Resets the player: loads font 0, waits for the CD service, sets the window top to 0x37, resets the GIF
+ * timings and the actor pool, resets the event mode word to the game mode, then clears the display mode, pause and
+ * event block globals. */
 void eventViewerReset(void) {
     xglFontLoad(0, 0);
     do {
@@ -667,21 +679,23 @@ void eventViewerReset(void) {
     gEventViewerWindowTop = 0x37;
     gifStateResetTimings();
     XenoActorPoolInitDefault();
-    xglCdSetReadyFlag();
-    gEventViewerExchangeSuspended = 0;
+    xevResetGameMode();
+    gEventViewerDisplayMode = 0;
     gEventViewerPaused = 0;
-    gEventViewerReadItem = 0;
+    gEventBlock = 0;
 }
 
 void stateExchangeOff();
 void stateExchangeOn();
 void stateExchangeOverrideSet();
 
+/* Per-frame render: clears the frame, turns the state exchange on (display mode 0) or off, applies the state override, then
+ * sets the window from gEventViewerWindowTop. */
 void eventViewerRender(void) {
     s32 camera;
     s32 windowTop;
     xglRenderClearFrame();
-    if (gEventViewerExchangeSuspended == 0) {
+    if (gEventViewerDisplayMode == 0) {
         stateExchangeOn();
     } else {
         stateExchangeOff();
@@ -692,74 +706,75 @@ void eventViewerRender(void) {
     xglCameraSetWindow(camera, 0, windowTop, 0x200, windowTop + 0x140);
 }
 
+/* Empty per-frame hook, called between eventViewerRender and eventViewerPauseToggle. */
 void eventViewerNoop(void) {
 
 }
 
-s32 xenoActorEventIsReadyFlagSet(void);
+s32 xevHalfRateMode(void);
 void xenoActorEventAdvanceCounters(s32);
 void xenoActorEventFrameUpdate(s32);
 extern signed char gVsyncsPerFrame;
-extern s32 D_00550C98;
-s32 xglCdGetReadyStatus();
+extern s32 gEventViewerFrameAdvanced;
+s32 xevGetFrameStatus();
 
-/* Polls the CD ready word once or more per frame (bit 0x2 stops the poll, bit 0x100
- * sets D_00550C98, 0x40 and readyMask 0x24 gate the extra polls) and advances the event
- * counters; gVsyncsPerFrame becomes 4 while the ready flag is set, else 2. */
-void eventViewerPollReady(void) {
-    s32 readyMask = 0x24;
+/* Runs the event frame update once or more per frame by the frame status word (bit 0x2 ends the frame early, bit 0x100
+ * sets gEventViewerFrameAdvanced, bit 0x40 and frameStatusMask 0x24 gate the extra updates) and advances the event
+ * counters; gVsyncsPerFrame becomes 4 in the four-blank pacing mode, else 2. */
+void eventViewerFrameStep(void) {
+    s32 frameStatusMask = 0x24;
     s32 i;
 
-    D_00550C98 = 0;
-    if (xglCdGetReadyStatus() & 2) {
+    gEventViewerFrameAdvanced = 0;
+    if (xevGetFrameStatus() & 2) {
         return;
     }
     xenoActorEventFrameUpdate(gEventViewerPaused);
-    if (xglCdGetReadyStatus() & 0x100) {
-        D_00550C98 = 1;
+    if (xevGetFrameStatus() & 0x100) {
+        gEventViewerFrameAdvanced = 1;
     }
-    if (xenoActorEventIsReadyFlagSet()) {
+    if (xevHalfRateMode()) {
         gVsyncsPerFrame = 4;
         xenoActorEventAdvanceCounters(gEventViewerPaused);
-        if (xglCdGetReadyStatus() & 2) {
+        if (xevGetFrameStatus() & 2) {
             return;
         }
         xenoActorEventFrameUpdate(gEventViewerPaused);
-        if (xglCdGetReadyStatus() & 0x100) {
-            D_00550C98 = 1;
+        if (xevGetFrameStatus() & 0x100) {
+            gEventViewerFrameAdvanced = 1;
         }
     } else {
         gVsyncsPerFrame = 2;
     }
-    if (xglCdGetReadyStatus() & 0x40) {
-        if (xglCdGetReadyStatus() & 2) {
+    if (xevGetFrameStatus() & 0x40) {
+        if (xevGetFrameStatus() & 2) {
             return;
         }
         xenoActorEventFrameUpdate(gEventViewerPaused);
-        if (xglCdGetReadyStatus() & 0x100) {
-            D_00550C98 = 1;
+        if (xevGetFrameStatus() & 0x100) {
+            gEventViewerFrameAdvanced = 1;
         }
-        if (xenoActorEventIsReadyFlagSet()) {
+        if (xevHalfRateMode()) {
             xenoActorEventAdvanceCounters(gEventViewerPaused);
-            if (xglCdGetReadyStatus() & 2) {
+            if (xevGetFrameStatus() & 2) {
                 return;
             }
             xenoActorEventFrameUpdate(gEventViewerPaused);
-            if (xglCdGetReadyStatus() & 0x100) {
-                D_00550C98 = 1;
+            if (xevGetFrameStatus() & 0x100) {
+                gEventViewerFrameAdvanced = 1;
             }
         }
     }
-    if ((xglCdGetReadyStatus() & readyMask) != readyMask) {
+    if ((xevGetFrameStatus() & frameStatusMask) != frameStatusMask) {
         return;
     }
     for (i = 0; i < 3; i++) {
-        if (xglCdGetReadyStatus() & 2) {
+        if (xevGetFrameStatus() & 2) {
             return;
         }
         xenoActorEventFrameUpdate(gEventViewerPaused);
-        if (xglCdGetReadyStatus() & 0x100) {
-            D_00550C98 = 1;
+        if (xevGetFrameStatus() & 0x100) {
+            gEventViewerFrameAdvanced = 1;
         }
     }
 }
@@ -769,19 +784,19 @@ void XenoActorClearHoldFlag(void);
 s32 seVoiceStartDriver(s32 voice);
 void soundSlotSetPause(int soundSlotNumber, int level);
 void xglRenderIoEnd(void);
-extern s32 D_00550C94;
+extern s32 gEventViewerHoldFlag;
 
 /* Per-frame pause toggle: PAD pressed & 0x800 flips gEventViewerPaused between running (0) and
  * paused (1) with the sound pause; draws the render IO begin or end by that state. */
 void eventViewerPauseToggle(void) {
     if (gEventViewerPaused != 0) {
         XenoActorSetHoldFlag();
-        D_00550C94 = 1;
+        gEventViewerHoldFlag = 1;
     } else {
         XenoActorClearHoldFlag();
-        D_00550C94 = 0;
+        gEventViewerHoldFlag = 0;
     }
-    if (D_00550C98 == 0) {
+    if (gEventViewerFrameAdvanced == 0) {
         XenoActorSetHoldFlag();
     }
     if (gEventViewerPaused == 2) {
@@ -808,17 +823,18 @@ void eventViewerPauseToggle(void) {
 
 void caption_rewind();
 void xglCdInitReadRing();
-void xenoActorEventTableInit();
+void xenoActorPlayBufferedAdx();
 
-/* Returns 1 when the CD is not reading; otherwise rewinds the caption and the read ring. */
-s32 func_00245040(void) {
-    if (xglCdGetReadyStatus() & 2) {
-        if ((xglCdGetDriveStatus() & 2) == 0) {
+/* Returns 1 when the event is over (frame status bit 0x2 set and mode bit 0x2, the loop request, clear); with the loop
+ * request it rewinds the captions and the read ring and restarts the event track. */
+s32 eventViewerIsFinished(void) {
+    if (xevGetFrameStatus() & 2) {
+        if ((xevGetMode() & 2) == 0) {
             return 1;
         }
         caption_rewind();
         xglCdInitReadRing();
-        xenoActorEventTableInit();
+        xenoActorPlayBufferedAdx();
     }
     return 0;
 }
@@ -870,18 +886,18 @@ void eventViewerSendBitbltChain(void) {
     xglDmaDirectNormal(2, 0x70000000, 6);
 }
 
-extern unsigned char D_004C83F0[];
+extern unsigned char gStateFrameCallbacks[];
 
-#define gStateFrameCallback (*(u8 **) D_004C83F0)
+#define gStateFrameCallback (*(u8 **) gStateFrameCallbacks)
 
-void func_001E7268(void);
+void slotSystemInit(void);
 void poolBlockFree(s32);
 void xglRenderLockSet(void);
 void xglRenderHoldSet(void);
 void xglRenderHoldClear(void);
 void xglRenderLockClear(void);
 void stateExchangeOverrideClear(void);
-s32 func_0019AC80();
+s32 xglRenderScaledModeSet();
 
 /* Leaves the event viewer: waits for the CD, releases the actors and resets the callbacks,
  * read buffers and studio state, then restores the lock, hold and exchange overrides. */
@@ -890,28 +906,28 @@ void eventViewerStop(void) {
     } while (xglCdServiceIfPending() != 0);
     xglSleep();
     XenoActorReleaseAll();
-    xglCdSetReadyFlag();
+    xevResetGameMode();
     xglRenderClearFrame();
     gStateFrameCallback = 0;
     xglCameraSetWindow(xglStudioSelectGetActiveCamera(0), 0, 0, 0x200, 0x1C0);
-    func_001E7268();
+    slotSystemInit();
     /* kept: the cast calls gifStateResetTimings through a void pointer (the original shape). */
     ((void (*)()) gifStateResetTimings)();
     gVsyncsPerFrame = 2;
     eventViewerSilenceSound();
-    poolBlockFree(gEventViewerReadItem);
-    gEventViewerReadItem = 0;
+    poolBlockFree(gEventBlock);
+    gEventBlock = 0;
     gameClearRuntimeFlag();
-    D_00550CA8 = 0x011B0000;
+    gEventHeapSize = 0x011B0000;
     gEventViewerTextBuffer = 0x00E00000;
-    D_00550CB0 = 0x01FB0000;
+    gEventHeapTopAddress = 0x01FB0000;
     /* kept: the empty do/while(0) is needed by the match (removing it changes the code). */
     do {
     } while (0);
     xglFontFlush();
     xglRenderLockSet();
     xglRenderHoldSet();
-    func_0019AC80(1);
+    xglRenderScaledModeSet(1);
     xglRenderHoldClear();
     xglRenderLockClear();
     stateExchangeOverrideClear();
@@ -921,19 +937,20 @@ void eventViewerStop(void) {
 void eventViewerReset();
 s32 xenoActorEventOpenFile(s32);
 
-void eventViewerResetStart(s32 mode) {
+/* Resets the viewer, then opens the event named by eventName (the file-list line the menu passed). */
+void eventViewerResetStart(s32 eventName) {
     eventViewerReset();
-    xenoActorEventOpenFile(mode);
+    xenoActorEventOpenFile(eventName);
 }
 
 s32 sefResetEffectSystem();
 s32 sefSetSceneMode();
 s32 sefResetEffectWorld();
 
-/* Event viewer start: disables func_0019AC80, installs eventViewerFrameCallback as the frame callback,
+/* Event player start: clears the render movie-active flag, installs eventViewerFrameCallback as the frame callback,
  * resets the effect world and system, sets scene mode 2 and the sound slot 1 volume. */
 void eventViewerInit(void) {
-    func_0019AC80(0);
+    xglRenderScaledModeSet(0);
     gStateFrameCallback = eventViewerFrameCallback;
     gifStateResetTimings();
     sefResetEffectWorld();
@@ -944,15 +961,16 @@ void eventViewerInit(void) {
 
 s32 strcmp(void *, void *);
 void exit(int status) __attribute__((noreturn));
-void sefFlagSetBit26(void);
+void gameAbortRequest(void);
 void XenoActorDoit(void);
 void XenoActorDisp(void);
 void sefFrameUpdate(void);
 
-const char eventViewerInitText[16] = "$init;";
+const char gEventViewerInitText[16] = "$init;";
 
-/* Runs one event `arg`: starts it through strcmp when the drive is idle, else runs
- * the event loop (START+SELECT or the sound toggle ends it) and then the reset in eventViewerStop. */
+/* Plays the event eventName. Unless mode bit 0x10 is set it exits when the name differs from buffer C of the event
+ * descriptor; otherwise it starts the player and runs the frame loop until the event ends, START+SELECT soft-resets
+ * or the pause button of the paused player ends it, then leaves through eventViewerStop. */
 void eventViewerRunEvent(void *eventName) {
     void *camera;
     s32 syncFlag;
@@ -960,17 +978,17 @@ void eventViewerRunEvent(void *eventName) {
     camera = xglStudioGetCamera2(0);
     poolBlockWalkReport();
     do {
-        if ((xglCdGetDriveStatus() & 0x10) == 0 &&
+        if ((xevGetMode() & 0x10) == 0 &&
             strcmp((void *) xenoActorEventGetBufferC(), eventName) != 0) {
             exit(1);
-            sefFlagSetBit26();
+            gameAbortRequest();
         } else {
             syncFlag = 1;
             eventViewerInit();
             eventViewerBoot();
                     for (;;) {
                 if ((PadData[0].heldAndPressed & 0x0800010CULL) == 0x0800010CULL) {
-                    sefFlagSetBit26();
+                    gameAbortRequest();
                     break;
                 }
                 if (gEventViewerPaused != 0 && (PadData[0].pressed & 0x10)) {
@@ -982,30 +1000,30 @@ void eventViewerRunEvent(void *eventName) {
                 eventViewerNoop();
                 /* kept: the call passes camera although eventViewerPauseToggle takes no argument. */
                 ((void (*)(void *camera)) eventViewerPauseToggle)(camera);
-                eventViewerPollReady();
+                eventViewerFrameStep();
                 XenoActorDoit();
                 XenoActorDisp();
-                if (D_00550C94 != syncFlag) {
+                if (gEventViewerHoldFlag != syncFlag) {
                     sefFrameUpdate();
                 }
                 xglSleep();
-                if (func_00245040() != 0) {
+                if (eventViewerIsFinished() != 0) {
                     break;
                 }
             }
         }
         eventViewerStop();
     } while (0);
-    xglFontPrintDirect(eventViewerInitText);
+    xglFontPrintDirect(gEventViewerInitText);
     poolBlockWalkReport();
 }
 
-s32 gEventViewerReadItem = 0;
-s32 gEventViewerExchangeSuspended = 1;
+s32 gEventBlock = 0;
+s32 gEventViewerDisplayMode = 1;
 s32 gEventViewerPaused = 0;
-s32 D_00550C94 = 0;
-s32 D_00550C98 = 0;
+s32 gEventViewerHoldFlag = 0;
+s32 gEventViewerFrameAdvanced = 0;
 s32 gEventViewerWindowTop = 0x37;
-u32 D_00550CA8 = 0x011B0000;
+u32 gEventHeapSize = 0x011B0000;
 char *gEventViewerTextBuffer = (char *) 0x00E00000;
-s32 D_00550CB0 = 0x01FB0000;
+s32 gEventHeapTopAddress = 0x01FB0000;

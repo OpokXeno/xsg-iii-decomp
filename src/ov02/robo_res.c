@@ -1,5 +1,5 @@
 /*
- * Battle TU 89: 0x00ab1310..0x00ab1918 (15 functions). Disp model binding, the battle result and the string lookups.
+ * Battle TU 89: 0x00ab1310..0x00ab1918 (15 functions). Disp model binding, the effect resource reference counts and the string lookups.
  */
 #include "common.h"
 #include "ov02/battle_text.h"
@@ -93,7 +93,7 @@ void RgDispModelBindNamed(s8 *name, s8 *modelName) {
     RgDispModelBindRecord(name, dispModelHandle);
 }
 
-#include "main/tu054.h"
+#include "main/xglCdReadQueue.h"
 
 typedef struct RoboResSlot {
     s8 *name;  /* 0x00 */
@@ -166,9 +166,9 @@ int RgDispModelFindByName(const char *name) {
     return poolBlockFindByTag(0, 0, name, -1);
 }
 
-void RgDispModelSetLocal(int dispModel);
+void poolBlockFreeIf(int dispModel);
 
-/* Looks the disp model up by name and passes its handle to RgDispModelSetLocal; asserts when it is missing. */
+/* Looks the disp model up by name and passes its handle to poolBlockFreeIf; asserts when it is missing. */
 void RgDispModelSetLocalByName(const char *name) {
     int dispModel;
 
@@ -176,7 +176,7 @@ void RgDispModelSetLocalByName(const char *name) {
     if (dispModel == 0) {
         assertFailed(gDispModelNotFoundMessage, gDispModelSourceFile, 178);
     }
-    RgDispModelSetLocal(dispModel);
+    poolBlockFreeIf(dispModel);
 }
 
 s32 xglCdReadQueuedCount(s32);
@@ -209,17 +209,18 @@ char *stringTableEntryGet(s32 stringIndex) {
     return stringTableGet(stringIndex);
 }
 
-static s32 gBattleResultBuffer[20];
+static s32 gRoboEffectRefs[20];
 
-/* Clears the battle result buffer (the ten RoboResSlot entries of gBattleResultBuffer). */
-void battleResultReset(void) {
-    memset(gBattleResultBuffer, 0, sizeof(gBattleResultBuffer));
+/* Clears the effect resource reference counts (the ten RoboResSlot entries of gRoboEffectRefs, which holds no
+ * battle result). */
+void roboEffectRefsReset(void) {
+    memset(gRoboEffectRefs, 0, sizeof(gRoboEffectRefs));
 }
 
 s32 srsStartResourceLoad();
 
-/* Starts the resource load of the battle result data. */
-void battleResultActivate(void *resultRecord) {
+/* Loads the effect resource of a unit's special move (the second section of its payload) and takes a reference of it. */
+void roboExtEffectLoad(void *resultRecord) {
     srsStartResourceLoad(resultRecord, 1);
 }
 
@@ -234,17 +235,17 @@ void battleResourceRetain(s8 *name) {
         return;
     }
     for (slotIndex = 0; slotIndex < 10; slotIndex++) {
-        if (((RoboResSlot *) gBattleResultBuffer)[slotIndex].count > 0 &&
-            ((RoboResSlot *) gBattleResultBuffer)[slotIndex].name == name) {
-            ((RoboResSlot *) gBattleResultBuffer)[slotIndex].count =
-                ((RoboResSlot *) gBattleResultBuffer)[slotIndex].count + 1;
+        if (((RoboResSlot *) gRoboEffectRefs)[slotIndex].count > 0 &&
+            ((RoboResSlot *) gRoboEffectRefs)[slotIndex].name == name) {
+            ((RoboResSlot *) gRoboEffectRefs)[slotIndex].count =
+                ((RoboResSlot *) gRoboEffectRefs)[slotIndex].count + 1;
             return;
         }
     }
     for (slotIndex = 0; slotIndex < 10; slotIndex++) {
-        if (((RoboResSlot *) gBattleResultBuffer)[slotIndex].count == 0) {
-            ((RoboResSlot *) gBattleResultBuffer)[slotIndex].name = name;
-            ((RoboResSlot *) gBattleResultBuffer)[slotIndex].count = 1;
+        if (((RoboResSlot *) gRoboEffectRefs)[slotIndex].count == 0) {
+            ((RoboResSlot *) gRoboEffectRefs)[slotIndex].name = name;
+            ((RoboResSlot *) gRoboEffectRefs)[slotIndex].count = 1;
             srsStartResourceLoad(name, 0);
             return;
         }
@@ -264,17 +265,17 @@ void battleResourceRelease(s8 *name) {
         if (slotIndex >= 10) {
             return;
         }
-        if (((RoboResSlot *) gBattleResultBuffer)[slotIndex].name == name) {
-            if (((RoboResSlot *) gBattleResultBuffer)[slotIndex].count == 1) {
-                srsReleaseEffectRecordsByResource(((RoboResSlot *) gBattleResultBuffer)[slotIndex].name, 1);
-                ((RoboResSlot *) gBattleResultBuffer)[slotIndex].name = 0;
-                ((RoboResSlot *) gBattleResultBuffer)[slotIndex].count = 0;
+        if (((RoboResSlot *) gRoboEffectRefs)[slotIndex].name == name) {
+            if (((RoboResSlot *) gRoboEffectRefs)[slotIndex].count == 1) {
+                srsReleaseEffectRecordsByResource(((RoboResSlot *) gRoboEffectRefs)[slotIndex].name, 1);
+                ((RoboResSlot *) gRoboEffectRefs)[slotIndex].name = 0;
+                ((RoboResSlot *) gRoboEffectRefs)[slotIndex].count = 0;
             }
             break;
         }
         slotIndex++;
     }
-    if (((RoboResSlot *) gBattleResultBuffer)[slotIndex].count >= 2) {
-        ((RoboResSlot *) gBattleResultBuffer)[slotIndex].count--;
+    if (((RoboResSlot *) gRoboEffectRefs)[slotIndex].count >= 2) {
+        ((RoboResSlot *) gRoboEffectRefs)[slotIndex].count--;
     }
 }

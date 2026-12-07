@@ -3,9 +3,9 @@
 #define INCLUDE_OV02_UNIT_SIDE_TABLE_H
 
 #include "shared.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 
-void monsSlotReleaseRecord(void);
+void battleMapRecordRelease(void);
 void battleClearTaskAndSlotTables(void);
 void battleResetCallbacksAndTables(void);
 void battleRunUpdateAll(void);

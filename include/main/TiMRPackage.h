@@ -70,8 +70,9 @@ typedef struct TiHrcLocator {
 
 /*
  * The hierarchy data at +0xD0 of the package: the node counts and table offsets, the collision record
- * tables (spheres, matrix records and capsules, see TiDynamicsColl.h) and the nodes themselves: two locators
- * at +0x70, then the joints from +0x110 (stride 0x60).
+ * tables (spheres, matrix records and capsules, see TiDynamicsColl.h) and the nodes themselves. The struct below
+ * reads two locators at +0x70 and the joints from +0x110 (stride 0x60); the solver and the drawing code read one
+ * locator and the joints from +0xB0 (both readings agree for a file with hierarchy flag 0x8 set).
  */
 struct TiHrcData {
     unsigned char unmodeled_00[0x4];
@@ -111,7 +112,7 @@ struct TiHrcDynamics {
         unsigned long long header;
         struct {
             int parent;
-            unsigned int solverFlags; /* +0x04: bit 0x2 and 0x4 zero the local z and y of the position (tiDynamicsNodeSolvePalette) */
+            unsigned int solverFlags; /* +0x04: bits 0x1, 0x2, 0x4 lock the X, Y, Z Euler angle and bits 0x10 to 0x200 enable the lower and upper limits (tiDynamicsNodeApplyLimits) */
         };
     };
     float normalScale;        /* +0x08 */
@@ -145,7 +146,7 @@ struct TiHrcDynamics {
  * advance functions multiply by the global step; `position` (+8) is the value
  * they accumulate and compare with the range. The block size of 0x50 follows
  * from the second block's offset. `value` (+0xC) is stored by tiMRStateSetValue and
- * passed by XenoActorSetChannelValue (and its B variant) to the channel blocks
+ * passed by XenoActorSetBlendFrames (and its B variant) to the channel blocks
  * of XenoActor at +0x650 and +0x6A0; no reader of it is found in this TU.
  * State A also holds the aim target of tiMotionAimTarget (flag 0x10 applies its angle): the world
  * position to aim at, the smoothing bounds and the current rotations.
@@ -177,7 +178,7 @@ struct TiMRState {
  * the matrix and solver arrays at +0xEC, +0xF0, +0xF4 and +0xFC are evidenced.
  */
 struct TiMRPackage {
-    int solverPassCount;      /* +0x00: dynamics solve passes per frame (tiMRPackageSetFirstWord; 1 after the initializer) */
+    int solverPassCount;      /* +0x00: dynamics solve passes per frame (tiMRPackageSetSolverPassCount; 1 after the initializer) */
     int targetNode;           /* +0x04: node index that the aim solver targets (0x1D after the initializer) */
     unsigned char unmodeled_08[8];
     TiMRState bodyAnimBlend;        /* +0x10 */
@@ -190,7 +191,7 @@ struct TiMRPackage {
     struct OffsetTable *entryTableB; /* +0xCC: offset table of state B (tiMRPackageSelectFaceAnimEntry) */
     struct TiHrcData *hrcData;       /* +0xD0: pHrcData, version float at +4 */
     struct TiPamData *pamData;       /* +0xD4: parts animation data, its two shorts at +8 and +A bound state A */
-    struct TiNodeTable *nodeTable;   /* +0xD8: pStatus, the node point table (tiMRPackageSetEntryTableC) */
+    struct TiNodeTable *nodeTable;   /* +0xD8: pStatus, the node point table (tiMRPackageSetNodeTable) */
     void *xstData;            /* +0xDC: header tagged "XST ": its ints at +0xC and +0x10 are the range of state A (tiMRPackageSetXstHeader) */
     void *xstRecord;          /* +0xE0: the record of xstData that tiMRPackageSelectXstElement selected for the playback position, 0 when none */
     unsigned char unmodeled_e4[4];
@@ -204,7 +205,7 @@ struct TiMRPackage {
     float copyDst110;         /* +0x110: receives copySrc114 when TiMtnBlend swaps a matrix array with blendMat */
     float copySrc114;         /* +0x114 */
     unsigned char unmodeled_118[4];
-    float blendHeight;        /* +0x11C: added to the global matrix heights by tiMotionApplyCopyHeight */
+    float copyCurveADuration;        /* +0x11C: the duration (end time minus start) of the first copy-height curve, added to the global matrix heights by tiMotionApplyCopyHeight */
     float copyDst120;         /* +0x120: receives copySrc124 likewise */
     float copySrc124;         /* +0x124 */
     unsigned char unmodeled_128[8];
@@ -220,7 +221,7 @@ typedef struct TiNodeSlot {
     float rotation[3];
 } TiNodeSlot;
 
-/* Keyed node entry (0x20 bytes) of the node table when its threshold is 1.1f or more: its id, matrix index, offset and rotation. */
+/* Keyed node entry (0x20 bytes) of the node table when its version (threshold) is 1.1f or more: its id, matrix index, offset and rotation. */
 typedef struct TiNodeKey {
     u32 id;                     /* +0x00 */
     int matrixIndex;            /* +0x04 */
@@ -228,11 +229,11 @@ typedef struct TiNodeKey {
     float rotation[3];          /* +0x14 */
 } TiNodeKey;
 
-/* The node table at +0xD8 of the package: a threshold at +4 (below 1.1f the slots are indexed, else the keys are
+/* The node table at +0xD8 of the package: a format version (threshold) at +4 (below 1.1f the slots are indexed, else the keys are
  * searched by id), the entry count at +8 and the entries from +0x10. */
 struct TiNodeTable {
     unsigned char unmodeled_00[4];
-    float threshold;
+    float version;
     unsigned int count;
     unsigned char unmodeled_0C[4];
     TiNodeSlot slots[0];
@@ -258,11 +259,11 @@ typedef struct TiXacTables2 {
     int dynamicsCount;
     unsigned int visibilityCount;
     int joint3Count;
-    int skipOffset;
+    int curveCount;         /* entry +0x28: the extra curve count read by the copy-height code (not a skip offset) */
     unsigned int flags;     /* +0x2C: flag word of the entry, tested by the joint key update (xenoActor.c) */
     int jointOffset;
     int joint2Offset;
-    int unmodeled_28;
+    int faceOffset;       /* entry +0x38: the face stream offset */
     int dynamicsOffset;
     int visibilityOffset;
     int joint3Offset;

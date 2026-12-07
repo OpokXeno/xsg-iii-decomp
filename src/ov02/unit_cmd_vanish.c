@@ -3,13 +3,13 @@
  */
 #include "common.h"
 #include "shared.h"
-#include "main/res_get_path.h"
+#include "main/saveScreen.h"
 #include "main/xenoActor.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 #include "ov02/unit_cmd_vanish.h"
 #include "ov02/battle_task.h"
-#include "ov02/mons_slot_run.h"
-#include "ov02/mons_session.h"
+#include "ov02/battleMapRecords.h"
+#include "ov02/actionSession.h"
 #include "ov02/unit_motion.h"
 #include "ov02/battle_turn_order.h"
 #include "ov02/battle_sef.h"
@@ -41,10 +41,10 @@ s32 unitCmdVanish(BattleUnit *battleUnit)
         /* In field order (sweepPhase through shadowValue3) these stores differ by 2 words. */
         actor->drawFlags |= 0x800;
         actor->resetFlags |= 0x1;
-        actor->shadowValue = 0.5f;
-        actor->shadowCount = 3;
+        actor->clipValue = 0.5f;
+        actor->sweepActive = 3;
         actor->sweepSpeed = 1.0f;
-        actor->shadowValue3 = 1.0f;
+        actor->clipValue3 = 1.0f;
         actor->sweepPhase = 0.0f;
         actor->moveState = 2;
         unitSetChildFlags(battleUnit);
@@ -58,7 +58,7 @@ s32 unitCmdVanish(BattleUnit *battleUnit)
             break;
         }
         vpadUnitPanelClear();
-        battleTurnGridRemove(battleUnit);
+        boostGridRemove(battleUnit);
         calcStatReset(battleUnit, 0, -1);
         calcStatReset(battleUnit, 1, -1);
         battleUnit->stats->breakAmount = 0;
@@ -81,9 +81,10 @@ s32 counterReachesLimit(BattleUnit *battleUnit, BattleUnitCommand *command)
     return 1;
 }
 
-s32 unitTryStartPending(void)
+/* Unit command 26: 1 when the running action session can end (actionSessionTryEnd). */
+s32 unitCmdSessionTryEnd(void)
 {
-    return monsSessionTryEnd() != 0;
+    return actionSessionTryEnd() != 0;
 }
 
 /* Starts the command once (unitSetMotionPhase with 7, sets targetingFlags bit 0x2000), then refreshes the phase and reports
@@ -101,9 +102,10 @@ s32 unitCmdStartCode7(BattleUnit *battleUnit)
     return 0;
 }
 
-void unitPollBusyState(void)
+/* Unit command 28: asks whether every face cut-in record is free (faceCutInsAllFree). Declared void, but the value of the call is left in the return register and the command reads it. */
+void unitCmdFaceCutInsFree(void)
 {
-    soundSlotsAllFree();
+    faceCutInsAllFree();
 }
 
 void unitFadeOutStep(struct FadeTask *task);

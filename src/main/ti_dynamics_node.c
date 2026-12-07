@@ -30,7 +30,7 @@ void tiDynamicsCollPushOutSphereList(TiMRPackage *mrPackage, TiHrcDynamics *dyna
 void tiDynamicsCollPushOutMatrixList(TiMRPackage *mrPackage, TiHrcDynamics *dynamicsNode, TiSolverState *solverBody);
 void tiDynamicsCollPushOutCapsuleList(TiMRPackage *mrPackage, TiHrcDynamics *dynamicsNode, TiSolverState *solverBody);
 void tiGlobalCollSolveBody(TiHrcDynamics *pNode, TiSolverState *context);
-void tiGlobalCollClampScale(TiSolverState *solverBody);
+void tiDynamicsCollClampHeightFloor(TiSolverState *solverBody);
 void tiDynamicsCollSolveSpherePair(TiSolverState *first, TiSolverState *second, TiMRPackage *world);
 void tiDynamicsCollSolveMatrixPair(TiSolverState *first, TiSolverState *second, TiMRPackage *world);
 void tiDynamicsCollSolveCapsulePair(TiSolverState *first, TiSolverState *second, TiMRPackage *world);
@@ -55,6 +55,7 @@ typedef struct TiDynamicsLink {
     unsigned char unmodeled_08[0x8];
 } TiDynamicsLink;
 
+/* Subtracts the node bias (biasY) from the y accumulator of the solver body. */
 void tiDynamicsNodeSubtractBias(TiHrcDynamics *dynamicsNode, TiSolverState *solverBody) {
     solverBody->accumulator.vector.y -= dynamicsNode->biasY;
 }
@@ -107,7 +108,7 @@ void tiDynamicsCollSolveNode(TiMRPackage *mrPackage, TiHrcDynamics *dynamicsNode
     tiDynamicsCollPushOutCapsuleList(mrPackage, dynamicsNode, solverBody);
     tiGlobalCollSolveBody(dynamicsNode, solverBody);
     if (mrPackage->bodyAnimBlend.motionFlags & TI_OBJECT_FLAG_CLAMP_SCALE) {
-        tiGlobalCollClampScale(solverBody);
+        tiDynamicsCollClampHeightFloor(solverBody);
     }
 }
 
@@ -469,6 +470,7 @@ void tiDynamicsNodeSolvePalette(TiMRPackage *unused_object, Matrix4 matrix, TiHr
 void tiDynamicsNodeIntegrate(TiHrcDynamics *, TiDynamicsOut *, f32);
 void tiWindApplyAll(TiHrcDynamics *, TiDynamicsOut *);
 
+/* One step of a dynamics node: wind, then the bias subtraction, then the integration scaled by the time scale. */
 void tiDynamicsNodeStep(TiMRPackage *mrPackage, TiHrcDynamics *dynamicsNode, TiDynamicsOut *solverBody) {
     tiWindApplyAll(dynamicsNode, solverBody);
     tiDynamicsNodeSubtractBias(dynamicsNode, solverBody);
@@ -512,6 +514,7 @@ TiHrcDynamics *tiDynamicsNodeSolveStep(Matrix4 *localMat, TiMRPackage *mrPackage
     return (TiHrcDynamics *) (recordEntries + (sphereCount + matrixCount + capsuleCount));
 }
 
+/* Runs one dynamics step on the node (the do-while runs it once) and returns the record that follows its collision entries. */
 TiHrcDynamics *tiDynamicsNodeSolveNext(TiMRPackage *mrPackage, TiHrcDynamics *dynamicsNode, TiSolverState *solverBody) {
     unsigned int stepsRun;
     TiCollEntry *collisionEntries;
@@ -564,6 +567,8 @@ void tiDynamicsSolveLink(TiSolverState *solverBody, Matrix4 linkedMatrix, const 
     solverBody->position.vector.z -= dir.z * correction * 0.1f;
 }
 
+/* Solves every link of the link table: each cell names its first node and its link count, and each link is solved
+ * against its other node (length constraint, then the sphere, matrix and capsule pairs). */
 void tiDynamicsSolveCellPairs(TiMRPackage *world) {
     TiSolverState *solverBodies;
     int leftStart;
@@ -603,4 +608,4 @@ void tiDynamicsSolveCellPairs(TiMRPackage *world) {
 
 int tiDynamicsNodeLimitFlagMask = 1008;
 
-int D_005512E0 = 1015;
+int tiDynamicsNodeLimitFlagMaskExtended = 1015;

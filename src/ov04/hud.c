@@ -7,7 +7,6 @@
 #include "main/cur_matrix_asm.h"
 #include "ov04/board.h"
 #include "ov04/placed_record.h"
-#include "main/xgl_2.h"
 #include "ov04/get.h"
 #include "ov04/libc.h"
 #include "ov04/hud.h"
@@ -15,8 +14,6 @@
 #include "ov04/actor.h"
 #include "main/pxy_packet_state.h"
 #include "ov04/main_calls.h"
-
-/* Placed record table: the number of records, and the fade-out length of a record that is cleared by a range fade. */
 
 /* Text placement: the width of the record coordinate space (text centres on it), and the default-position sentinels
    of the text table (below TEXT_DEFAULT_POSITION_MIN there is no default position). */
@@ -42,10 +39,10 @@
 #define GLYPH_KIND_PLUS 66
 #define GLYPH_KIND_ASTERISK 72
 
-/* Placed records of the HUD: the counter line "remaining>progress/quota" (107 and up), the progress digits in it
+/* Placed records of the HUD: the counter line "stock>progress/quota" (107 and up), the progress digits in it
    (110..113), and the timer line "* MM:SS:HH" from record 117. */
-#define RECORD_REMAINING_TENS 107
-#define RECORD_REMAINING_ONES 108
+#define RECORD_STOCK_TENS 107
+#define RECORD_STOCK_ONES 108
 #define RECORD_PROGRESS_THOUSANDS 110
 #define RECORD_PROGRESS_HUNDREDS 111
 #define RECORD_PROGRESS_TENS 112
@@ -91,8 +88,6 @@
 #define TEXT_PROGRESS_MILESTONE_3000 0x248
 #define TEXT_PROGRESS_MILESTONE_5000 0x249
 #define TEXT_PROGRESS_MILESTONE_9999 0x24A
-
-/* Caps of the ScreenModeControl fields: progressCount, remainingCharacters, score[] and elapsedFrames. */
 
 /* Play timer: 30 frames per second, 60 seconds per minute. */
 #define TIMER_FRAMES_PER_SECOND 30
@@ -346,7 +341,8 @@ void recordTextShowEntry(s16 entryId, s16 glyphRecord, s16 x, s16 y, s16 glyphWi
     recordTextShow(entryText, glyphRecord, x, y, glyphWidth, glyphScale, glyphSet, lifetimeFrames);
 }
 
-/* Shows the combo count (2 or more, capped at 9) at the projected position and, with showScore, its bonus "+NN". */
+/* Shows the combo count (2 or more, capped at 9) at the projected position and, with showScore, the "+NN" text: the
+   characters the combo has added to the stock so far. */
 void hudShowComboCount(s16 comboCount, Vector4 *position, signed char showScore)
 {
     extern char gComboBonusTemplate[8];
@@ -354,25 +350,25 @@ void hudShowComboCount(s16 comboCount, Vector4 *position, signed char showScore)
 
     ScreenVector4 screen;
     char bonusText[COMBO_BONUS_TEXT_SIZE];
-    s16 bonusScores[COMBO_SLOT_COUNT];
+    s16 stockBonuses[COMBO_SLOT_COUNT];
     s16 comboRecord;
     s32 comboSlot;
 
     __builtin_memcpy(bonusText, gComboBonusTemplate, sizeof(bonusText));
-    __builtin_memcpy(bonusScores, gComboLifeBonus, sizeof(bonusScores));
+    __builtin_memcpy(stockBonuses, gComboLifeBonus, sizeof(stockBonuses));
     if (comboCount < COMBO_MIN_COUNT) {
         return;
     }
     comboSlot = comboCount < COMBO_SLOT_COUNT ? comboCount : COMBO_SLOT_LAST;
-    uwamonoProjectToScreen(position, &screen);
+    boardProjectToScreen(position, &screen);
     comboRecord = comboSlot + RECORD_COMBO_COUNT_BASE;
     placedRecordSetup(comboRecord, comboSlot + GLYPH_KIND_DIGIT_ZERO_SET0, screen.x, screen.y, 4.0f, 0, comboSlot * 15 + 60);
     placedRecordSetTarget(comboRecord, 480, comboSlot * COMBO_LINE_SPACING, 8.0f, 8.0f);
     placedRecordSetAlpha(comboRecord, 128.0f, 8.0f);
     placedRecordSetScale(comboRecord, 1.0f, 8.0f);
     if (showScore != 0) {
-        bonusText[1] = bonusScores[comboSlot] / 10 + '0';
-        bonusText[2] = bonusScores[comboSlot] % 10 + '0';
+        bonusText[1] = stockBonuses[comboSlot] / 10 + '0';
+        bonusText[2] = stockBonuses[comboSlot] % 10 + '0';
         recordTextShow(bonusText, RECORD_COMBO_BONUS_TEXT, 32, 56, 12, 1.0f, 1, 90);
     }
 }
@@ -417,8 +413,9 @@ void hudShowComboMessage(void)
     gScreenModeControlStorage.comboCount = 0;
 }
 
-/* Shows the counter line "remainingCharacters>progressCount/quota" as text from record 107 and the timer line from
-   record 117, then moves the records 110, 111 and 112..116 to their places. */
+/* Shows the counter line "characterStock>progressCount/quota" as text from record 107 and the timer line from
+   record 117, then moves the records 110, 111 and 112..116 to their places. The progress digits of the initial string
+   are written twice, the second pair over the tens and ones positions of the first (invisible: the progress is 0). */
 void hudDrawCounters(void)
 {
     char counterText[] = "00>0000/00";
@@ -426,8 +423,8 @@ void hudDrawCounters(void)
     s32 i;
     s32 x = 152;
 
-    counterText[0] = gScreenModeControlStorage.remainingCharacters / 10 + '0';
-    counterText[1] = gScreenModeControlStorage.remainingCharacters % 10 + '0';
+    counterText[0] = gScreenModeControlStorage.characterStock / 10 + '0';
+    counterText[1] = gScreenModeControlStorage.characterStock % 10 + '0';
     counterText[3] = gScreenModeControlStorage.progressCount / 10 + '0';
     counterText[4] = gScreenModeControlStorage.progressCount % 10 + '0';
     counterText[5] = gScreenModeControlStorage.progressCount / 10 + '0';
@@ -440,7 +437,7 @@ void hudDrawCounters(void)
     timerText[6] = '0';
     timerText[8] = '0';
     timerText[9] = '0';
-    recordTextShow(counterText, RECORD_REMAINING_TENS, 28, 28, 31, 1.0f, 0, -1);
+    recordTextShow(counterText, RECORD_STOCK_TENS, 28, 28, 31, 1.0f, 0, -1);
     recordTextShow(timerText, RECORD_TIMER_TEXT, 316, 30, 13, 1.0f, 1, -1);
     gPlacedRecordTable[RECORD_TIMER_TEXT].targetX += 4.0f;
     placedRecordSetScale(RECORD_PROGRESS_THOUSANDS, 0.5f, 4.0f);
@@ -452,27 +449,27 @@ void hudDrawCounters(void)
     }
 }
 
-/* Adds change to the displayed count (0..99, records 107 and 108): the digits flash red when it falls and green
+/* Adds change to the character stock shown at the left of the counter line (0..99, records 107 and 108): the digits flash red when it falls and green
    when it rises, then approach grey (128). */
-void hudChangeRemainingCount(s16 change)
+void hudChangeCharacterStock(s16 change)
 {
     if (change == 0) {
         return;
     }
-    gScreenModeControlStorage.remainingCharacters = intMaxCapped(gScreenModeControlStorage.remainingCharacters + change, 0, REMAINING_MAX);
+    gScreenModeControlStorage.characterStock = intMaxCapped(gScreenModeControlStorage.characterStock + change, 0, CHARACTER_STOCK_MAX);
     if (change < 0) {
-        placedRecordSetColor(RECORD_REMAINING_TENS, 192.0f, 32.0f, 32.0f, 128.0f, 0.0f);
-        placedRecordSetColor(RECORD_REMAINING_ONES, 192.0f, 32.0f, 32.0f, 128.0f, 0.0f);
-        placedRecordSetColor(RECORD_REMAINING_TENS, 128.0f, 128.0f, 128.0f, 128.0f, 4.0f);
-        placedRecordSetColor(RECORD_REMAINING_ONES, 128.0f, 128.0f, 128.0f, 128.0f, 4.0f);
+        placedRecordSetColor(RECORD_STOCK_TENS, 192.0f, 32.0f, 32.0f, 128.0f, 0.0f);
+        placedRecordSetColor(RECORD_STOCK_ONES, 192.0f, 32.0f, 32.0f, 128.0f, 0.0f);
+        placedRecordSetColor(RECORD_STOCK_TENS, 128.0f, 128.0f, 128.0f, 128.0f, 4.0f);
+        placedRecordSetColor(RECORD_STOCK_ONES, 128.0f, 128.0f, 128.0f, 128.0f, 4.0f);
     } else {
-        placedRecordSetColor(RECORD_REMAINING_TENS, 32.0f, 192.0f, 32.0f, 128.0f, 0.0f);
-        placedRecordSetColor(RECORD_REMAINING_ONES, 32.0f, 192.0f, 32.0f, 128.0f, 0.0f);
-        placedRecordSetColor(RECORD_REMAINING_TENS, 128.0f, 128.0f, 128.0f, 128.0f, 4.0f);
-        placedRecordSetColor(RECORD_REMAINING_ONES, 128.0f, 128.0f, 128.0f, 128.0f, 4.0f);
+        placedRecordSetColor(RECORD_STOCK_TENS, 32.0f, 192.0f, 32.0f, 128.0f, 0.0f);
+        placedRecordSetColor(RECORD_STOCK_ONES, 32.0f, 192.0f, 32.0f, 128.0f, 0.0f);
+        placedRecordSetColor(RECORD_STOCK_TENS, 128.0f, 128.0f, 128.0f, 128.0f, 4.0f);
+        placedRecordSetColor(RECORD_STOCK_ONES, 128.0f, 128.0f, 128.0f, 128.0f, 4.0f);
     }
-    gPlacedRecordTable[RECORD_REMAINING_TENS].kind = gScreenModeControlStorage.remainingCharacters / 10 + GLYPH_KIND_DIGIT_ZERO_SET0;
-    gPlacedRecordTable[RECORD_REMAINING_ONES].kind = gScreenModeControlStorage.remainingCharacters % 10 + GLYPH_KIND_DIGIT_ZERO_SET0;
+    gPlacedRecordTable[RECORD_STOCK_TENS].kind = gScreenModeControlStorage.characterStock / 10 + GLYPH_KIND_DIGIT_ZERO_SET0;
+    gPlacedRecordTable[RECORD_STOCK_ONES].kind = gScreenModeControlStorage.characterStock % 10 + GLYPH_KIND_DIGIT_ZERO_SET0;
 }
 
 /* Adds change to progressCount (capped at 9999) on screen modes 9 and 21 only. The four digit records 110..113
@@ -550,27 +547,27 @@ void scoreAdd(s16 player, s16 points)
     }
 }
 
-extern f32 gBackgroundGridVelocities[BACKGROUND_GRID_SIZE][BACKGROUND_GRID_SIZE];
-extern s16 gBackgroundGridCurrent;
-extern f32 gBackgroundGridHeights[2][BACKGROUND_GRID_SIZE][BACKGROUND_GRID_SIZE];
-extern s16 gBackgroundGridDelays[BACKGROUND_GRID_SIZE][BACKGROUND_GRID_SIZE];
+extern f32 gBackgroundNetVelocities[BACKGROUND_GRID_SIZE][BACKGROUND_GRID_SIZE];
+extern s16 gBackgroundNetCurrent;
+extern f32 gBackgroundNetHeights[2][BACKGROUND_GRID_SIZE][BACKGROUND_GRID_SIZE];
+extern s16 gBackgroundNetDelays[BACKGROUND_GRID_SIZE][BACKGROUND_GRID_SIZE];
 
 /* Resets the background grid: both height planes 1.5, zero velocities, and a random start delay of 1..59 frames per
-   cell (backgroundGridDraw skips a line until backgroundFrame reaches the delay of its cell). */
-void backgroundGridReset(void)
+   cell (backgroundNetDraw skips a line until backgroundFrame reaches the delay of its cell). */
+void backgroundNetReset(void)
 {
     s32 row;
     s32 column;
 
     gScreenModeControlStorage.backgroundEnabled = 1;
     gScreenModeControlStorage.backgroundFrame = 0;
-    gBackgroundGridCurrent = 0;
+    gBackgroundNetCurrent = 0;
     for (row = 0; row < BACKGROUND_GRID_SIZE; row++) {
         for (column = 0; column < BACKGROUND_GRID_SIZE; column++) {
-            gBackgroundGridHeights[0][row][column] = 1.5f;
-            gBackgroundGridHeights[1][row][column] = 1.5f;
-            gBackgroundGridVelocities[row][column] = 0;
-            gBackgroundGridDelays[row][column] = Get_Rnd(1, BACKGROUND_DELAY_MAX);
+            gBackgroundNetHeights[0][row][column] = 1.5f;
+            gBackgroundNetHeights[1][row][column] = 1.5f;
+            gBackgroundNetVelocities[row][column] = 0;
+            gBackgroundNetDelays[row][column] = Get_Rnd(1, BACKGROUND_DELAY_MAX);
         }
     }
 }
@@ -580,12 +577,12 @@ extern f32 gBackgroundWaveInertia;
 
 /* One step of the wave on the 20x20 interior cells: each velocity is pulled by the height differences to its
    neighbours (diagonals at 1/sqrt 2) and damped, and the height moves by it into the other plane. */
-void backgroundGridUpdate(void)
+void backgroundNetUpdate(void)
 {
     s16 row;
     s16 column;
-    s16 nextPlane = 1 - gBackgroundGridCurrent;
-    s16 currentPlane = gBackgroundGridCurrent;
+    s16 nextPlane = 1 - gBackgroundNetCurrent;
+    s16 currentPlane = gBackgroundNetCurrent;
 
     for (row = 1; row < BACKGROUND_GRID_LAST; row++) {
         for (column = 1; column < BACKGROUND_GRID_LAST; column++) {
@@ -593,28 +590,28 @@ void backgroundGridUpdate(void)
             f32 diagonalPull = 0.0f;
             f32 neighbourWeight = 6.8284273f;
 
-            diagonalPull += gBackgroundGridHeights[currentPlane][row + 1][column + 1] - gBackgroundGridHeights[currentPlane][row][column];
-            diagonalPull += gBackgroundGridHeights[currentPlane][row - 1][column + 1] - gBackgroundGridHeights[currentPlane][row][column];
-            diagonalPull += gBackgroundGridHeights[currentPlane][row + 1][column - 1] - gBackgroundGridHeights[currentPlane][row][column];
-            diagonalPull += gBackgroundGridHeights[currentPlane][row - 1][column - 1] - gBackgroundGridHeights[currentPlane][row][column];
+            diagonalPull += gBackgroundNetHeights[currentPlane][row + 1][column + 1] - gBackgroundNetHeights[currentPlane][row][column];
+            diagonalPull += gBackgroundNetHeights[currentPlane][row - 1][column + 1] - gBackgroundNetHeights[currentPlane][row][column];
+            diagonalPull += gBackgroundNetHeights[currentPlane][row + 1][column - 1] - gBackgroundNetHeights[currentPlane][row][column];
+            diagonalPull += gBackgroundNetHeights[currentPlane][row - 1][column - 1] - gBackgroundNetHeights[currentPlane][row][column];
             neighbourPull += diagonalPull * 0.70710677f;
-            neighbourPull += gBackgroundGridHeights[currentPlane][row + 1][column] - gBackgroundGridHeights[currentPlane][row][column];
-            neighbourPull += gBackgroundGridHeights[currentPlane][row - 1][column] - gBackgroundGridHeights[currentPlane][row][column];
-            neighbourPull += gBackgroundGridHeights[currentPlane][row][column + 1] - gBackgroundGridHeights[currentPlane][row][column];
-            neighbourPull += gBackgroundGridHeights[currentPlane][row][column - 1] - gBackgroundGridHeights[currentPlane][row][column];
+            neighbourPull += gBackgroundNetHeights[currentPlane][row + 1][column] - gBackgroundNetHeights[currentPlane][row][column];
+            neighbourPull += gBackgroundNetHeights[currentPlane][row - 1][column] - gBackgroundNetHeights[currentPlane][row][column];
+            neighbourPull += gBackgroundNetHeights[currentPlane][row][column + 1] - gBackgroundNetHeights[currentPlane][row][column];
+            neighbourPull += gBackgroundNetHeights[currentPlane][row][column - 1] - gBackgroundNetHeights[currentPlane][row][column];
             neighbourWeight *= gBackgroundWaveInertia;
-            gBackgroundGridVelocities[row][column] += neighbourPull / neighbourWeight;
-            gBackgroundGridVelocities[row][column] *= gBackgroundWaveDamping;
-            gBackgroundGridHeights[nextPlane][row][column] = gBackgroundGridHeights[currentPlane][row][column] + gBackgroundGridVelocities[row][column];
+            gBackgroundNetVelocities[row][column] += neighbourPull / neighbourWeight;
+            gBackgroundNetVelocities[row][column] *= gBackgroundWaveDamping;
+            gBackgroundNetHeights[nextPlane][row][column] = gBackgroundNetHeights[currentPlane][row][column] + gBackgroundNetVelocities[row][column];
         }
     }
-    gBackgroundGridCurrent = 1 - gBackgroundGridCurrent;
+    gBackgroundNetCurrent = 1 - gBackgroundNetCurrent;
 }
 
-extern f32 gBackgroundGridImpulseKernel[BACKGROUND_IMPULSE_KERNEL_SIZE][BACKGROUND_IMPULSE_KERNEL_SIZE];
+extern f32 gBackgroundNetImpulseKernel[BACKGROUND_IMPULSE_KERNEL_SIZE][BACKGROUND_IMPULSE_KERNEL_SIZE];
 
-/* Pushes the 5x5 cells around (row, column) by strength times the kernel gBackgroundGridImpulseKernel, inside the 22x22 grid. */
-void backgroundGridImpulse(s16 row, s16 column, f32 strength)
+/* Pushes the 5x5 cells around (row, column) by strength times the kernel gBackgroundNetImpulseKernel, inside the 22x22 grid. */
+void backgroundNetImpulse(s16 row, s16 column, f32 strength)
 {
     s16 i;
     s16 j;
@@ -622,7 +619,7 @@ void backgroundGridImpulse(s16 row, s16 column, f32 strength)
     for (i = row - BACKGROUND_IMPULSE_RADIUS; i <= row + BACKGROUND_IMPULSE_RADIUS; i++) {
         for (j = column - BACKGROUND_IMPULSE_RADIUS; j <= column + BACKGROUND_IMPULSE_RADIUS; j++) {
             if (i >= 0 && i < BACKGROUND_GRID_SIZE && j >= 0 && j < BACKGROUND_GRID_SIZE) {
-                gBackgroundGridVelocities[i][j] += strength * gBackgroundGridImpulseKernel[i - row + BACKGROUND_IMPULSE_RADIUS][j - column + BACKGROUND_IMPULSE_RADIUS];
+                gBackgroundNetVelocities[i][j] += strength * gBackgroundNetImpulseKernel[i - row + BACKGROUND_IMPULSE_RADIUS][j - column + BACKGROUND_IMPULSE_RADIUS];
             }
         }
     }
@@ -630,7 +627,7 @@ void backgroundGridImpulse(s16 row, s16 column, f32 strength)
 
 /* Draws the lines of the background grid: from each cell to the next row and to the next column, each once the delay
    of that neighbour has passed backgroundFrame. */
-void backgroundGridDraw(void)
+void backgroundNetDraw(void)
 {
     Vector4 lineStart;
     Vector4 lineEnd;
@@ -638,28 +635,28 @@ void backgroundGridDraw(void)
     s32 row;
     s32 column;
 
-    color.red = gBackgroundGridColor[0];
-    color.green = gBackgroundGridColor[1];
-    color.blue = gBackgroundGridColor[2];
-    color.alpha = gBackgroundGridColor[3];
+    color.red = gBackgroundNetColor[0];
+    color.green = gBackgroundNetColor[1];
+    color.blue = gBackgroundNetColor[2];
+    color.alpha = gBackgroundNetColor[3];
     for (row = 0; row < BACKGROUND_GRID_SIZE; row++) {
         for (column = 0; column < BACKGROUND_GRID_SIZE; column++) {
-            if (row != BACKGROUND_GRID_LAST && gScreenModeControlStorage.backgroundFrame >= gBackgroundGridDelays[row + 1][column]) {
+            if (row != BACKGROUND_GRID_LAST && gScreenModeControlStorage.backgroundFrame >= gBackgroundNetDelays[row + 1][column]) {
                 lineStart.x = gScreenModeControlStorage.boardOrigin.vector.x + row - 1.0f;
                 lineEnd.z = gScreenModeControlStorage.boardOrigin.vector.z + column - 1.0f;
                 lineStart.z = gScreenModeControlStorage.boardOrigin.vector.z + column - 1.0f;
                 lineEnd.x = gScreenModeControlStorage.boardOrigin.vector.x + row - 1.0f + 1.0f;
-                lineStart.y = gBackgroundGridHeights[gBackgroundGridCurrent][row][column];
-                lineEnd.y = gBackgroundGridHeights[gBackgroundGridCurrent][row + 1][column];
+                lineStart.y = gBackgroundNetHeights[gBackgroundNetCurrent][row][column];
+                lineEnd.y = gBackgroundNetHeights[gBackgroundNetCurrent][row + 1][column];
                 worldLineDraw(&lineStart, &lineEnd, &color);
             }
-            if (column != BACKGROUND_GRID_LAST && gScreenModeControlStorage.backgroundFrame >= gBackgroundGridDelays[row][column + 1]) {
+            if (column != BACKGROUND_GRID_LAST && gScreenModeControlStorage.backgroundFrame >= gBackgroundNetDelays[row][column + 1]) {
                 lineEnd.x = gScreenModeControlStorage.boardOrigin.vector.x + row - 1.0f;
                 lineStart.x = gScreenModeControlStorage.boardOrigin.vector.x + row - 1.0f;
                 lineStart.z = gScreenModeControlStorage.boardOrigin.vector.z + column - 1.0f;
                 lineEnd.z = lineStart.z + 1.0f;
-                lineStart.y = gBackgroundGridHeights[gBackgroundGridCurrent][row][column];
-                lineEnd.y = gBackgroundGridHeights[gBackgroundGridCurrent][row][column + 1];
+                lineStart.y = gBackgroundNetHeights[gBackgroundNetCurrent][row][column];
+                lineEnd.y = gBackgroundNetHeights[gBackgroundNetCurrent][row][column + 1];
                 worldLineDraw(&lineStart, &lineEnd, &color);
             }
         }
@@ -740,41 +737,41 @@ void worldLineDrawGradient(Vector4 *lineStart, Vector4 *lineEnd, LineColor *star
     xglDirectQueueDefer(0, 4);
 }
 
-/* Zeroes the two vectors at gBackgroundGridColor and gBackgroundGridColorTarget (backgroundColorTargetSet sets the second), with w = 128. */
-void backgroundColorReset(void)
+/* Zeroes the two vectors at gBackgroundNetColor and gBackgroundNetColorTarget (backgroundNetColorTargetSet sets the second), with w = 128. */
+void backgroundNetColorReset(void)
 {
-    gBackgroundGridColor[0] = 0.0f;
-    gBackgroundGridColor[1] = 0.0f;
-    gBackgroundGridColor[2] = 0.0f;
-    gBackgroundGridColorTarget[0] = 0.0f;
-    gBackgroundGridColorTarget[1] = 0.0f;
-    gBackgroundGridColorTarget[2] = 0.0f;
-    gBackgroundGridColor[3] = 128.0f;
-    gBackgroundGridColorTarget[3] = 128.0f;
+    gBackgroundNetColor[0] = 0.0f;
+    gBackgroundNetColor[1] = 0.0f;
+    gBackgroundNetColor[2] = 0.0f;
+    gBackgroundNetColorTarget[0] = 0.0f;
+    gBackgroundNetColorTarget[1] = 0.0f;
+    gBackgroundNetColorTarget[2] = 0.0f;
+    gBackgroundNetColor[3] = 128.0f;
+    gBackgroundNetColorTarget[3] = 128.0f;
 }
 
-/* Sets the target red, green and blue of the background grid colour (gBackgroundGridColorTarget). */
-void backgroundColorTargetSet(f32 x, f32 y, f32 z)
+/* Sets the target red, green and blue of the background grid colour (gBackgroundNetColorTarget). */
+void backgroundNetColorTargetSet(f32 x, f32 y, f32 z)
 {
-    gBackgroundGridColorTarget[0] = x;
-    gBackgroundGridColorTarget[1] = y;
-    gBackgroundGridColorTarget[2] = z;
+    gBackgroundNetColorTarget[0] = x;
+    gBackgroundNetColorTarget[1] = y;
+    gBackgroundNetColorTarget[2] = z;
 }
 
 extern s16 gBackgroundColorPresets[][3];
 
-/* Sets the target colour (gBackgroundGridColorTarget, see backgroundColorTargetSet) from entry `index` of the preset table gBackgroundColorPresets. */
-void backgroundColorPresetSet(s16 presetIndex)
+/* Sets the target colour (gBackgroundNetColorTarget, see backgroundNetColorTargetSet) from entry `presetIndex` of the preset table gBackgroundColorPresets. */
+void backgroundNetColorPresetSet(s16 presetIndex)
 {
-    gBackgroundGridColorTarget[0] = gBackgroundColorPresets[presetIndex][0];
-    gBackgroundGridColorTarget[1] = gBackgroundColorPresets[presetIndex][1];
-    gBackgroundGridColorTarget[2] = gBackgroundColorPresets[presetIndex][2];
+    gBackgroundNetColorTarget[0] = gBackgroundColorPresets[presetIndex][0];
+    gBackgroundNetColorTarget[1] = gBackgroundColorPresets[presetIndex][1];
+    gBackgroundNetColorTarget[2] = gBackgroundColorPresets[presetIndex][2];
 }
 
 /* .data: the background grid and its wave constants, in address order. */
 f32 gBackgroundWaveDamping = 0.959999979f;
 f32 gBackgroundWaveInertia = 4.0f;
-f32 gBackgroundGridImpulseKernel[5][5] = {
+f32 gBackgroundNetImpulseKernel[5][5] = {
     {0.0799999982f, 0.109999999f, 0.25f, 0.109999999f, 0.0799999982f},
     {0.109999999f, 0.349999994f, 0.5f, 0.349999994f, 0.109999999f},
     {0.25f, 0.5f, 1.0f, 0.5f, 0.25f},
@@ -782,9 +779,9 @@ f32 gBackgroundGridImpulseKernel[5][5] = {
     {0.0799999982f, 0.109999999f, 0.25f, 0.109999999f, 0.0799999982f},
 };
 s32 gScratchpadSendValue[6] = { 0, 0, 0, 0, 128, 0 };
-f32 gBackgroundGridColor[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-f32 gBackgroundGridColorTarget[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-f32 gBackgroundGridHeights[2][BACKGROUND_GRID_SIZE][BACKGROUND_GRID_SIZE] = { 0 };
-f32 gBackgroundGridVelocities[BACKGROUND_GRID_SIZE][BACKGROUND_GRID_SIZE] = { 0 };
-s16 gBackgroundGridDelays[BACKGROUND_GRID_SIZE][BACKGROUND_GRID_SIZE] = { 0 };
-s16 gBackgroundGridCurrent = 0;
+f32 gBackgroundNetColor[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+f32 gBackgroundNetColorTarget[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+f32 gBackgroundNetHeights[2][BACKGROUND_GRID_SIZE][BACKGROUND_GRID_SIZE] = { 0 };
+f32 gBackgroundNetVelocities[BACKGROUND_GRID_SIZE][BACKGROUND_GRID_SIZE] = { 0 };
+s16 gBackgroundNetDelays[BACKGROUND_GRID_SIZE][BACKGROUND_GRID_SIZE] = { 0 };
+s16 gBackgroundNetCurrent = 0;

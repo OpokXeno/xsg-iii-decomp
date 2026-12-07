@@ -4,7 +4,7 @@
 
 #include "ov02/robo.h"
 #include "shared.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 
 s32 unitPoolBonusGet(BattleUnit *unit, s32 kind, s32 subKind, s32 *out);
 s32 poolItemMatch(BattleUnit *unit, s32 index, s32 kind, s32 mask, s32 *out);

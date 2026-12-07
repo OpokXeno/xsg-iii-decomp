@@ -6,7 +6,8 @@
 
 #include "main/xgl_2.h"
 
-void _CurSetValue(int value);
+/* Stores the black fog flag of the model draw flags (not a matrix function). */
+void pxySetBlackFogFlag(int value);
 void _CurMatrixSet(Matrix4 *matrix);
 void _CurSetViewScaleTrans(Vector4 *scale, Vector4 *translation);
 int _CurRotTransPersClipScreen(ScreenVector4 *screenOut, const Vector4 *point);

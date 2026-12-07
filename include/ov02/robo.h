@@ -8,7 +8,7 @@
 #include "shared.h"
 #include "main/xenoActor.h"
 #include "main/battle_stats.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 #include "ov02/kmisc.h"
 #include "ov02/movescript.h"
 
@@ -42,7 +42,7 @@ typedef struct BattleActor {
     Vector4 targetRotation;             /* +0x10 */
     Vector4 position;                   /* +0x20 */
     Vector4 targetPosition;             /* +0x30 */
-    Vector4 homePosition;               /* +0x40: battleActorTryStart moves the actor back to it */
+    Vector4 homePosition;               /* +0x40: battleActorCountdownCheck (the countdown check) moves the actor back to it */
     /* +0x50: the union is a codegen device: with a plain Vector4 member, battleActorApplyPendingHalfTurn (ov02/robo)
        differs by 9 words (14 words instead of 16). */
     union {
@@ -57,10 +57,10 @@ typedef struct BattleActor {
     int battleKey;                     /* +0xAC: the actor key */
     int entryKey;                       /* +0xB0: the key of the actor's table entry (battleActorInit) */
     int secondRecordKey;                /* +0xB4: the entry's secondRecordKey */
-    const char *messageParam;           /* +0xB8: printed with the actor's log and assert messages */
+    const char *name;           /* +0xB8: the unit name, printed with the actor's log and assert messages */
     int actorFlags;                     /* +0xBC */
-    float ratio;                        /* +0xC0 */
-    float ratioShadow;                  /* +0xC4: written together with ratio */
+    float alpha;                        /* +0xC0: the current opacity (alpha) */
+    float targetAlpha;                  /* +0xC4: the target opacity; written together with ratio */
     /* +0xC8: BATTLE_MOTION_END_*, what battleActorHandleMotionEnd does at the motion's end */
     int endAction;
     /* +0xCC: battleActorHandleMotionEnd takes the motion as done this many frames early */
@@ -69,10 +69,10 @@ typedef struct BattleActor {
     int motionEnded;
     int chainMotion;                    /* +0xD4: the motion BATTLE_MOTION_END_CHAIN changes to */
     int actorState;                     /* +0xD8 */
-    int active;                         /* +0xDC: set and cleared by roboParamSetActive */
-    int gauge;                          /* +0xE0: 0..100 (roboParamAddGauge); set to 1 by battleActorBeginEntry */
-    int unitIndex;                      /* +0xE4: slot handed to roboBattleUnitGet; also written by battleActorStoreAndRefresh */
-    int updateFrameCount;               /* +0xE8 */
+    int isLeader;                         /* +0xDC: the leader flag, set and cleared by roboParamSetActive */
+    int delay;                          /* +0xE0: the delay of the last turn, 0..100 (roboParamAddDelay); set to 1 by battleActorBeginEntry */
+    int targetSlot;                      /* +0xE4: the slot of the current target, handed to roboBattleUnitGet; also written by battleActorStoreAndRefresh */
+    int turnCount;               /* +0xE8: the turn counter (1 at init, +1 per battleActorEndAction action end) */
     /* +0xEC: battleActorInit sets 15.0; roboAttackSeqStartAttackerScript subtracts it from the move distance */
     float distanceMargin;
     MoveScriptPlayer moveScript;        /* +0xF0 */
@@ -84,7 +84,7 @@ typedef struct BattleActor {
     unsigned char unk_22C[0x04];
     int unk_230[4];                     /* +0x230: roboRecordApplyActors clears all four */
     int unk_240;                        /* +0x240: cleared by battleActorResetForTurn */
-    int modeWaitCount;                  /* +0x244: frames left of the running mode (battleActorUpdate) */
+    int modeWaitCount;                  /* +0x244: frames left of the running mode (battleActorEndAction) */
     int modeSefHandle;                  /* +0x248 */
     int modeActive;                     /* +0x24C */
     int sequencePhase;                  /* +0x250: the dead sequence: 0 idle, 1..3 running, 3 done */
@@ -104,8 +104,8 @@ typedef struct BattleActor {
     int commandArgA;                    /* +0x2D4 */
     int commandArgB;                    /* +0x2D8 */
     void *extMotion;                    /* +0x2DC ("pRobo->pExtMotion"): stored to rsrc[5] of the motion actor (XAct_Rsrc_5) */
-    /* +0x2E0: the payload section battleActorFinishEntry hands to battleResultActivate */
-    void *resultData;
+    /* +0x2E0: the special-move effect resource (pExtEffect) battleActorFinishEntry hands to roboExtEffectLoad */
+    void *extEffect;
     unsigned char unk_2E4[0x2F0 - 0x2E4];
 } BattleActor;
 
@@ -118,7 +118,7 @@ void battleActorHide(BattleActor *actor);
 void battleActorApplyModeFlags(BattleActor *actor, int actionFlags);
 void battleActorApplyPendingHalfTurn(BattleActor *actor);
 void battleActorRequestSlotState(BattleActor *actor);
-void battleActorSetDispatchMode(BattleActor *actor, int mode);
+void battleActorFaceHome(BattleActor *actor, int mode);
 void battleActorReset(BattleActor *actor);
 /* Starts sound `number` of the actor's unit. */
 void battleActorSoundStart(BattleActor *actor, int number);
@@ -143,7 +143,7 @@ void battleActorSpawnStatusEffects(BattleActor *actor);
 #define ROBO_DEADSEQ_PHASE_RUNNING 2
 #define ROBO_DEADSEQ_PHASE_DONE 3
 
-/* BattleActor.gauge runs from 0 to ROBO_GAUGE_MAX (roboParamAddGauge). */
-#define ROBO_GAUGE_MAX 0x64
+/* BattleActor.gauge (the delay of the last turn) runs from 0 to ROBO_DELAY_MAX (roboParamAddDelay). */
+#define ROBO_DELAY_MAX 0x64
 
 #endif /* INCLUDE_OV02_ROBO_H */

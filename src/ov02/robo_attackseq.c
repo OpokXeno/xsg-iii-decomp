@@ -31,13 +31,13 @@ void roboAttackSeqClear(void) {
 }
 
 void battleActorAdvanceMoveScript(BattleActor *);
-s32 roboActorIsSettled(BattleActor *);
-void robotEntryUpdateStep(s32);
+s32 roboActorIsManual(BattleActor *);
+void battleCaptionBoxShow(s32);
 
-/* One update of the attack sequence: moves every battle actor by its move script, runs the handler callback while
- * the sequence is in the callback phase, steps the robot entries and advances every actor again. */
+/* One update of the attack sequence: moves every battle actor by its move script, runs the state callback while the
+ * sequence is in the callback phase, steps the E.S. caption box and advances every actor again. */
 void roboAttackSeqUpdate(void) {
-    BattleActor *targetActor;
+    BattleActor *leadAttacker;
     s32 scriptSlot;
     s32 advanceSlot;
     s32 entryStepFlag;
@@ -58,12 +58,12 @@ void roboAttackSeqUpdate(void) {
             assertFailed("pAS->StateFunc", "robo_attackseq.euc.c", 0x2B);
         }
         attackSeq->handler.callback();
-        targetActor = attackSeq->targetActor;
-        if ((battleActorHasUnitHandle(targetActor) != 0) && (roboCurrentIsPlayer(targetActor) != 0)) {
-            entryStepFlag = roboActorIsSettled(targetActor) == 0;
+        leadAttacker = attackSeq->leadAttacker;
+        if ((battleActorHasUnitHandle(leadAttacker) != 0) && (roboCurrentIsPlayer(leadAttacker) != 0)) {
+            entryStepFlag = roboActorIsManual(leadAttacker) == 0;
         }
     }
-    robotEntryUpdateStep(entryStepFlag);
+    battleCaptionBoxShow(entryStepFlag);
     advanceSlot = 0;
     do {
         advanceActor = roboBattleUnitGet(advanceSlot, "robo_attackseq.euc.c", 0x3F);
@@ -72,7 +72,7 @@ void roboAttackSeqUpdate(void) {
     } while (advanceSlot < ROBO_BATTLE_UNIT_COUNT);
 }
 
-void scKeyRangeReset(s32 key);
+void scWaterCrossingReset(s32 key);
 
 /* Resets the key ranges of every battle unit when a reset is requested, then clears the request. */
 void roboAttackSeqResetKeyRanges(void)
@@ -87,7 +87,7 @@ void roboAttackSeqResetKeyRanges(void)
             slotActor = roboBattleUnitGet(index, "robo_attackseq.euc.c", 0x4B);
             if (battleActorHasUnitHandle(slotActor) != 0) {
                 /* Null-guarded: slotActor->battleUnit->motionActor alone differs by 13 words. */
-                scKeyRangeReset((s32) (slotActor->battleUnit != 0 ? slotActor->battleUnit->motionActor : 0));
+                scWaterCrossingReset((s32) (slotActor->battleUnit != 0 ? slotActor->battleUnit->motionActor : 0));
             }
         }
         attackSeq->keyRangeResetRequested = 0;
@@ -138,12 +138,12 @@ void roboAttackSeqEnd(void) {
 
 s32 roboBattleFlowSetState(s32 kind, const char *file, s32 line);
 
-/* Sets the phase after a queued command: 3 when the queue is exhausted or flag is set, else 2. */
-void roboAttackSeqSetState(BattleActor *targetActor, s32 flag) {
+/* Sets the phase after a queued command of the lead attacker: 3 when the queue is exhausted or flag is set, else 2. */
+void roboAttackSeqSetState(BattleActor *leadAttacker, s32 flag) {
     RoboAttackSeq *attackSeq;
 
     attackSeq = roboAttackSeqGetState();
-    if ((queueIsExhausted(targetActor) != 0) || (flag != 0)) {
+    if ((queueIsExhausted(leadAttacker) != 0) || (flag != 0)) {
         attackSeq->attackPhase = 3;
         roboBattleFlowSetState(8, "robo_attackseq.euc.c", 0x9F);
         return;

@@ -2,8 +2,8 @@
 #include "shared.h"
 #include "main/Packet.h"
 #include "main/TiWatSim.h"
-#include "main/tu007.h"
-#include "main/tu045.h"
+#include "main/xgl_pad.h"
+#include "main/nml_model_set.h"
 #include "main/xgl_2.h"
 #include "main/xgl_render.h"
 /* Address at a byte offset read from a header (the offset is data, not a field): base + off bytes. */
@@ -45,7 +45,7 @@ void tiWaterObjectUpdate(struct PxyModelHeader *pxyModelPack, int stepMode);
 #define GS_REGION_CLAMP 2
 
 struct XglPacket;
-void nmlModelUseSubWindow(unsigned int index, int enabled);
+void gifStateSetModeParam(unsigned int index, int enabled);
 void gifStateAddReg(int gifAddress, u64 gifData);
 void gifStateSetDecrease(f32 decrease);
 void gifStateSetCenter(int centerX, int centerY);
@@ -74,13 +74,13 @@ extern TiWaterSub *tiWaterSubList[];
 extern const char *tiWaterDebugLabels[];
 extern float *tiWaterDebugValues[];
 extern float tiWaterDebugSteps[];
-extern float tiWaterCx;
-extern float tiWaterCy;
-extern float tiWaterAlphaType;
-extern float tiWaterAlpha;
-extern float tiWaterFbp;
-extern float tiWaterBlur;
-extern float tiWaterDecrease;
+extern float gWaterTestEffectCx;
+extern float gWaterTestEffectCy;
+extern float gWaterTestEffectAlphaType;
+extern float gWaterTestEffectAlpha;
+extern float gWaterTestEffectFbp;
+extern float gWaterTestEffectBlur;
+extern float gWaterTestEffectDecrease;
 extern float tiWaterIntVals[4];
 extern XglRenderState sRender;
 
@@ -200,15 +200,15 @@ void tiWaterDebugUpdate(void)
         }
     }
     tiWaterDebugDrawParams();
-    gifStateSetCenter(tiWaterCx, tiWaterCy);
-    gifStateSetEffectAlpha(tiWaterAlphaType, tiWaterAlpha);
-    gifStateSetDecrease(tiWaterDecrease);
-    gifStateSetFbp(tiWaterFbp);
-    gifStateSetBlur(tiWaterBlur);
-    nmlModelUseSubWindow(0, tiWaterIntVals[0]);
-    nmlModelUseSubWindow(1, tiWaterIntVals[1]);
-    nmlModelUseSubWindow(2, tiWaterIntVals[2]);
-    nmlModelUseSubWindow(3, tiWaterIntVals[3]);
+    gifStateSetCenter(gWaterTestEffectCx, gWaterTestEffectCy);
+    gifStateSetEffectAlpha(gWaterTestEffectAlphaType, gWaterTestEffectAlpha);
+    gifStateSetDecrease(gWaterTestEffectDecrease);
+    gifStateSetFbp(gWaterTestEffectFbp);
+    gifStateSetBlur(gWaterTestEffectBlur);
+    gifStateSetModeParam(0, tiWaterIntVals[0]);
+    gifStateSetModeParam(1, tiWaterIntVals[1]);
+    gifStateSetModeParam(2, tiWaterIntVals[2]);
+    gifStateSetModeParam(3, tiWaterIntVals[3]);
 }
 
 /* Registers a water table in tiWaterSubList and sets each of its items up once: the block and the height
@@ -259,19 +259,20 @@ typedef struct TiWaterTemplateHalves {
 } TiWaterTemplateHalves;
 
 typedef struct TiWaterStateTemplate {
-    unsigned char unmodeled_00[0x60];
-    u64 frame1;
-    unsigned char unmodeled_68[0x8];
+    unsigned char unk_00[0x60];
+    u64 frame_1;
+    unsigned char unk_68[0x8];
     u64 tex0_1;
-    unsigned char unmodeled_78[0x28];
+    unsigned char unk_78[0x28];
     TiWaterTemplateHalves coordA;
-    unsigned char unmodeled_a8[0x18];
+    unsigned char unk_a8[0x18];
     TiWaterTemplateHalves coordB;
-    unsigned char unmodeled_c8[0x38];
+    unsigned char unk_c8[0x38];
 } TiWaterStateTemplate;
 
 extern TiWaterStateTemplate tiWaterStateTemplate;
 
+/* Window edge in GS 12.4 coordinates: the centre minus half the span, times 16, less 8. */
 static inline unsigned int tiWaterCoordinate(float centre, float span) {
     return (unsigned int) ((centre - span * 0.5f) * 16.0f - 8.0f);
 }
@@ -285,23 +286,23 @@ void tiWaterSendStateTemplate(void) {
     XglPacket *packet = xglPacketGetCurrent();
     XglCamera *camera = xglStudioSelectGetActiveCamera(0);
     TiWaterStateTemplate *waterStateTemplate = &tiWaterStateTemplate;
-    float span;
+    float windowSpan;
 
     /* kept: the block scopes decide the emitted order (STRICT). */
     {
         TiWaterStateTemplate *stateTemplate = &tiWaterStateTemplate;
         u64 frame = GS_SET_FRAME((u64) gRenderStateBlock[7], 8, 0, 0);
 
-        stateTemplate->frame1 = frame;
+        stateTemplate->frame_1 = frame;
         stateTemplate->tex0_1 = GS_SET_TEX0(gRenderStateBlock[11] << 5, 8, 0, 9, 9, 1, 0, 0, 0, 0, 0, 0);
     }
-    span = (camera->screen.window.vector.w + camera->screen.window.vector.y) * 0.5f -
+    windowSpan = (camera->screen.window.vector.w + camera->screen.window.vector.y) * 0.5f -
            camera->screen.resolution.vector.y * 0.5f;
-    waterStateTemplate->coordA.high = tiWaterCoordinate(1824.0f, span);
+    waterStateTemplate->coordA.high = tiWaterCoordinate(1824.0f, windowSpan);
     {
         TiWaterStateTemplate *coordTemplate = &tiWaterStateTemplate;
 
-        coordTemplate->coordB.high = tiWaterCoordinate(2048.0f, span);
+        coordTemplate->coordB.high = tiWaterCoordinate(2048.0f, windowSpan);
     }
     sceVif1PkCnt(packet, 0);
     sceVif1PkOpenDirectHLCode(packet, 0);
@@ -312,15 +313,15 @@ void tiWaterSendStateTemplate(void) {
     gifStateReset();
     {
         u64 scissor;
-        u64 y1;
-        u64 y0;
+        u64 scissorY1;
+        u64 scissorY0;
         scissor = __fixunssfdi(camera->screen.window.vector.x + 1.0f);
-        y1 = __fixunssfdi(camera->screen.window.vector.w - 1.0f);
-        scissor |= y1 << 48;
-        y0 = __fixunssfdi(camera->screen.window.vector.y + 1.0f);
-        y0 <<= 32;
-        y0 |= __fixunssfdi(camera->screen.window.vector.z - 1.0f) << 16;
-        scissor |= y0;
+        scissorY1 = __fixunssfdi(camera->screen.window.vector.w - 1.0f);
+        scissor |= scissorY1 << 48;
+        scissorY0 = __fixunssfdi(camera->screen.window.vector.y + 1.0f);
+        scissorY0 <<= 32;
+        scissorY0 |= __fixunssfdi(camera->screen.window.vector.z - 1.0f) << 16;
+        scissor |= scissorY0;
         gifStateAddReg(GS_SCISSOR_1, scissor);
     }
     gifStateFlush();
@@ -441,8 +442,10 @@ float tiWaterVectorAngle(float x, float y)
 
 void tiWatSimDisturbAll(TiWaterSub *table, Vector4 *pPos);
 void tiWatSimStoreSourcePos(const Vector4 *position);
-void XenoActorEnableChannel(XenoActor *actor);
+void XenoActorRequestLocalBlend(XenoActor *actor);
 
+/* Moves the source actor by the left stick, turns it towards the stick, disturbs every water table at its position
+ * while the stick is moved and stores the position as the simulation source. Cross enables the actor's channel. */
 void tiWaterUpdateSource(XenoActor *actor) {
     int i;
 
@@ -451,7 +454,7 @@ void tiWaterUpdateSource(XenoActor *actor) {
     actor->position.x += PadData[0].leftX * 0.001f;
     actor->position.z += PadData[0].leftY * 0.001f;
     if (PadData[0].held & PAD_CROSS) {
-        XenoActorEnableChannel(actor);
+        XenoActorRequestLocalBlend(actor);
     }
     if (PadData[0].leftX != 0 || PadData[0].leftY != 0) {
         actor->rotation.y = tiWaterVectorAngle(PadData[0].leftY, PadData[0].leftX);
@@ -497,25 +500,28 @@ void XenoActorPoolInitDefault(void);
 XenoActor *XenoActorAlloc(void);
 int testLoadFile(int *loadAddr, const char *path);
 void XenoActorRebuildBuffers(XenoActor *actor);
-void XenoActorSetChannelValue(XenoActor *actor, float value);
+void XenoActorSetBlendFrames(XenoActor *actor, float value);
 void XenoActorSetMode(XenoActor *actor, int mode);
-void nmlModelSetMulColor(const DoublewordAlignedVector4 *color);
+void gifStateSetBlurDirection(const DoublewordAlignedVector4 *color);
 
+/* Water test scene: loads the landscape and an actor (named pKosmos, its files are nep.pxy/.txy/.xhr and kosmos00.xap), sets the debug values, then runs the frame loop until
+ * select and start are pressed together. Each frame the actor is steered by tiWaterUpdateSource and L2 cycles
+ * the debug panel. */
 void tiWaterSceneLoop(void) {
     DoublewordAlignedVector4 color;
-    int heap;
+    int loadCursor;
     struct XglCamera *camera;
     XenoActor *pLandscape;
     XenoActor *pKosmos;
 
-    heap = 0x00e00000;
+    loadCursor = 0x00e00000;
     XenoActorPoolInitDefault();
     pLandscape = XenoActorAlloc();
     if (pLandscape == 0) {
         assertFailed("pLandscape", "TiWater.euc.c", 569);
     }
-    pLandscape->rsrc[XAct_Rsrc_MDL] = testLoadFile(&heap, "host0:/home/xeno/work/iwase/E2_MOM04_EVA.pxy");
-    pLandscape->rsrc[XAct_Rsrc_TEX] = testLoadFile(&heap, "host0:/home/xeno/work/iwase/E2_MOM04_EVA.txy");
+    pLandscape->rsrc[XAct_Rsrc_MDL] = testLoadFile(&loadCursor, "host0:/home/xeno/work/iwase/E2_MOM04_EVA.pxy");
+    pLandscape->rsrc[XAct_Rsrc_TEX] = testLoadFile(&loadCursor, "host0:/home/xeno/work/iwase/E2_MOM04_EVA.txy");
     if (pLandscape->rsrc[XAct_Rsrc_MDL] == 0) {
         assertFailed("pLandscape->rsrc[XAct_Rsrc_MDL]", "TiWater.euc.c", 572);
     }
@@ -526,11 +532,11 @@ void tiWaterSceneLoop(void) {
     if (pKosmos == 0) {
         assertFailed("pKosmos", "TiWater.euc.c", 576);
     }
-    pKosmos->rsrc[XAct_Rsrc_MDL] = testLoadFile(&heap, "host0:/home/xeno/work/iwase/nep.pxy");
-    pKosmos->rsrc[XAct_Rsrc_TEX] = testLoadFile(&heap, "host0:/home/xeno/work/iwase/nep.txy");
-    pKosmos->rsrc[XAct_Rsrc_XHR] = testLoadFile(&heap, "host0:/home/xeno/work/iwase/nep.xhr");
-    pKosmos->rsrc[XAct_Rsrc_XAP] = testLoadFile(&heap, "host0:/home/xeno/work/iwase/kosmos00.xap");
-    pKosmos->rsrc[XAct_Rsrc_XAP_Ext2] = testLoadFile(&heap, "host0:/home/xeno/work/iwase/kosmos00.xap");
+    pKosmos->rsrc[XAct_Rsrc_MDL] = testLoadFile(&loadCursor, "host0:/home/xeno/work/iwase/nep.pxy");
+    pKosmos->rsrc[XAct_Rsrc_TEX] = testLoadFile(&loadCursor, "host0:/home/xeno/work/iwase/nep.txy");
+    pKosmos->rsrc[XAct_Rsrc_XHR] = testLoadFile(&loadCursor, "host0:/home/xeno/work/iwase/nep.xhr");
+    pKosmos->rsrc[XAct_Rsrc_XAP] = testLoadFile(&loadCursor, "host0:/home/xeno/work/iwase/kosmos00.xap");
+    pKosmos->rsrc[XAct_Rsrc_XAP_Ext2] = testLoadFile(&loadCursor, "host0:/home/xeno/work/iwase/kosmos00.xap");
     if (pKosmos->rsrc[XAct_Rsrc_MDL] == 0) {
         assertFailed("pKosmos->rsrc[XAct_Rsrc_MDL]", "TiWater.euc.c", 587);
     }
@@ -548,16 +554,16 @@ void tiWaterSceneLoop(void) {
     }
     pKosmos->drawFlags |= 0x01000000;
     XenoActorRebuildBuffers(pKosmos);
-    XenoActorSetChannelValue(pKosmos, 8.0f);
+    XenoActorSetBlendFrames(pKosmos, 8.0f);
     XenoActorSetMode(pKosmos, 0);
     tiWaterDebugReset();
-    gifStateSetCenter(tiWaterCx, tiWaterCy);
-    gifStateSetEffectAlpha(tiWaterAlphaType, tiWaterAlpha);
-    gifStateSetDecrease(tiWaterDecrease);
-    gifStateSetFbp(tiWaterFbp);
-    gifStateSetBlur(tiWaterBlur);
+    gifStateSetCenter(gWaterTestEffectCx, gWaterTestEffectCy);
+    gifStateSetEffectAlpha(gWaterTestEffectAlphaType, gWaterTestEffectAlpha);
+    gifStateSetDecrease(gWaterTestEffectDecrease);
+    gifStateSetFbp(gWaterTestEffectFbp);
+    gifStateSetBlur(gWaterTestEffectBlur);
     color = tiWaterModelMulColor.mulColor;
-    nmlModelSetMulColor(&color);
+    gifStateSetBlurDirection(&color);
     while ((PadData[0].heldAndPressed & TI_WATER_EXIT) != TI_WATER_EXIT) {
         xglRenderClearFrame();
         pxyEnableFlag8();
@@ -600,18 +606,18 @@ void tiWaterObjectUpdate(PxyModelHeader *pxyModelPack, int isPaused) {
     }
 }
 
-extern const char D_0053B7F0[];
-extern const char D_0053B7E0[];
-extern const char D_0053B7D0[];
-extern const char D_0053B7C0[];
-extern const char D_0053B7B0[];
-extern const char D_0053B7A0[];
-extern const char D_0053B790[];
-extern const char D_0053B780[];
-extern const char D_0053B770[];
-extern const char D_0053B760[];
-extern const char D_0053B750[];
-extern const char D_0053B740[];
+extern const char gTiWaterDebugLabelEffectNum[];
+extern const char gTiWaterDebugLabelCx[];
+extern const char gTiWaterDebugLabelCy[];
+extern const char gTiWaterDebugLabelAlphaType[];
+extern const char gTiWaterDebugLabelAlpha[];
+extern const char gTiWaterDebugLabelFbp[];
+extern const char gTiWaterDebugLabelBlur[];
+extern const char gTiWaterDebugLabelDecrease[];
+extern const char gTiWaterDebugLabelIntValOne[];
+extern const char gTiWaterDebugLabelIntValTwo[];
+extern const char gTiWaterDebugLabelIntValThree[];
+extern const char gTiWaterDebugLabelIntValFour[];
 
 const TiWaterMulColorTable tiWaterModelMulColor = {
     { 1.0f, 0.0f, 0.0f, 1.0f }
@@ -621,21 +627,21 @@ int tiWaterSubCount = 0;
 
 int tiWaterDebugMode = 0;
 
-float D_00550E08 = 0.0f;
+float gTiWaterEffectNum = 0.0f;
 
-float tiWaterCx = 256.0f;
+float gWaterTestEffectCx = 256.0f;
 
-float tiWaterCy = 224.0f;
+float gWaterTestEffectCy = 224.0f;
 
-float tiWaterAlphaType = 0.0f;
+float gWaterTestEffectAlphaType = 0.0f;
 
-float tiWaterAlpha = 63.0f;
+float gWaterTestEffectAlpha = 63.0f;
 
-float tiWaterFbp = 0.0f;
+float gWaterTestEffectFbp = 0.0f;
 
-float tiWaterBlur = 10.0f;
+float gWaterTestEffectBlur = 10.0f;
 
-float tiWaterDecrease = 0.0133400001f;
+float gWaterTestEffectDecrease = 0.0133400001f;
 
 const char tiWaterMenuMarker[4] = { 13, 2, 42, 0 };
 
@@ -648,15 +654,15 @@ float tiWaterIntVals[4] = { 0.0f, 0.0f, 50.0f, 100.0f };
 float tiWaterDebugSteps[12] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.00999999978f, 1.0f, 1.0f, 1.0f, 1.0f };
 
 float *tiWaterDebugValues[12] = {
-    &D_00550E08, &tiWaterCx, &tiWaterCy, &tiWaterAlphaType,
-    &tiWaterAlpha, &tiWaterFbp, &tiWaterBlur, &tiWaterDecrease,
+    &gTiWaterEffectNum, &gWaterTestEffectCx, &gWaterTestEffectCy, &gWaterTestEffectAlphaType,
+    &gWaterTestEffectAlpha, &gWaterTestEffectFbp, &gWaterTestEffectBlur, &gWaterTestEffectDecrease,
     &tiWaterIntVals[0], &tiWaterIntVals[1], &tiWaterIntVals[2], &tiWaterIntVals[3]
 };
 
 const char *tiWaterDebugLabels[12] = {
-    D_0053B7F0, D_0053B7E0, D_0053B7D0, D_0053B7C0,
-    D_0053B7B0, D_0053B7A0, D_0053B790, D_0053B780,
-    D_0053B770, D_0053B760, D_0053B750, D_0053B740
+    gTiWaterDebugLabelEffectNum, gTiWaterDebugLabelCx, gTiWaterDebugLabelCy, gTiWaterDebugLabelAlphaType,
+    gTiWaterDebugLabelAlpha, gTiWaterDebugLabelFbp, gTiWaterDebugLabelBlur, gTiWaterDebugLabelDecrease,
+    gTiWaterDebugLabelIntValOne, gTiWaterDebugLabelIntValTwo, gTiWaterDebugLabelIntValThree, gTiWaterDebugLabelIntValFour
 };
 
 TiWaterStateTemplate tiWaterStateTemplate = {

@@ -27,7 +27,7 @@
 
 /* Command numbers, the case labels of boardScriptUpdate. The operand counts are in gBoardScriptOperandCounts. */
 #define SCRIPT_CMD_SET_CAMERA 0
-#define SCRIPT_CMD_SET_MODE_BIT_20 1
+#define SCRIPT_CMD_LOCK_CAMERA 1
 #define SCRIPT_CMD_SET_PAUSED 2
 #define SCRIPT_CMD_WAIT_FRAMES 3
 #define SCRIPT_CMD_WAIT_BUTTON 4
@@ -95,9 +95,9 @@ void boardScriptSetDemoButtonsAndFlag(void);
 void boardScriptStop(void);
 void boardScriptSpawnCharacter(void);
 void boardScriptSetPaused(void);
-void boardScriptSetModeBit20(void);
+void boardScriptLockCamera(void);
 void boardScriptShowMessage(void);
-void boardScriptExpireLongestActor(void);
+void boardScriptHurrySpawn(void);
 void boardScriptWaitFrames(void);
 void boardScriptWaitActorAtCell(void);
 void boardScriptWaitButton(void);
@@ -108,7 +108,7 @@ void boardScriptShowLiftMessage(void);
 void boardScriptShowCellMessage(void);
 void boardScriptShowScreenMessage(void);
 void boardScriptCloseMessage(void);
-s32 boardScriptCallEntry(void);
+s32 boardScriptAddLogEntry(void);
 void boardScriptNoop(void);
 
 /* Runs the board script while modeBits 0x08 is set: executes commands until one waits, then counts down the wait or
@@ -121,6 +121,7 @@ void boardScriptUpdate(void)
     if (!(gScreenModeControlStorage.modeBits & SCREEN_MODE_SCRIPT_RUNNING)) {
         return;
     }
+    /* Get_Rnd(0, 0) is always 0, so the random rescale below always runs. */
     if (Get_Rnd(0, 0) == 0) {
         recordNumber = Get_Rnd(0, 8) + PLACED_RECORD_FIRST_SCALED;
         placedRecordSetScale(recordNumber, Get_Rnd(50, 150) / 200.0f, 4.0f);
@@ -130,8 +131,8 @@ void boardScriptUpdate(void)
         case SCRIPT_CMD_SET_CAMERA:
             boardScriptSetCamera();
             break;
-        case SCRIPT_CMD_SET_MODE_BIT_20:
-            boardScriptSetModeBit20();
+        case SCRIPT_CMD_LOCK_CAMERA:
+            boardScriptLockCamera();
             break;
         case SCRIPT_CMD_SET_PAUSED:
             boardScriptSetPaused();
@@ -149,7 +150,7 @@ void boardScriptUpdate(void)
             boardScriptSpawnCharacter();
             break;
         case SCRIPT_CMD_EXPIRE_LONGEST_ACTOR:
-            boardScriptExpireLongestActor();
+            boardScriptHurrySpawn();
             break;
         case SCRIPT_CMD_SET_DEMO_BUTTONS_AND_FLAG:
             boardScriptSetDemoButtonsAndFlag();
@@ -161,7 +162,7 @@ void boardScriptUpdate(void)
             boardScriptSetDemoInput();
             break;
         case SCRIPT_CMD_CALL_ENTRY:
-            boardScriptCallEntry();
+            boardScriptAddLogEntry();
             break;
         case SCRIPT_CMD_SHOW_MESSAGE:
             boardScriptShowMessage();
@@ -357,8 +358,8 @@ void boardScriptSetCamera(void)
     gBoardScriptCursor += 7;
 }
 
-/* Script command 1: sets modeBits 0x20, or clears it when the operand is 0xC, then advances past the two words. */
-void boardScriptSetModeBit20(void)
+/* Script command 1: locks the camera (modeBits 0x20), or unlocks it when the operand is 0xC, then advances past the two words. */
+void boardScriptLockCamera(void)
 {
     if (gBoardScript[gBoardScriptCursor + 1] == SCRIPT_OPERAND_OFF) {
         gScreenModeControlStorage.modeBits &= ~0x20;
@@ -419,8 +420,8 @@ void boardScriptSpawnCharacter(void)
     gBoardScriptCursor += 2;
 }
 
-/* Script command 7: expires the longest-living moving actor (actorTableHurryLongestSpawn). */
-void boardScriptExpireLongestActor(void)
+/* Script command 7: hurries the next spawn (actorTableHurryLongestSpawn). */
+void boardScriptHurrySpawn(void)
 {
     actorTableHurryLongestSpawn();
     gBoardScriptCursor += 1;
@@ -456,7 +457,7 @@ void boardScriptSetDemoButtonsAndFlag(void)
     if (gBoardScript[gBoardScriptCursor + 8] == SCRIPT_SWITCH_ON) {
         gScreenModeControlStorage.demoButtons |= PAD_R2;
     }
-    gsFlagBlockASet(1);
+    gsLetterboxFadeSet(1);
     gBoardScriptCursor += 9;
 }
 
@@ -499,17 +500,17 @@ void boardScriptSetDemoInput(void)
 {
     if (gBoardScript[gBoardScriptCursor + 1] == SCRIPT_OPERAND_OFF) {
         gScreenModeControlStorage.modeBits &= ~SCREEN_MODE_DEMO_INPUT;
-        gsFlagBlockASet(0);
+        gsLetterboxFadeSet(0);
     } else {
         gScreenModeControlStorage.modeBits |= SCREEN_MODE_DEMO_INPUT;
-        gsFlagBlockASet(1);
+        gsLetterboxFadeSet(1);
     }
     gBoardScriptCursor += 2;
 }
 
-/* Script command 11: calls the entry routine named by operand 1 (messageLogAddEntry), advances the cursor two words
+/* Script command 11: adds the entry named by operand 1 to the message log (messageLogAddEntry), advances the cursor two words
  * and returns the new cursor. */
-s32 boardScriptCallEntry(void)
+s32 boardScriptAddLogEntry(void)
 {
     s32 newScriptCursor;
 

@@ -4,7 +4,7 @@
 
 #include "ov02/robo.h"
 #include "shared.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 
 /* A line of a command menu. */
 typedef struct VPadMenuSlot {
@@ -43,8 +43,8 @@ void vpadMenuBuild(BattleUnit *battleUnit);
 int vpadTaskStart(void);
 void vpadTickAll(void);
 void vpadTaskStop(void);
-void xglStudioMainCameraEnable(void);
-void xglStudioMainCameraMove(void);
+void vpadSceneFlagsSet(void);
+void vpadSceneFlagsClear(void);
 void vpadPartyStatsUpdate(void);
 void vpadTargetStatsUpdate(void);
 s32 vpadInfoLevelGet(void);

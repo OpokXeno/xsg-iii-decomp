@@ -1,26 +1,19 @@
-/* header_harvest: hand-maintained (X3 express integration; tools/header_harvest.py leaves it alone). Shared types of src/main/seft.c; not included yet. */
+/* header_harvest: hand-maintained (X3 express integration; tools/header_harvest.py leaves it alone). Shared types of src/main/seft.c. */
 #ifndef INCLUDE_MAIN_SEFT_H
 #define INCLUDE_MAIN_SEFT_H
 
-/* The image mapper entry read through svGetImageListItem (owner: sv_get_image_item_142.c). */
-typedef struct SvTypeListEntry {
-    void *data;                                 /* +0x00 */
-    unsigned char unmodeled_04[0x0C - 0x04];
-    unsigned short resourceKind;                /* +0x0C */
-    unsigned char unmodeled_0E[0x12 - 0x0E];
-    unsigned short basePointer;                 /* +0x12 */
-    unsigned short bitsPerPixel;                /* +0x14 */
-    unsigned short bufferWidthPixels;           /* +0x16 */
-    unsigned short width;                       /* +0x18 */
-    unsigned short height;                      /* +0x1A */
-    unsigned short textureWidthExponent;        /* +0x1C */
-    unsigned short textureHeightExponent;       /* +0x1E */
-} SvTypeListEntry;
+/* Types owned by main/seft and shared with other TUs (unified 2026-11-20 from the TU-local copies; offsets measured with the compiler). */
 
-/* The current effect record (sefCurrentEffectRecord): only the entry id at +0x08 is read here. */
-typedef struct SefEffectRecord {
-    unsigned char unmodeled_00[0x08];
-    short entryId;                              /* +0x08 */
-} SefEffectRecord;
+#include "shared.h"
+
+/* One 8-byte record of a keyed track: the key is compared with the integer
+ * time, 0x1000 ends the track, nextKeyIndex is the index of the next key (-1 when the
+ * track stops there), sampleValue is the sample the key holds. */
+typedef struct SefTrackKey {
+    short key;
+    unsigned short nextKeyIndex;
+    float sampleValue;
+} SefTrackKey;
+
 
 #endif /* INCLUDE_MAIN_SEFT_H */

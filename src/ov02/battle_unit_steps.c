@@ -5,7 +5,7 @@
 #include "ov02/battle_data_records.h"
 #include "main/battle_shared.h"
 #include "ov02/battle_model_load.h"
-#include "ov02/mons_session.h"
+#include "ov02/actionSession.h"
 #include "ov02/battle_turn_order.h"
 #include "ov02/exp_record.h"
 #include "ov02/boost_gauge.h"
@@ -13,21 +13,20 @@
 #include "ov02/calc_hit.h"
 #include "ov02/battle_unit_steps.h"
 #include "ov02/robo.h"
-#include "main/tu237.h"
-#include "ov02/tu060.h"
+#include "main/battleMode.h"
+#include "ov02/unit_tbl.h"
 #include "ov02/battle_sef.h"
 #include "ov02/unit_cmd.h"
-#include "ov02/unit_tbl.h"
 #include "ov02/unit_motion.h"
 
 /* Step: dispatches the swap entry (entry id and slot) to actionDispatchDefault. */
-s32 unitStepSendPairA(CommandQueue *queue, MonsStep *monsStep) {
-    actionDispatchDefault(monsStep->swap.entryId, monsStep->swap.slot);
+s32 unitStepModelLoad(CommandQueue *queue, ActionStep *step) {
+    actionDispatchDefault(step->swap.entryId, step->swap.slot);
     return 1;
 }
 
 /* Step: creates the player unit at a percent position, binds its model and refreshes it when the bind succeeds. */
-s32 unitPlaceAt(CommandQueue *queue, MonsStep *monsStep)
+s32 unitPlaceAt(CommandQueue *queue, ActionStep *step)
 {
     f32 xScaled;
     f32 yScaled;
@@ -36,9 +35,9 @@ s32 unitPlaceAt(CommandQueue *queue, MonsStep *monsStep)
     s32 yInt;
     s32 xInt;
 
-    placedUnitIndex = monsStep->swap.entryId;
-    xScaled = monsStep->swap.x * 100.0f;
-    yScaled = monsStep->swap.z * 100.0f;
+    placedUnitIndex = step->swap.entryId;
+    xScaled = step->swap.x * 100.0f;
+    yScaled = step->swap.z * 100.0f;
     battleUnit = unitPlayerCreate(placedUnitIndex);
     yInt = yScaled;
     xInt = xScaled;
@@ -50,7 +49,7 @@ s32 unitPlaceAt(CommandQueue *queue, MonsStep *monsStep)
     {
         unitRefreshPhase(battleUnit);
         unitSetDrawFlagTree(battleUnit);
-        battleClearEntryFlags();
+        battleActorSlotsClearFlags();
     }
     /* The loop keeps the return value load after the first restore, as in the original. */
     do {
@@ -60,7 +59,7 @@ s32 unitPlaceAt(CommandQueue *queue, MonsStep *monsStep)
 
 s32 xglCdReadQueuedCount(s32 slot);
 /* Step: ready when no primary sound slot plays and CD read queue 3 is empty. */
-s32 unitStepCanAdvance(void) {
+s32 unitStepWaitDisc(void) {
     if (soundSlotPrimaryActive() != 0) {
         return 0;
     }
@@ -68,41 +67,41 @@ s32 unitStepCanAdvance(void) {
 }
 
 /* Step: loads the action model named by the step. */
-s32 unitStepSendPairB(CommandQueue *queue, MonsStep *monsStep) {
-    actionModelLoad(monsStep->action.kind, monsStep->action.id);
+s32 unitStepActionModelLoad(CommandQueue *queue, ActionStep *step) {
+    actionModelLoad(step->action.kind, step->action.id);
     return 1;
 }
 
 /* Step: attaches an actor for action kind 5, then binds the action model. */
-s32 unitActionApply(CommandQueue *queue, MonsStep *monsStep)
+s32 unitStepActionModelBind(CommandQueue *queue, ActionStep *step)
 {
     BattleUnit *battleUnit;
     s32 actionValue;
     s32 actionKind;
 
-    battleUnit = monsStep->action.unit;
-    actionValue = monsStep->action.id;
-    actionKind = monsStep->action.kind;
+    battleUnit = step->action.unit;
+    actionValue = step->action.id;
+    actionKind = step->action.kind;
     if (actionKind == 5)
     {
-        monsAttachActor(battleUnit, actionValue);
+        actionAttachActor(battleUnit, actionValue);
     }
     actionModelBind(battleUnit, actionKind, actionValue);
     return 1;
 }
 
 /* Step: nonzero when soundSlotLoadUpdate reports the sound slot load ready. */
-s32 unitStepHasPending(void) {
+s32 unitStepWaitVoiceBanks(void) {
     return soundSlotLoadUpdate() != 0;
 }
 
 /* Step: refreshes the action code of the table unit in the step's slot and clears its draw flags. */
-s32 unitActionInitFromTable(CommandQueue *queue, MonsStep *monsStep) {
+s32 unitActionInitFromTable(CommandQueue *queue, ActionStep *step) {
     BattleUnit **battleUnitTable;
     BattleUnit *battleUnit;
 
     unitTblGet(2, &battleUnitTable);
-    battleUnit = battleUnitTable[monsStep->swap.slot];
+    battleUnit = battleUnitTable[step->swap.slot];
     battleUnitRefreshActionCode(battleUnit);
     unitClearDrawFlagTree(battleUnit);
     return 1;
@@ -110,7 +109,7 @@ s32 unitActionInitFromTable(CommandQueue *queue, MonsStep *monsStep) {
 
 extern s32 gMenuUnitKeys[32];
 
-extern void menuWepSpPanelApplySlots(s32 *list);
+extern void turnOrderApplyKeys(s32 *list);
 
 void *memset(void *destination, int value, unsigned int count);
 
@@ -132,7 +131,7 @@ s32 menuWepSpPanelSetUnits(void)
             unitKeyOut++;
         }
     }
-    menuWepSpPanelApplySlots(gMenuUnitKeys);
+    turnOrderApplyKeys(gMenuUnitKeys);
     boostGaugeUpdateMax(0);
     return 1;
 }
@@ -150,7 +149,7 @@ void unitApplyEquippedItems(BattleUnit *battleUnit)
             entryId = battleUnit->stats->accessories[i];
             if (entryId != 0) {
                 for (j = 0; j < 4; j++) {
-                    itemId = battleTargetEntryGet(entryId)->items[j];
+                    itemId = battleAccessoryEntryGet(entryId)->items[j];
                     if (itemId != 0) {
                         unitApplyPoolItem(battleUnit, itemId);
                     }
@@ -158,7 +157,7 @@ void unitApplyEquippedItems(BattleUnit *battleUnit)
             }
         }
         for (i = 1; i < 0x78; i++) {
-            if (expRecordFlagIsSet(battleUnit->stats->lookupKey, i) != 0) {
+            if (skillIsLearned(battleUnit->stats->lookupKey, i) != 0) {
                 unitApplyPoolItem(battleUnit, i);
             }
         }
@@ -167,7 +166,7 @@ void unitApplyEquippedItems(BattleUnit *battleUnit)
             entryId = battleUnit->stats->disks[i];
             if (entryId != 0) {
                 for (j = 0; j < 4; j++) {
-                    itemId = battleMotionEntryGet(entryId)->items[j];
+                    itemId = battleEsDiskEntryGet(entryId)->items[j];
                     if (itemId != 0) {
                         unitApplyPoolItem(battleUnit, itemId);
                     }
@@ -196,7 +195,7 @@ void unitApplyPoolItem(BattleUnit *battleUnit, s32 poolItemId)
     s32 flagBits;
     s32 resistIndex;
 
-    poolEntry = battlePoolEntryGet(poolItemId);
+    poolEntry = battleSkillEntryGet(poolItemId);
     if (poolEntry == 0) {
         return;
     }
@@ -255,13 +254,13 @@ void unitApplyPoolItem(BattleUnit *battleUnit, s32 poolItemId)
             }
         }
         if (poolEntry->flags & POOL_STAT_ROLL_BIAS) {
-            newStat = unitStats->rollBias + delta;
+            newStat = unitStats->speed + delta;
             if (newStat < 1) {
                 newStat = 1;
             } else {
                 newStat = (newStat > 99) ? 99 : newStat;
             }
-            unitStats->rollBias = newStat;
+            unitStats->speed = newStat;
         }
         if (poolEntry->flags & POOL_STAT_CRIT_RATE) {
             newStat = unitStats->critRate + delta;

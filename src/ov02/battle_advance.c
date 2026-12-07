@@ -4,20 +4,19 @@
  * Original TU 0: 0x00a80000..0x00a81558 (33 functions)
  */
 #include "common.h"
-#include "ov02/tu060.h"
-#include "main/tu007.h"
-#include "ov02/battle_data_records.h"
 #include "ov02/unit_tbl.h"
+#include "main/xgl_pad.h"
+#include "ov02/battle_data_records.h"
 #include "ov02/unit_cmd.h"
 #include "ov02/battle_counters.h"
 #include "ov02/battle_think.h"
-#include "ov02/mons_session.h"
+#include "ov02/actionSession.h"
 #include "ov02/unit_target_submit.h"
 #include "ov02/battle_turn_order.h"
 #include "ov02/scene_layout_text.h"
 #include "ov02/battle_menu.h"
 #include "ov02/battle_unit_panel.h"
-#include "ov02/targeting_slot.h"
+#include "ov02/cursor_memory.h"
 #include "ov02/battle_sef.h"
 #include "ov02/target_queue.h"
 #include "ov02/data_vpad.h"
@@ -30,11 +29,12 @@
 #include "ov02/battle_sound_slots.h"
 #include "ov02/command_usable.h"
 
-/* gAdvanceBlock.advanceStatus values, set by advanceCheckResult: side 1 down, side 0 down, release 1, release 2. */
-#define ADVANCE_STATUS_SIDE1_DOWN 1
-#define ADVANCE_STATUS_SIDE0_DOWN 2
-#define ADVANCE_STATUS_RELEASE_SIDE1 3
-#define ADVANCE_STATUS_RELEASE_SIDE2 4
+/* gAdvanceBlock.advanceStatus values, set by advanceCheckResult: the enemies are all down (victory), the party is all
+ * down (defeat), the party escaped (releaseSide 1), the enemies fled (releaseSide 2). */
+#define ADVANCE_STATUS_VICTORY 1
+#define ADVANCE_STATUS_DEFEAT 2
+#define ADVANCE_STATUS_ESCAPED 3
+#define ADVANCE_STATUS_ENEMIES_FLED 4
 
 /* The menu timer (gAdvanceMenuTimer): held up or down sets it to ADVANCE_MENU_TIMER_HOLD, and the primary
  * target is applied when it reaches ADVANCE_MENU_TIMEOUT. */
@@ -54,7 +54,7 @@ void *memset(void *destination, int value, unsigned int count);
 void advanceInit(void) {
     memset(&gAdvanceBlock, 0, sizeof(gAdvanceBlock));
     gAdvanceBlock.pending = 1;
-    gAdvanceBlock.advanceState = 0;
+    gAdvanceBlock.memoryCodeEventScreenDraw = 0;
 }
 
 AdvanceBlock *advanceBlockGet(void) {
@@ -70,7 +70,7 @@ s32 advanceUpdate(void)
     {
         advanceStepPending();
     }
-    if (gAdvanceBlock.advanceState != 0)
+    if (gAdvanceBlock.memoryCodeEventScreenDraw != 0)
     {
         contextAdvanceState();
     }
@@ -107,7 +107,7 @@ void advanceNextUnit(void)
     if (battleTurnOrderIsDone() != 0) {
         battleUnitsFaceFront();
         gAdvanceBlock.roundCount = gAdvanceBlock.roundCount + 1;
-        battleCountersReset();
+        battleTurnOrderNewRound();
         dataVPadReset();
     }
     battleUnit = battleTurnOrderNext(&turnOrderCount);
@@ -118,7 +118,7 @@ void advanceNextUnit(void)
     }
     vpadTurnOrderPanelUpdate(turnOrderCount);
     battleEntryClearFlag2000(gAdvanceBlock.target);
-    battlePendingCommit();
+    battleTextSceneEnd();
     event.unit = gAdvanceBlock.target;
     unitScriptEventSend(4, &event);
 }
@@ -160,7 +160,7 @@ void contextQueueEnd(BattleUnit *battleUnit) {
     BattleCommand endCommand;
 
     endCommand.kind = 9;
-    monsCommandQueueAdd(battleUnit, &endCommand);
+    actionCommandQueueAdd(battleUnit, &endCommand);
     advanceEntryEnd(battleUnit);
 }
 
@@ -170,11 +170,11 @@ void advanceEntryEnd(BattleUnit *battleUnit) {
     gAdvanceBlock.lastEndedUnit = battleUnit;
     gAdvanceBlock.turnEndUnit = battleUnit;
     battleUnit->targetingFlags &= ~0x10;
-    gAdvanceBlock.advanceState = 1;
+    gAdvanceBlock.memoryCodeEventScreenDraw = 1;
     gAdvanceBlock.pending = 0;
     /* Stored as an int: the plain pointer store does not match. */
     *(s32 *) &gAdvanceBlock.target = 0;
-    targetingSlotClearWhenDisabled(battleUnit);
+    cursorMemoryClearWhenDisabled(battleUnit);
 }
 
 /* Sends script event 1 once, then waits for the script result. Returns 1 when the wait is over. */
@@ -225,16 +225,16 @@ s32 advanceMenuUpdate(BattleUnit *battleUnit)
         advanceMainMenuUpdate(battleUnit);
         break;
     case 2:
-        contextSetPhaseNine(battleUnit);
+        advanceEntryKindSet9(battleUnit);
         break;
     case 3:
         gAdvanceBlock.entryIndex = 0;
         if (battleUnit->stats->lookupKey < BATTLE_UNIT_COUNT) {
-            keyCursor = roboKeyTableGet(battleUnit->stats->lookupKey);
+            keyCursor = unitCommandListGet(battleUnit->stats->lookupKey);
             keyCursor += gAdvanceBlock.entryIndex;
-            selectedEntry = battleChunkedEntryGet(*keyCursor);
+            selectedEntry = battleCommandEntryGet(*keyCursor);
             gAdvanceBlock.entry = selectedEntry;
-            recordQueueBuildTargets(gAdvanceBlock.target, selectedEntry);
+            targetQueueBuild(gAdvanceBlock.target, selectedEntry);
             gAdvanceBlock.step = 5;
         } else {
             buildSmallSlotTable(battleUnit);
@@ -246,26 +246,26 @@ s32 advanceMenuUpdate(BattleUnit *battleUnit)
         if (buttons & PAD_CIRCLE) {
             if (menuValue != 0) {
                 gAdvanceBlock.entryIndex = menuValue - 1;
-                keyCursor = roboKeyTableGet(battleUnit->stats->lookupKey);
+                keyCursor = unitCommandListGet(battleUnit->stats->lookupKey);
                 keyCursor += gAdvanceBlock.entryIndex;
-                selectedEntry = battleChunkedEntryGet(*keyCursor);
+                selectedEntry = battleCommandEntryGet(*keyCursor);
                 gAdvanceBlock.entry = selectedEntry;
-                recordQueueBuildTargets(gAdvanceBlock.target, selectedEntry);
+                targetQueueBuild(gAdvanceBlock.target, selectedEntry);
                 seVoiceStartDefaultCall(SE_VOICE_CONFIRM);
-                battleFlagClearF();
+                vpadSmallMenuClose();
                 gAdvanceBlock.step = 5;
             }
         } else if (buttons & PAD_CROSS) {
             seVoiceStartDefaultCall(SE_VOICE_CANCEL);
-            battleFlagClearF();
+            vpadSmallMenuClose();
             gAdvanceBlock.step = 0;
         }
         break;
     case 5:
-        recordQueueShowTargets(battleUnit);
-        gAdvanceBlock.pickedTarget = recordQueueCursorValue(battleUnit);
+        targetQueueShow(battleUnit);
+        gAdvanceBlock.pickedTarget = targetQueueCursorTarget(battleUnit);
         if (buttons & PAD_CIRCLE) {
-            advanceSetPhaseOne(battleUnit);
+            advanceEntryKindSet1(battleUnit);
             seVoiceStartDefaultCall(SE_VOICE_CONFIRM);
             sceneDisableBlockFlags();
             gAdvanceBlock.step = 2;
@@ -276,36 +276,36 @@ s32 advanceMenuUpdate(BattleUnit *battleUnit)
         }
         break;
     case 6:
-        buildActiveSlotTable(battleUnit);
-        unitTargetApplyPrimary(battleUnit);
+        vpadArtsMenuBuild(battleUnit);
+        unitCamShotTargetPrimary(battleUnit);
         gAdvanceBlock.step = 7;
     case 7:
-        menuValue = vpadItemMenuSelect(battleUnit);
+        menuValue = vpadArtsMenuSelect(battleUnit);
         if (buttons & PAD_CIRCLE) {
             if (menuValue != 0) {
                 gAdvanceBlock.entryIndex = menuValue;
-                selectedEntry = battleItemEntryGet(menuValue);
+                selectedEntry = battleArtsEntryGet(menuValue);
                 gAdvanceBlock.entry = selectedEntry;
-                recordQueueBuildTargets(battleUnit, selectedEntry);
+                targetQueueBuild(battleUnit, selectedEntry);
                 seVoiceStartDefaultCall(SE_VOICE_CONFIRM);
-                battleFlagClearA();
-                battlePendingCommit();
+                vpadArtsMenuClose();
+                battleTextSceneEnd();
                 gAdvanceBlock.step = 8;
             } else {
                 seVoiceStartDefaultCall(SE_VOICE_REFUSE);
             }
         } else if (buttons & PAD_CROSS) {
             seVoiceStartDefaultCall(SE_VOICE_CANCEL);
-            battleFlagClearA();
-            battlePendingCommit();
+            vpadArtsMenuClose();
+            battleTextSceneEnd();
             gAdvanceBlock.step = 0;
         }
         break;
     case 8:
-        recordQueueShowTargets(battleUnit);
-        gAdvanceBlock.pickedTarget = recordQueueCursorValue(battleUnit);
+        targetQueueShow(battleUnit);
+        gAdvanceBlock.pickedTarget = targetQueueCursorTarget(battleUnit);
         if (buttons & PAD_CIRCLE) {
-            advanceSetPhaseTwo(battleUnit);
+            advanceEntryKindSet2(battleUnit);
             seVoiceStartDefaultCall(SE_VOICE_CONFIRM);
             sceneDisableBlockFlags();
             gAdvanceBlock.step = 2;
@@ -316,20 +316,20 @@ s32 advanceMenuUpdate(BattleUnit *battleUnit)
         }
         break;
     case 9:
-        vpadSlotMenuBuild(battleUnit);
-        unitTargetApplyPrimary(battleUnit);
+        vpadEtherMenuBuild(battleUnit);
+        unitCamShotTargetPrimary(battleUnit);
         gAdvanceBlock.step = 0xA;
     case 10:
-        menuValue = vpadSlotMenuSelect(battleUnit);
+        menuValue = vpadEtherMenuSelect(battleUnit);
         if (buttons & PAD_CIRCLE) {
             if (menuValue != 0) {
                 gAdvanceBlock.entryIndex = menuValue;
-                selectedEntry = battleSlotEntryGet(menuValue);
+                selectedEntry = battleEtherEntryGet(menuValue);
                 gAdvanceBlock.entry = selectedEntry;
-                recordQueueBuildTargets(battleUnit, selectedEntry);
+                targetQueueBuild(battleUnit, selectedEntry);
                 seVoiceStartDefaultCall(SE_VOICE_CONFIRM);
-                battleFlagClearB();
-                battlePendingCommit();
+                vpadEtherMenuClose();
+                battleTextSceneEnd();
                 if (gAdvanceBlock.entry->flags & 1) {
                     battleCameraResetFacing();
                 }
@@ -339,16 +339,16 @@ s32 advanceMenuUpdate(BattleUnit *battleUnit)
             }
         } else if (buttons & PAD_CROSS) {
             seVoiceStartDefaultCall(SE_VOICE_CANCEL);
-            battleFlagClearB();
-            battlePendingCommit();
+            vpadEtherMenuClose();
+            battleTextSceneEnd();
             gAdvanceBlock.step = 0;
         }
         break;
     case 11:
-        recordQueueShowTargets(battleUnit);
-        gAdvanceBlock.pickedTarget = recordQueueCursorValue(battleUnit);
+        targetQueueShow(battleUnit);
+        gAdvanceBlock.pickedTarget = targetQueueCursorTarget(battleUnit);
         if (buttons & PAD_CIRCLE) {
-            advanceSetPhaseThree(battleUnit);
+            advanceEntryKindSet3(battleUnit);
             seVoiceStartDefaultCall(SE_VOICE_CONFIRM);
             sceneDisableBlockFlags();
             gAdvanceBlock.step = 2;
@@ -359,20 +359,20 @@ s32 advanceMenuUpdate(BattleUnit *battleUnit)
         }
         break;
     case 12:
-        vpadBattleSlotMenuBuild(battleUnit);
-        unitTargetApplyPrimary(battleUnit);
+        vpadBattleItemMenuBuild(battleUnit);
+        unitCamShotTargetPrimary(battleUnit);
         gAdvanceBlock.step = 0xD;
     case 13:
-        menuValue = vpadBattleSlotMenuSelect(battleUnit);
+        menuValue = vpadBattleItemMenuSelect(battleUnit);
         if (buttons & PAD_CIRCLE) {
             if (menuValue != 0) {
                 gAdvanceBlock.entryIndex = menuValue;
-                selectedEntry = battleSlotGet(menuValue);
+                selectedEntry = battleItemRecordGet(menuValue);
                 gAdvanceBlock.entry = selectedEntry;
-                recordQueueBuildTargets(battleUnit, selectedEntry);
+                targetQueueBuild(battleUnit, selectedEntry);
                 seVoiceStartDefaultCall(SE_VOICE_CONFIRM);
-                battleFlagClearC();
-                battlePendingCommit();
+                vpadBattleItemMenuClose();
+                battleTextSceneEnd();
                 if (gAdvanceBlock.entry->flags & 1) {
                     battleCameraResetFacing();
                 }
@@ -382,16 +382,16 @@ s32 advanceMenuUpdate(BattleUnit *battleUnit)
             }
         } else if (buttons & PAD_CROSS) {
             seVoiceStartDefaultCall(SE_VOICE_CANCEL);
-            battleFlagClearC();
-            battlePendingCommit();
+            vpadBattleItemMenuClose();
+            battleTextSceneEnd();
             gAdvanceBlock.step = 0;
         }
         break;
     case 14:
-        recordQueueShowTargets(battleUnit);
-        gAdvanceBlock.pickedTarget = recordQueueCursorValue(battleUnit);
+        targetQueueShow(battleUnit);
+        gAdvanceBlock.pickedTarget = targetQueueCursorTarget(battleUnit);
         if (buttons & PAD_CIRCLE) {
-            contextSetPhaseFive(battleUnit);
+            advanceEntryKindSet5(battleUnit);
             seVoiceStartDefaultCall(SE_VOICE_CONFIRM);
             sceneDisableBlockFlags();
             gAdvanceBlock.step = 2;
@@ -403,36 +403,36 @@ s32 advanceMenuUpdate(BattleUnit *battleUnit)
         break;
     case 15:
         vpadActionMenuBuild(battleUnit);
-        unitTargetApplyPrimary(battleUnit);
+        unitCamShotTargetPrimary(battleUnit);
         gAdvanceBlock.step = 0x10;
     case 16:
         menuValue = vpadActionMenuSelect(battleUnit);
         if (buttons & PAD_CIRCLE) {
             if (menuValue != 0) {
                 gAdvanceBlock.entryIndex = menuValue;
-                selectedEntry = battleActionEntryGet(menuValue);
+                selectedEntry = battleSpecialEntryGet(menuValue);
                 gAdvanceBlock.entry = selectedEntry;
-                recordQueueBuildTargets(battleUnit, selectedEntry);
+                targetQueueBuild(battleUnit, selectedEntry);
                 seVoiceStartDefaultCall(SE_VOICE_CONFIRM);
-                battleFlagClearD();
-                battlePendingCommit();
+                vpadActionMenuClose();
+                battleTextSceneEnd();
                 gAdvanceBlock.step = 0x11;
             } else {
                 seVoiceStartDefaultCall(SE_VOICE_REFUSE);
             }
         } else if (buttons & PAD_CROSS) {
             seVoiceStartDefaultCall(SE_VOICE_CANCEL);
-            battleFlagClearD();
-            battlePendingCommit();
+            vpadActionMenuClose();
+            battleTextSceneEnd();
             gAdvanceBlock.step = 0;
         }
         break;
     case 17:
-        recordQueueShowTargets(battleUnit);
-        gAdvanceBlock.pickedTarget = recordQueueCursorValue(battleUnit);
+        targetQueueShow(battleUnit);
+        gAdvanceBlock.pickedTarget = targetQueueCursorTarget(battleUnit);
         if (buttons & PAD_CIRCLE) {
-            if (unitStockSlotUsable(battleUnit, gAdvanceBlock.entryIndex) != 0) {
-                contextSetPhaseFour(battleUnit);
+            if (unitSpecialAttackUsable(battleUnit, gAdvanceBlock.entryIndex) != 0) {
+                advanceEntryKindSet4(battleUnit);
                 seVoiceStartDefaultCall(SE_VOICE_CONFIRM);
                 sceneDisableBlockFlags();
                 gAdvanceBlock.step = 2;
@@ -448,23 +448,23 @@ s32 advanceMenuUpdate(BattleUnit *battleUnit)
         }
         break;
     case 18:
-        contextSetPhaseSix(battleUnit);
-        unitTargetApplyTertiary(battleUnit);
+        advanceEntryKindSet6(battleUnit);
+        unitCamShotTargetTertiary(battleUnit);
         gAdvanceBlock.step = 2;
         break;
     case 19:
         vpadReservePanelsUpdate(battleUnit);
-        unitTargetApplyPrimary(battleUnit);
+        unitCamShotTargetPrimary(battleUnit);
         gAdvanceBlock.step = 0x14;
     case 20:
         menuValue = activeSlotGetValue(battleUnit);
         if (buttons & PAD_CIRCLE) {
             if (menuValue != 0) {
-                contextSetPhaseSeven(battleUnit);
-                targetingSlotClearWhenEnabled(battleUnit);
+                advanceEntryKindSet7(battleUnit);
+                cursorMemoryClearWhenEnabled(battleUnit);
                 seVoiceStartDefaultCall(SE_VOICE_CONFIRM);
-                battleFlagClearE();
-                battlePendingCommit();
+                vpadReserveMenuClose();
+                battleTextSceneEnd();
                 gAdvanceBlock.entryIndex = menuValue;
                 gAdvanceBlock.step = 2;
             } else {
@@ -472,20 +472,20 @@ s32 advanceMenuUpdate(BattleUnit *battleUnit)
             }
         } else if (buttons & PAD_CROSS) {
             seVoiceStartDefaultCall(SE_VOICE_CANCEL);
-            battleFlagClearE();
-            battlePendingCommit();
+            vpadReserveMenuClose();
+            battleTextSceneEnd();
             gAdvanceBlock.step = 0;
         }
         break;
     case 21:
-        contextSetPhaseEight(battleUnit);
+        advanceEntryKindSet8(battleUnit);
         gAdvanceBlock.step = 2;
         break;
     }
 
     if (gAdvanceBlock.entryKind != 0 && gAdvanceBlock.entryKind != 0xA) {
         advanceFillCommand(battleUnit, &command, (s32) gAdvanceBlock.pickedTarget);
-        monsCommandQueueAdd(battleUnit, &command);
+        actionCommandQueueAdd(battleUnit, &command);
         if (gAdvanceBlock.entryKind == 9) {
             return 1;
         }
@@ -494,7 +494,7 @@ s32 advanceMenuUpdate(BattleUnit *battleUnit)
 }
 
 /*
- * While R1 or R2 is held, applies the level mode to the party unit picked by the pad: SQUARE picks
+ * While R1 or R2 is held, gives the Boost to the party unit picked by the pad: SQUARE picks
  * slot 0, TRIANGLE slot 1 and CIRCLE slot 2; without one of them nothing is applied. Returns 1 while
  * R1 or R2 is held.
  */
@@ -517,7 +517,7 @@ s32 advanceBoostInput(void)
         if (pickedSlot != -1) {
             unitTblGet(0, &units);
             if (units[pickedSlot] != 0 && calcBoostChk(units[pickedSlot], 1) != 0) {
-                actorApplyLevelMode(units[pickedSlot], 1);
+                unitBoostApply(units[pickedSlot], 1);
                 counterBlockIncrementBoost();
                 vpadActionDisable();
             } else {
@@ -531,24 +531,24 @@ s32 advanceBoostInput(void)
 }
 
 /*
- * Applies a level mode to levelOwner: stores it in the unit table, binds the vpad with the flag
- * for a lookup key at or above BATTLE_UNIT_COUNT, spawns effect 0x12 and plays SE 0x20.
+ * Gives the Boost to boostedUnit: stores it in the Boost grid column boostColumn (1 costs one stock), binds the vpad
+ * lane with the flag for a lookup key at or above BATTLE_UNIT_COUNT, spawns effect 0x12 and plays SE 0x20.
  */
-void actorApplyLevelMode(BattleUnit *levelOwner, s32 vpadBindMode)
+void unitBoostApply(BattleUnit *boostedUnit, s32 boostColumn)
 {
-    s32 levelValue;
-    int isBelowLevelLimit;
-    s32 isAtOrAboveLevelLimit;
-    levelValue = levelOwner->stats->lookupKey;
-    isBelowLevelLimit = levelValue < BATTLE_UNIT_COUNT;
-    isAtOrAboveLevelLimit = isBelowLevelLimit == 0;
-    battleUnitTableStore(levelOwner, vpadBindMode);
-    vpadBindLookupKey(levelOwner, isAtOrAboveLevelLimit, vpadBindMode);
-    unitSpawnSef(levelOwner, ROBO_EFFECT_CATEGORY, 0x12);
+    s32 lookupKey;
+    int isBelowUnitCount;
+    s32 isAtOrAboveUnitCount;
+    lookupKey = boostedUnit->stats->lookupKey;
+    isBelowUnitCount = lookupKey < BATTLE_UNIT_COUNT;
+    isAtOrAboveUnitCount = isBelowUnitCount == 0;
+    boostGridStore(boostedUnit, boostColumn);
+    vpadBindLookupKey(boostedUnit, isAtOrAboveUnitCount, boostColumn);
+    unitSpawnSef(boostedUnit, ROBO_EFFECT_CATEGORY, 0x12);
     seVoiceStartDefaultCall(0x20);
 }
 
-/* kept: the menu timer, its name (gAdvanceMenuTimer) is a proposal for the integrator. */
+/* Frames the main menu has been open; reset by advanceReset. */
 static s32 gAdvanceMenuTimer;
 
 /* Enables the vpad for the unit, clears the entry kind and the menu timer. */
@@ -558,51 +558,52 @@ void advanceReset(BattleUnit *battleUnit) {
     gAdvanceMenuTimer = 0;
 }
 
-void vpadActorSet(s32);
+void cellMarkerSetActor(s32);
 
+/* One row of the table that maps a panel line id to the first menu step of its command. */
 typedef struct AdvancePhaseEntry {
-    s32 hitResult;
+    s32 panelLine;
     s32 menuStep;
 } AdvancePhaseEntry;
 
-extern AdvancePhaseEntry gHitResultPhases[];
+extern AdvancePhaseEntry gPanelLineMenuSteps[];
 
 /*
  * The main menu of the advance: holding up or down sets the menu timer, the primary target is
- * applied at ADVANCE_MENU_TIMEOUT, CIRCLE picks the step of the slot value from gHitResultPhases
- * (the table ends with a zero value) and CROSS clears the pending state. The timer then counts up.
+ * applied at ADVANCE_MENU_TIMEOUT, CIRCLE picks the step of the panel line (the slot value) from gPanelLineMenuSteps
+ * (the table ends with a zero line) and CROSS clears the pending state. The timer then counts up.
  */
 void advanceMainMenuUpdate(BattleUnit *battleUnit)
 {
     s32 pressed;
     s32 held;
-    s32 hitResult;
+    s32 panelLine;
     s32 i;
 
     pressed = dataVPadReadButtons(1);
     held = dataVPadReadButtons(2);
-    hitResult = vpadSlotValueGet(battleUnit);
+    panelLine = vpadSlotValueGet(battleUnit);
     if (held & (PAD_UP | PAD_DOWN)) {
         gAdvanceMenuTimer = ADVANCE_MENU_TIMER_HOLD;
     }
     if (gAdvanceMenuTimer == ADVANCE_MENU_TIMEOUT) {
-        unitTargetApplyPrimary(battleUnit);
-        vpadActorSet(0);
+        unitCamShotTargetPrimary(battleUnit);
+        cellMarkerSetActor(0);
     }
     if (pressed & PAD_CIRCLE) {
-        if (hitResult != 0) {
+        if (panelLine != 0) {
             seVoiceStartDefaultCall(SE_VOICE_CONFIRM);
             vpadDisableChannels();
             gAdvanceBlock.step = 2;
-            for (i = 0; gHitResultPhases[i].hitResult != 0; i++) {
-                if (hitResult == gHitResultPhases[i].hitResult) {
-                    gAdvanceBlock.step = gHitResultPhases[i].menuStep;
+            for (i = 0; gPanelLineMenuSteps[i].panelLine != 0; i++) {
+                if (panelLine == gPanelLineMenuSteps[i].panelLine) {
+                    gAdvanceBlock.step = gPanelLineMenuSteps[i].menuStep;
                     break;
                 }
             }
             if (gAdvanceMenuTimer >= ADVANCE_MENU_TIMEOUT) {
-                if (hitResult == 1 || hitResult == 8 || hitResult == 9) {
-                    battlePendingCommit();
+                if (panelLine == 1 || panelLine == 8 || panelLine == 9) {
+                    battleTextSceneEnd();
                 }
             }
         } else {
@@ -615,39 +616,39 @@ void advanceMainMenuUpdate(BattleUnit *battleUnit)
 }
 
 /* Sets the entry kind of the advance to N (the command kind the menu chose). */
-void contextSetPhaseNine(BattleUnit *battleUnit) {
+void advanceEntryKindSet9(BattleUnit *battleUnit) {
     gAdvanceBlock.entryKind = 9;
 }
 
-void advanceSetPhaseOne(BattleUnit *battleUnit) {
+void advanceEntryKindSet1(BattleUnit *battleUnit) {
     gAdvanceBlock.entryKind = 1;
 }
 
-void advanceSetPhaseTwo(BattleUnit *battleUnit) {
+void advanceEntryKindSet2(BattleUnit *battleUnit) {
     gAdvanceBlock.entryKind = 2;
 }
 
-void advanceSetPhaseThree(BattleUnit *battleUnit) {
+void advanceEntryKindSet3(BattleUnit *battleUnit) {
     gAdvanceBlock.entryKind = 3;
 }
 
-void contextSetPhaseFive(BattleUnit *battleUnit) {
+void advanceEntryKindSet5(BattleUnit *battleUnit) {
     gAdvanceBlock.entryKind = 5;
 }
 
-void contextSetPhaseFour(BattleUnit *battleUnit) {
+void advanceEntryKindSet4(BattleUnit *battleUnit) {
     gAdvanceBlock.entryKind = 4;
 }
 
-void contextSetPhaseSix(BattleUnit *battleUnit) {
+void advanceEntryKindSet6(BattleUnit *battleUnit) {
     gAdvanceBlock.entryKind = 6;
 }
 
-void contextSetPhaseSeven(BattleUnit *battleUnit) {
+void advanceEntryKindSet7(BattleUnit *battleUnit) {
     gAdvanceBlock.entryKind = 7;
 }
 
-void contextSetPhaseEight(BattleUnit *battleUnit) {
+void advanceEntryKindSet8(BattleUnit *battleUnit) {
     gAdvanceBlock.entryKind = 8;
 }
 
@@ -664,24 +665,24 @@ void advanceFillCommand(BattleUnit *battleUnit, BattleCommand *command, s32 argu
     switch (gAdvanceBlock.entryKind) {
     case 1:
         command->kind = 1;
-        keyCursor = roboKeyTableGet(battleUnit->stats->lookupKey) + gAdvanceBlock.entryIndex;
-        command->command = (s32) battleChunkedEntryGet(*keyCursor);
+        keyCursor = unitCommandListGet(battleUnit->stats->lookupKey) + gAdvanceBlock.entryIndex;
+        command->command = (s32) battleCommandEntryGet(*keyCursor);
         break;
     case 2:
         command->kind = 2;
-        command->command = (s32) battleItemEntryGet(gAdvanceBlock.entryIndex);
+        command->command = (s32) battleArtsEntryGet(gAdvanceBlock.entryIndex);
         break;
     case 3:
         command->kind = 3;
-        command->command = (s32) battleSlotEntryGet(gAdvanceBlock.entryIndex);
+        command->command = (s32) battleEtherEntryGet(gAdvanceBlock.entryIndex);
         break;
     case 5:
         command->kind = 4;
-        command->command = (s32) battleSlotGet(gAdvanceBlock.entryIndex);
+        command->command = (s32) battleItemRecordGet(gAdvanceBlock.entryIndex);
         break;
     case 4:
         command->kind = 5;
-        command->command = (s32) battleActionEntryGet(gAdvanceBlock.entryIndex);
+        command->command = (s32) battleSpecialEntryGet(gAdvanceBlock.entryIndex);
         break;
     case 6:
         command->kind = 0x1B;
@@ -711,11 +712,11 @@ void contextAdvanceState(void)
     AdvanceBlock *advanceBlock = &gAdvanceBlock;
     AdvanceBlock **advanceBlockPtr;
     advanceBlockPtr = &advanceBlock;
-    switch (advanceBlock->advanceState)
+    switch (advanceBlock->memoryCodeEventScreenDraw)
     {
         case 1:
             contextStartAdvance();
-            (*advanceBlockPtr)->advanceState = 2;
+            (*advanceBlockPtr)->memoryCodeEventScreenDraw = 2;
 
         case 2:
             if (contextPollAdvance() != 0)
@@ -732,7 +733,7 @@ void contextAdvanceState(void)
 
 /* Starts the queued monster commands. */
 void contextStartAdvance(void) {
-    monsCommandQueueRun();
+    actionCommandQueueRun();
 }
 
 /*
@@ -740,12 +741,12 @@ void contextStartAdvance(void) {
  * the state goes back to 1.
  */
 s32 contextPollAdvance(void) {
-    if (monsSecondaryQueueRun() == 0) {
-        if (monsSlotQueueEmpty() != 0) {
-            gAdvanceBlock.advanceState = 3;
+    if (actionStepQueueRun() == 0) {
+        if (actionCommandQueueEmpty() != 0) {
+            gAdvanceBlock.memoryCodeEventScreenDraw = 3;
             return 1;
         }
-        gAdvanceBlock.advanceState = 1;
+        gAdvanceBlock.memoryCodeEventScreenDraw = 1;
     }
     return 0;
 }
@@ -759,7 +760,7 @@ s32 contextFinishAdvance(void)
     if (unitCountCommandActive(2) == 0) {
         unitStatTurn(gAdvanceBlock.turnEndUnit);
         battleRecordBlockClear();
-        gAdvanceBlock.advanceState = 0;
+        gAdvanceBlock.memoryCodeEventScreenDraw = 0;
         gAdvanceBlock.turnEndUnit = 0;
         gAdvanceBlock.pending = 1;
         advanceCheckResult();
@@ -772,10 +773,10 @@ s32 contextFinishAdvance(void)
 s32 advanceIsFinished(void)
 {
     switch (gAdvanceBlock.advanceStatus) {
-    case ADVANCE_STATUS_SIDE1_DOWN:
-    case ADVANCE_STATUS_SIDE0_DOWN:
-    case ADVANCE_STATUS_RELEASE_SIDE1:
-    case ADVANCE_STATUS_RELEASE_SIDE2:
+    case ADVANCE_STATUS_VICTORY:
+    case ADVANCE_STATUS_DEFEAT:
+    case ADVANCE_STATUS_ESCAPED:
+    case ADVANCE_STATUS_ENEMIES_FLED:
         return 1;
     }
     return 0;
@@ -788,25 +789,25 @@ s32 advanceIsFinished(void)
 void advanceCheckResult(void) {
     gAdvanceBlock.advanceStatus = 0;
     if (unitLiveNumGet(0) == 0) {
-        gAdvanceBlock.advanceStatus = ADVANCE_STATUS_SIDE0_DOWN;
+        gAdvanceBlock.advanceStatus = ADVANCE_STATUS_DEFEAT;
     }
     if (unitLiveNumGet(1) == 0) {
-        gAdvanceBlock.advanceStatus = ADVANCE_STATUS_SIDE1_DOWN;
+        gAdvanceBlock.advanceStatus = ADVANCE_STATUS_VICTORY;
     }
     if (gAdvanceBlock.releaseSide == 1) {
-        gAdvanceBlock.advanceStatus = ADVANCE_STATUS_RELEASE_SIDE1;
-        battleResetEventFlagsNow();
+        gAdvanceBlock.advanceStatus = ADVANCE_STATUS_ESCAPED;
+        sceneLayoutTextClearNow();
     }
     if (gAdvanceBlock.releaseSide == 2) {
-        gAdvanceBlock.advanceStatus = ADVANCE_STATUS_RELEASE_SIDE2;
-        battleResetEventFlagsNow();
+        gAdvanceBlock.advanceStatus = ADVANCE_STATUS_ENEMIES_FLED;
+        sceneLayoutTextClearNow();
     }
 }
 
 /*
- * Queues the result motion of the advance status. SIDE1_DOWN queues command 0x10 or 8 for each
- * targetable side 0 unit and plays the sound of the unit in unk_34 (or of the first free side 0
- * unit). SIDE0_DOWN queues commands 0x19 (code 0x96) and 9 for each targetable side 1 unit. Then the
+ * Queues the result motion of the advance status. VICTORY queues command 0x10 or 8 for each
+ * targetable party unit and plays the sound of the unit in unk_34 (or of the first free side 0
+ * unit). DEFEAT queues commands 0x19 (code 0x96) and 9 for each targetable enemy unit. Then the
  * camera move and the vpad task are stopped.
  */
 void advanceQueueResultMotion(void)
@@ -818,15 +819,15 @@ void advanceQueueResultMotion(void)
     s32 i;
 
     switch (gAdvanceBlock.advanceStatus) {
-    case ADVANCE_STATUS_SIDE1_DOWN:
+    case ADVANCE_STATUS_VICTORY:
         sideUnitCount = unitTblGet(0, &units);
         for (i = 0; i < sideUnitCount; i++) {
             if (units[i] != 0 && !(units[i]->targetingFlags & BATTLE_UNIT_UNTARGETABLE)) {
-                if (!(gSbThreadBlock.threadFlags & 4)) command.command = 0x10; else command.command = 8;
+                if (!(gBattleRequest.battleFlags & 4)) command.command = 0x10; else command.command = 8;
                 unitCommandQueuePush(units[i], &command);
             }
         }
-        if (!(gSbThreadBlock.threadFlags & 4)) {
+        if (!(gBattleRequest.battleFlags & 4)) {
             motionUnit = advanceBlockGet()->lastEndedUnit;
             if (motionUnit != 0) {
                 if ((motionUnit->targetingFlags & BATTLE_UNIT_UNTARGETABLE) || calcStatGet(motionUnit, 0, 0x1000) != 0) {
@@ -838,13 +839,13 @@ void advanceQueueResultMotion(void)
                     }
                 }
                 if (motionUnit != 0) {
-                    unitTargetApplyIfSet(motionUnit);
+                    unitCamShotTargetIfSet(motionUnit);
                     unitSoundPlay(motionUnit, 2);
                 }
             }
         }
         break;
-    case ADVANCE_STATUS_SIDE0_DOWN:
+    case ADVANCE_STATUS_DEFEAT:
         sideUnitCount = unitTblGet(1, &units);
         for (i = 0; i < sideUnitCount; i++) {
             if (units[i] != 0 && !(units[i]->targetingFlags & BATTLE_UNIT_UNTARGETABLE)) {
@@ -855,10 +856,10 @@ void advanceQueueResultMotion(void)
                 unitCommandQueuePush(units[i], &command);
             }
         }
-        unitTableUpdateFlagged();
+        unitCamShotAllFlagged();
         break;
     }
-    xglStudioMainCameraMove();
+    vpadSceneFlagsClear();
     vpadTaskStop();
 }
 
@@ -867,8 +868,8 @@ s32 advanceStatusGet(void) {
     return gAdvanceBlock.advanceStatus;
 }
 
-/* .data: the hit result phase table of the advance menu (0x48 bytes; the last entry is the zero terminator). */
-AdvancePhaseEntry gHitResultPhases[9] = {
+/* .data: maps the panel line ids of the advance menu to their first menu step (0x48 bytes; the last entry is the zero terminator). */
+AdvancePhaseEntry gPanelLineMenuSteps[9] = {
     { 1, 3 },
     { 2, 6 },
     { 3, 9 },

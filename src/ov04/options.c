@@ -3,13 +3,13 @@
  */
 #include "common.h"
 #include "ov04/best_records.h"
-#include "main/tu060.h"
+#include "main/gameLoopRuntime.h"
 #include "ov04/options.h"
 #include "ov04/option_state.h"
 #include "ov04/board.h"
-#include "main/tu007.h"
+#include "main/xgl_pad.h"
 
-/* HEADER include/main/tu007.h (the same values; this file does not include it) */
+/* HEADER include/main/xgl_pad.h (the same values; this file does not include it) */
 
 /* Sets the default camera of board `board` of gBoardTable: focus (0, 4, 0), pitch 16, yaw 0, distance 1024. */
 void boardSetDefaultCamera(s16 board)
@@ -111,8 +111,8 @@ void optionStateInitDefaults(void)
             board->liftTravel[liftIndex] = LIFT_TRAVEL_NONE;
             board->liftDirection[liftIndex] = LIFT_DIRECTION_COLUMN_DOWN;
         }
-        board->counterA = 1;
-        board->counterB = 1;
+        board->quota = 1;
+        board->characterCount = 1;
         board->cameraFocus.vector.x = 8.5f;
         board->cameraFocus.vector.y = 1.5f;
         board->cameraFocus.vector.z = 11.5f;
@@ -227,11 +227,11 @@ void optionStageBitRangeSet(s16 firstBit, s16 lastBit)
     }
 }
 
-/* Recomputes the unlock flags of gOptionWords.flags from the save progress (saveStateIndexGet); unlockAll 1 unlocks
+/* Recomputes the unlock flags of gOptionWords.flags from the save progress (storyProgressGet); unlockAll 1 unlocks
    everything. Each unlock sets its character bits and the highest unlocked tier in gScreenModeControlStorage.unlockedStages. */
 void optionUnlocksUpdate(signed char unlockAll)
 {
-    int progress = saveStateIndexGet();
+    int progress = storyProgressGet();
 
     if (gOptionWords.flags & OPTION_MASTER_CODE) {
         gCheatCodesEnabled = 1;

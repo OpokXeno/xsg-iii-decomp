@@ -56,7 +56,7 @@ extern u32 MMathRandomMag01[];
 u32 MMathRandomNext(void)
 {
     u32 y;
-    int kk;
+    int twistIndex;
 
     if (MMathRandomIndex >= MT_STATE_WORDS)
     {
@@ -64,16 +64,16 @@ u32 MMathRandomNext(void)
         {
             MMathRandomSeed(0);
         }
-        for (kk = 0; kk < MT_STATE_WORDS - MT_TWIST_OFFSET; kk++)
+        for (twistIndex = 0; twistIndex < MT_STATE_WORDS - MT_TWIST_OFFSET; twistIndex++)
         {
-            y = (MMathRandomState[kk] & MT_UPPER_MASK) | (MMathRandomState[kk + 1] & MT_LOWER_MASK);
-            MMathRandomState[kk] = MMathRandomState[kk + MT_TWIST_OFFSET] ^ (y >> 1) ^ MMathRandomMag01[y & 1];
+            y = (MMathRandomState[twistIndex] & MT_UPPER_MASK) | (MMathRandomState[twistIndex + 1] & MT_LOWER_MASK);
+            MMathRandomState[twistIndex] = MMathRandomState[twistIndex + MT_TWIST_OFFSET] ^ (y >> 1) ^ MMathRandomMag01[y & 1];
         }
-        for (; kk < MT_STATE_WORDS - 1; kk++)
+        for (; twistIndex < MT_STATE_WORDS - 1; twistIndex++)
         {
-            y = (MMathRandomState[kk] & MT_UPPER_MASK) | (MMathRandomState[kk + 1] & MT_LOWER_MASK);
-            MMathRandomState[kk] =
-                MMathRandomState[kk + (MT_TWIST_OFFSET - MT_STATE_WORDS)] ^ (y >> 1) ^ MMathRandomMag01[y & 1];
+            y = (MMathRandomState[twistIndex] & MT_UPPER_MASK) | (MMathRandomState[twistIndex + 1] & MT_LOWER_MASK);
+            MMathRandomState[twistIndex] =
+                MMathRandomState[twistIndex + (MT_TWIST_OFFSET - MT_STATE_WORDS)] ^ (y >> 1) ^ MMathRandomMag01[y & 1];
         }
         y = (MMathRandomState[MT_STATE_WORDS - 1] & MT_UPPER_MASK) | (MMathRandomState[0] & MT_LOWER_MASK);
         MMathRandomState[MT_STATE_WORDS - 1] =
@@ -194,7 +194,7 @@ Vector4 *MMathNormalizeVector2(Vector4 *outVector, const Vector4 *inputVector);
 
 /*
  * Point between two Hermite keys: lhs + (rhs - lhs) * scale on x, y and z; w is 1.
- * Callers: MMathEvalHermiteKeys (tu139), the sef and sdv_packet key tracks (progress in scale).
+ * Callers: MMathEvalHermiteKeys and the sef and sdv_packet key tracks (progress in scale).
  */
 Vector4 *MMathLerpKeyPoint(Vector4 *outVector, const Vector4 *lhs, const Vector4 *rhs, float scale) {
     __asm__ __volatile__("lqc2 vf1, 0(%1)\n\t"
@@ -218,10 +218,8 @@ Vector4 *MMathLerpKeyPoint(Vector4 *outVector, const Vector4 *lhs, const Vector4
  * (packed two-per-register across vf2/vf3's x/y lanes), then accumulates
  * point_start*h1 + point_end*h2 + tangent_start*h3 + tangent_end*h4 into vf1
  * and stores it; vf1.w is forced to VF00's w (1.0) by the trailing vmove.w.
- * The prototype was corrected from the stale `void` shared.h declared for it
- * (no caller anywhere reads the return value, so the change is source-visible
- * only) to the `float *` the original object's `daddu v0,a0,zero` lead-in
- * requires, matching every other pointer-returning function of this TU.
+ * It returns outVector (the original object's `daddu v0,a0,zero` lead-in), like every other
+ * pointer-returning function of this TU.
  *
  * The parameter goes to VU0 through the library's fixed scratch GPR: $10
  * here (t2), because $8 and $9 would be the fifth and sixth argument
@@ -263,6 +261,8 @@ float *MMathCalcHermite(float *outVector, HermiteVector *tangent_first, HermiteV
     return outVector;
 }
 
+/* Catmull-Rom tangents of the segment from point_start to point_end: tangent_start = (point_end - point_prev) / 2 and
+ * tangent_end = (point_next - point_start) / 2. The 0.5 is the fixed-point 8 that vi5 holds (8 / 16). */
 void MMathCalcHermitePrm(HermiteVector *tangent_start, HermiteVector *tangent_end,
                           const HermiteVector *point_prev, const HermiteVector *point_start,
                           const HermiteVector *point_end, const HermiteVector *point_next)
@@ -510,6 +510,7 @@ Vector4 *MMathRad2DegVectorI(Vector4 *outVector, const Vector4 *inputVector)
     return outVector;
 }
 
+/* Unit vector of the xyz of inputVector, stored in outVector (vrsqrt of the squared length); w becomes 1. */
 Vector4 *MMathNormalizeVector2(Vector4 *outVector, const Vector4 *inputVector)
 {
     __asm__ __volatile__(
@@ -622,7 +623,7 @@ float MMathCalcLengthYZ(const Vector4 *vector)
     return length.x;
 }
 
-/* Distance from first to second (MMathCalcDist in X1). The original reserves a 16-byte frame
+/* Distance from first to second. The original reserves a 16-byte frame
  * that no instruction touches: without the unused `difference` local (the vector VU0 keeps in
  * vf1) gcc emits no stack adjustment. */
 float MMathCalcDist(const Vector4 *fromPoint, const Vector4 *toPoint)
@@ -676,7 +677,7 @@ float MMathCalcDistSquared(const Vector4 *fromPoint, const Vector4 *toPoint) {
     return difference.x;
 }
 
-/* Distance from first to second in the XZ plane (MMathCalcDistXZ in X1); the unused
+/* Distance from first to second in the XZ plane; the unused
  * `difference` local reproduces the 16-byte frame, as in MMathCalcDist. */
 float MMathCalcDistXZ(const Vector4 *fromPoint, const Vector4 *toPoint)
 {
@@ -700,7 +701,7 @@ float MMathCalcDistXZ(const Vector4 *fromPoint, const Vector4 *toPoint)
     return distanceXZ;
 }
 
-/* Unit vector from source towards target, stored at destination (MMathCalcDirVector in X1).
+/* Unit vector from fromPoint towards toPoint, stored at outVector.
  * A plain `return MMathNormalizeVector2(...)` compiles to a sibling call (`j`); the original
  * calls it with `jal` and returns its result, which the do { } while (0) reproduces. */
 Vector4 *MMathCalcDirVector(Vector4 *outVector, const Vector4 *fromPoint, const Vector4 *toPoint)
@@ -722,8 +723,8 @@ Vector4 *MMathCalcDirVector(Vector4 *outVector, const Vector4 *fromPoint, const 
     return normalized;
 }
 
-/* Heading in the XZ plane from first to second (MMathCalcDir in X1). The srsAtan2 result is
- * left in $f0 by the last call; the declared void return does not change that. */
+/* Heading in the XZ plane from fromPoint to toPoint, a float: the srsAtan2 result is left in $f0 by the last call,
+ * and the callers (rgDispModelRecord.c) read it as a float although this definition is declared void. */
 void MMathCalcDir(const Vector4 *fromPoint, const Vector4 *toPoint)
 {
     const Vector4 **origin;
@@ -765,6 +766,8 @@ Vector4 *MMathCalcAngle(Vector4 *outAngles, const Vector4 *fromPoint, const Vect
     return outAngles;
 }
 
+/* Hand-written VU0 block: outVector.xyz = lhs.xyz + rhs.w times a direction that the vcallms helpers
+ * compute from lhs and rhs. w is kept from lhs. */
 Vector4 *MMathCalcOffset(Vector4 *outVector, const Vector4 *lhs, const Vector4 *rhs)
 {
     __asm__ __volatile__(
@@ -790,6 +793,8 @@ Vector4 *MMathCalcOffset(Vector4 *outVector, const Vector4 *lhs, const Vector4 *
     return outVector;
 }
 
+/* Hand-written VU0 block, the xyz variant of MMathCalcOffset: outVector.xyz = lhs.xyz + an offset built
+ * from lhs and rhs with the vcallms helpers. w is kept from lhs. */
 Vector4 *MMathCalcOffsetXYZ(Vector4 *outVector, const Vector4 *lhs, const Vector4 *rhs)
 {
     __asm__ __volatile__(
@@ -810,6 +815,7 @@ Vector4 *MMathCalcOffsetXYZ(Vector4 *outVector, const Vector4 *lhs, const Vector
     return outVector;
 }
 
+/* Stores (lhs - rhs) * scale in the xyz of outVector; w is lhs.w. */
 Vector4 *MMathSubVectorMulS(Vector4 *outVector, const Vector4 *lhs, const Vector4 *rhs, float scale)
 {
     __asm__ __volatile__(
@@ -824,6 +830,7 @@ Vector4 *MMathSubVectorMulS(Vector4 *outVector, const Vector4 *lhs, const Vector
     return outVector;
 }
 
+/* Stores (lhs - rhs) / scale in the xyz of outVector (vdiv Q gives 1 / scale); w is lhs.w. */
 Vector4 *MMathSubVectorDivS(Vector4 *outVector, const Vector4 *lhs, const Vector4 *rhs, float scale)
 {
     __asm__ __volatile__(
@@ -840,6 +847,7 @@ Vector4 *MMathSubVectorDivS(Vector4 *outVector, const Vector4 *lhs, const Vector
     return outVector;
 }
 
+/* Component-wise quotient lhs / rhs in outVector; w is lhs.w. */
 Vector4 *MMathDivVector(Vector4 *outVector, const Vector4 *lhs, const Vector4 *rhs)
 {
     __asm__ __volatile__(
@@ -860,6 +868,7 @@ Vector4 *MMathDivVector(Vector4 *outVector, const Vector4 *lhs, const Vector4 *r
     return outVector;
 }
 
+/* Divides the xyz of inputVector by scale and stores them in outVector; w is kept from inputVector. */
 Vector4 *MMathDivVectorS(Vector4 *outVector, const Vector4 *inputVector, float scale)
 {
     __asm__ __volatile__(
@@ -874,6 +883,7 @@ Vector4 *MMathDivVectorS(Vector4 *outVector, const Vector4 *inputVector, float s
     return outVector;
 }
 
+/* Component-wise quotient lhs / rhs in outVector, including w. */
 Vector4 *MMathDivVector4(Vector4 *outVector, const Vector4 *lhs, const Vector4 *rhs)
 {
     __asm__ __volatile__(
@@ -897,6 +907,7 @@ Vector4 *MMathDivVector4(Vector4 *outVector, const Vector4 *lhs, const Vector4 *
     return outVector;
 }
 
+/* Divides all four components of inputVector by scale and stores them in outVector. */
 Vector4 *MMathDivVectorS4(Vector4 *outVector, const Vector4 *inputVector, float scale)
 {
     __asm__ __volatile__(
@@ -911,9 +922,9 @@ Vector4 *MMathDivVectorS4(Vector4 *outVector, const Vector4 *inputVector, float 
     return outVector;
 }
 
-/* 128-bit equality test: 1 when the two quadwords are identical, else 0. The hand-written MMI block
- * compares both doubleword halves of the xor mask; the sibling below differs only in the permute
- * before the second movn. The original keeps an untouched 16-byte frame: the unused scratch quadword. */
+/* Equality test of x, y and z: 1 when the two vectors agree on those three words, else 0; w is never compared (the
+ * low doubleword of the xor mask is tested, then pexew swaps words 0 and 2 and the low doubleword is tested again,
+ * so word 3 is never in it). The sibling below differs in the permute before the second movn. The original keeps an untouched 16-byte frame: the unused scratch quadword. */
 int MMathIsVectorEqual(const Vector4 *lhs, const Vector4 *rhs)
 {
     int equal;
@@ -933,6 +944,7 @@ int MMathIsVectorEqual(const Vector4 *lhs, const Vector4 *rhs)
     return equal;
 }
 
+/* 1 when all four words of the two quadwords are equal, else 0. */
 int MMathIsVectorEqual4(const Vector4 *lhs, const Vector4 *rhs)
 {
     int equal;
@@ -971,6 +983,7 @@ float MMathVectorDotProduct(const Vector4 *lhs, const Vector4 *rhs)
     return product.x;
 }
 
+/* Stores the cross product of the xyz of lhs and rhs in outVector. w is set from vf0, which holds 1.0. */
 Vector4 *MMathVectorCrossProduct(Vector4 *outVector, const Vector4 *lhs, const Vector4 *rhs)
 {
     __asm__ __volatile__(
@@ -984,6 +997,7 @@ Vector4 *MMathVectorCrossProduct(Vector4 *outVector, const Vector4 *lhs, const V
     return outVector;
 }
 
+/* Stores lhs * (1 - parameter) + rhs * parameter in the xyz of outVector; w is lhs.w. */
 Vector4 *MMathVectorInterpolation(Vector4 *outVector, const Vector4 *lhs, const Vector4 *rhs, float parameter)
 {
     __asm__ __volatile__(
@@ -1053,6 +1067,7 @@ Matrix4 *MMathRotateMatrixX(Matrix4 *outMatrix, Matrix4 *matrix, float angle)
     return outMatrix;
 }
 
+/* Rotates matrix about the Y axis by angle (MMathUnitMatrix as base when null; see the family comment above). */
 Matrix4 *MMathRotateMatrixY(Matrix4 *outMatrix, Matrix4 *matrix, float angle)
 {
     __asm__ __volatile__(
@@ -1082,6 +1097,7 @@ Matrix4 *MMathRotateMatrixY(Matrix4 *outMatrix, Matrix4 *matrix, float angle)
     return outMatrix;
 }
 
+/* Rotates matrix about the Z axis by angle (MMathUnitMatrix as base when null; see the family comment above). */
 Matrix4 *MMathRotateMatrixZ(Matrix4 *outMatrix, Matrix4 *matrix, float angle)
 {
     __asm__ __volatile__(
@@ -1111,6 +1127,7 @@ Matrix4 *MMathRotateMatrixZ(Matrix4 *outMatrix, Matrix4 *matrix, float angle)
     return outMatrix;
 }
 
+/* Rotates matrix about X by angles.x, then about Y by angles.y (see the family comment above). */
 Matrix4 *MMathRotateMatrixXY(Matrix4 *outMatrix, Matrix4 *matrix, const Vector4 *angles)
 {
     __asm__ __volatile__(
@@ -1150,6 +1167,7 @@ Matrix4 *MMathRotateMatrixXY(Matrix4 *outMatrix, Matrix4 *matrix, const Vector4 
     return outMatrix;
 }
 
+/* Rotates matrix about Y by angles.y, then about X by angles.x (see the family comment above). */
 Matrix4 *MMathRotateMatrixYX(Matrix4 *outMatrix, Matrix4 *matrix, const Vector4 *angles)
 {
     __asm__ __volatile__(
@@ -1189,6 +1207,7 @@ Matrix4 *MMathRotateMatrixYX(Matrix4 *outMatrix, Matrix4 *matrix, const Vector4 
     return outMatrix;
 }
 
+/* Rotates matrix about X, then Y, then Z by the x, y and z angles (see the family comment above). */
 Matrix4 *MMathRotateMatrixXYZ(Matrix4 *outMatrix, Matrix4 *matrix, const Vector4 *angles)
 {
     __asm__ __volatile__(
@@ -1238,6 +1257,7 @@ Matrix4 *MMathRotateMatrixXYZ(Matrix4 *outMatrix, Matrix4 *matrix, const Vector4
     return outMatrix;
 }
 
+/* Rotates matrix about Y, then X, then Z by the y, x and z angles (see the family comment above). */
 Matrix4 *MMathRotateMatrixYXZ(Matrix4 *outMatrix, Matrix4 *matrix, const Vector4 *angles)
 {
     __asm__ __volatile__(
@@ -1287,6 +1307,7 @@ Matrix4 *MMathRotateMatrixYXZ(Matrix4 *outMatrix, Matrix4 *matrix, const Vector4
     return outMatrix;
 }
 
+/* Rotates matrix about Z, then X, then Y by the z, x and y angles (see the family comment above). */
 Matrix4 *MMathRotateMatrixZXY(Matrix4 *outMatrix, Matrix4 *matrix, const Vector4 *angles)
 {
     __asm__ __volatile__(
@@ -1336,6 +1357,7 @@ Matrix4 *MMathRotateMatrixZXY(Matrix4 *outMatrix, Matrix4 *matrix, const Vector4
     return outMatrix;
 }
 
+/* Rotates matrix about Z, then Y, then X by the z, y and x angles (see the family comment above). */
 Matrix4 *MMathRotateMatrixZYX(Matrix4 *outMatrix, Matrix4 *matrix, const Vector4 *angles)
 {
     __asm__ __volatile__(
@@ -1388,6 +1410,7 @@ Matrix4 *MMathRotateMatrixZYX(Matrix4 *outMatrix, Matrix4 *matrix, const Vector4
 Matrix4 *MMathMulMatrix(Matrix4 *outMatrix, Matrix4 *rhs, Matrix4 *lhs);
 Matrix4 *MMathScaleMatrix(Matrix4 *outMatrix, Matrix4 *matrix, const Vector4 *scale);
 
+/* outVector = vector times matrix in the row-vector convention: the rows of matrix weighted by vector.x, y, z and w. */
 Vector4 *MMathApplyMatrix(Vector4 *outVector, Matrix4 *matrix, const Vector4 *vector)
 {
     __asm__ __volatile__(
@@ -1406,7 +1429,7 @@ Vector4 *MMathApplyMatrix(Vector4 *outVector, Matrix4 *matrix, const Vector4 *ve
 }
 
 /*
- * MMathMulMatrix (X1 computes the same 4x4 product): out receives the product lhs x rhs in the
+ * MMathMulMatrix: out receives the product lhs x rhs in the
  * row-vector convention of MMathApplyMatrix (each row of lhs times rhs). Returns out.
  */
 Matrix4 *MMathMulMatrix(Matrix4 *outMatrix, Matrix4 *rhs, Matrix4 *lhs) {
@@ -1441,6 +1464,7 @@ Matrix4 *MMathMulMatrix(Matrix4 *outMatrix, Matrix4 *rhs, Matrix4 *lhs) {
     return outMatrix;
 }
 
+/* outMatrix row i = matrix row i times the i-th component of scale (x, y, z, w). */
 Matrix4 *MMathScaleMatrix(Matrix4 *outMatrix, Matrix4 *matrix, const Vector4 *scale)
 {
     __asm__ __volatile__(
@@ -1511,6 +1535,7 @@ Matrix4 *MMathScaleMatrixS(Matrix4 *outMatrix, const Matrix4 *matrix, float scal
     return outMatrix;
 }
 
+/* outMatrix = matrix with row 3 moved by translation: row 3 + tx * row 0 + ty * row 1 + tz * row 2. Rows 0..2 are copied. */
 Matrix4 *MMathTranslateMatrix(Matrix4 *outMatrix, Matrix4 *matrix, const Vector4 *translation)
 {
     __asm__ __volatile__(
@@ -1696,6 +1721,8 @@ Vector4 *MMathCalcAngleMatrixZ(Vector4 *outAngles, Matrix4 *matrix)
     return outAngles;
 }
 
+/* Transforms point by matrix, divides by w (vdiv Q), scales the xyz by the camera screenScale and adds screenOffset.
+ * The result is stored as fixed point: x and y with 4 fraction bits, z and w as integers. */
 void MMathRotTransPers(Vector4 *outVector, const XglCamera *camera, const Matrix4 *matrix, const Vector4 *point)
 {
     __asm__ __volatile__(

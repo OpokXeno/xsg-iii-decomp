@@ -6,7 +6,8 @@
 
 /* Functions of ov04/helpers.c that other OV04 files call. */
 unsigned int colorScaleChannels(unsigned int color, float scale);
-void scratchpadSetValueEnd(s16 scratchpadValue);
-void scratchpadSetValueStart(s16 scratchpadValue);
+/* Screen fade from black (scratchpad command 23, mode 0) and to black (mode 1); the value is the length in frames. */
+void screenFadeFromBlack(s16 scratchpadValue);
+void screenFadeToBlack(s16 scratchpadValue);
 
 #endif

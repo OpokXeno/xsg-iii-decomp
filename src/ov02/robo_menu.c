@@ -10,7 +10,7 @@
 #include "ov02/robo_res.h"
 #include "ov02/sound_effect.h"
 #include "main/runtime.h"
-#include "main/tu007.h"
+#include "main/xgl_pad.h"
 #include "ov02/robo_cmd.h"
 #include "ov02/robo_order.h"
 
@@ -48,8 +48,8 @@ typedef struct EntryActor {
     s32 mode4Requested; /* +0x238 */
     s32 mode1Requested; /* +0x23C */
     u8 unmodeled_240[0x600 - 0x240];
-    s32 stateTag;    /* +0x600 */
-    s32 actionState; /* +0x604 */
+    s32 textRecordCount; /* +0x600: the recordCount of a BattleTextRecordTable that lies past this actor (the actor is 0x2F0 bytes) */
+    s32 textListKind;    /* +0x604: which list of that table is built (0: list A, else list B) */
 } EntryActor;
 
 /* The hooks at BattleSourceTable.callbacks: onActorEnter takes the current actor, onActorSecond the actor and a pad pointer. */
@@ -117,7 +117,7 @@ s32 battleEntryStateFlush(EntryActor *actor);
 s32 battleTextRecordAppendTemplate(BattleTextRecordTable *table, u32 templateIndex, s32 usesFlagValue);
 void battleEntryHandlerSelect(s32 index);
 
-/* 0xC-byte entries of gEntryTemplateTable. */
+/* 0xC-byte entries of gEntryTemplateTable (the table really has 24 rows: gEntryFrameTable follows it as its last three). */
 typedef struct EntryTemplate {
     s32 firstTextIndex;                 /* +0x00: a string table index */
     s32 secondTextIndex;                     /* +0x04 */
@@ -206,9 +206,9 @@ void battleSourceTableInitWithCallback(void) {
 /* Runs the battle source callbacks for the pad record padState: the enter hook, then the second hook once the actor is settled. */
 void battleSourceCallbacksRun(void *padState) {
     extern BattleSourceTable gBattleSourceTable;
-    extern s32 roboActorIsSettled(BattleActor * actor);
+    extern s32 roboActorIsManual(BattleActor * actor);
     extern s32 seReleaseIfReady(void);
-    extern s32 soundSlotsAllFree(void);
+    extern s32 faceCutInsAllFree(void);
     extern s32 mainGetStatusB(void);
 
     if (gBattleSourceTable.entryEnabled == 0) {
@@ -220,7 +220,7 @@ void battleSourceCallbacksRun(void *padState) {
     if (gBattleSourceTable.currentActor == 0) {
         return;
     }
-    if (roboActorIsSettled(gBattleSourceTable.currentActor) == 0) {
+    if (roboActorIsManual(gBattleSourceTable.currentActor) == 0) {
         return;
     }
     if (gBattleSourceTable.callbacks->onActorEnter != 0) {
@@ -235,7 +235,7 @@ void battleSourceCallbacksRun(void *padState) {
     if (seReleaseIfReady() == 0) {
         return;
     }
-    if (soundSlotsAllFree() == 0) {
+    if (faceCutInsAllFree() == 0) {
         return;
     }
     if (mainGetStatusB() == 0) {
@@ -246,30 +246,30 @@ void battleSourceCallbacksRun(void *padState) {
 
 s32 padPressedAll();
 s32 padHeldAll();
-s32 seVoiceIsEnabled();
-s32 seVoiceAdvanceText();
-s32 mainSetPlaybackFlag();
+s32 battleMessageIsOpen();
+s32 battleMessageAdvance();
+s32 partyPanelsSetDisplayMode();
 s32 roboOrderCursorKey();
 
-/* Reads the voice pad record: while the voice is enabled, a press of the 0x800, 0x20 or 0x40 buttons advances the text.
+/* Reads the pad record of the message window text (the seVoice name is a leftover label: no voice plays here): while the message is enabled, a press of the 0x800, 0x20 or 0x40 buttons advances the text.
  * The playback flag is set while the held buttons 4 or 1 are down. */
-void seVoiceUpdateFlags(s32 padButtonsRecord) {
+void battleMessageUpdateFlags(s32 padButtonsRecord) {
     s32 voiceUnitSlot;
     voiceUnitSlot = roboOrderCursorKey();
     roboBattleUnitGet(voiceUnitSlot, gBattleEntrySourceFile, 0x107);
     if (padButtonsRecord == 0) {
         return;
     }
-    if (seVoiceIsEnabled() != 0) {
+    if (battleMessageIsOpen() != 0) {
         if ((padPressedAll(padButtonsRecord, 0x800) != 0) || (padPressedAll(padButtonsRecord, 0x20) != 0) || (padPressedAll(padButtonsRecord, 0x40) != 0)) {
-            seVoiceAdvanceText();
+            battleMessageAdvance();
         }
     }
     if ((padHeldAll(padButtonsRecord, 4) != 0) || (padHeldAll(padButtonsRecord, 1) != 0)) {
-        mainSetPlaybackFlag(1);
+        partyPanelsSetDisplayMode(1);
         return;
     }
-    mainSetPlaybackFlag(0);
+    partyPanelsSetDisplayMode(0);
 }
 
 s32 mainFrameUpdate();
@@ -282,14 +282,14 @@ void entryCancelCurrent(void) {
 /* Enters a battle actor as the current actor. A settled actor is bound to its unit and handler 1 runs; otherwise the think routine takes it and handler 0 runs. */
 void roboActorStartEntry(BattleActor *actor) {
     extern BattleSourceTable gBattleSourceTable;
-    extern s32 mainSetPlaybackMode(s32 mode);
-    extern s32 mainSetPlaybackFlag(s32 flag);
+    extern s32 targetPanelInfoLevelSet(s32 mode);
+    extern s32 partyPanelsSetDisplayMode(s32 flag);
     extern void mainClearPackStateA(void);
     extern void mainSequenceStart(void);
     extern s32 unitGetCommandUnitIndex(BattleActor * actor);
     extern s32 battleSlotHasUnitHandle(s32 unitIndex);
     extern s32 battleActorFirstOpponentSlot(BattleActor * actor);
-    extern s32 armedTriggerSetMode(s32, BattleActor *, void *, const char *, s32);
+    extern s32 battleCameraShotSet(s32, BattleActor *, void *, const char *, s32);
     extern void roboScriptEnqueueRequest(const char *text, s32 mode, BattleActor *target, s32 firstArg, s32 secondArg);
     void *battleUnit;
 
@@ -298,19 +298,19 @@ void roboActorStartEntry(BattleActor *actor) {
     gBattleSourceTable.actorSettled = 0;
     gBattleSourceTable.actorEntryStarted = 0;
     publishMaskSet(1);
-    mainSetPlaybackMode(2);
-    mainSetPlaybackFlag(0);
-    planeRingSetFlag0100(1);
-    if (roboActorIsSettled(actor) != 0) {
+    targetPanelInfoLevelSet(2);
+    partyPanelsSetDisplayMode(0);
+    esHudSetDamageNumbersLayer(1);
+    if (roboActorIsManual(actor) != 0) {
         gBattleSourceTable.actorSettled = 1;
         mainClearPackStateA();
         mainSequenceStart();
-        actor->unitIndex = unitGetCommandUnitIndex(actor);
-        if (battleSlotHasUnitHandle(actor->unitIndex) == 0) {
+        actor->targetSlot = unitGetCommandUnitIndex(actor);
+        if (battleSlotHasUnitHandle(actor->targetSlot) == 0) {
             battleActorStoreAndRefresh(actor, battleActorFirstOpponentSlot(actor));
         }
-        battleUnit = roboBattleUnitGet(actor->unitIndex, gBattleEntrySourceFile, 337);
-        armedTriggerSetMode(1, actor, battleUnit, gBattleEntrySourceFile, 337);
+        battleUnit = roboBattleUnitGet(actor->targetSlot, gBattleEntrySourceFile, 337);
+        battleCameraShotSet(1, actor, battleUnit, gBattleEntrySourceFile, 337);
         battleEntryHandlerSelect(1);
     } else {
         roboScriptEnqueueRequest(gEntryThinkName, 1, gBattleSourceTable.currentActor, 0, 0);
@@ -322,26 +322,26 @@ void roboActorStartEntry(BattleActor *actor) {
 void battleSourceEntryEnd(void) {
     extern BattleSourceTable gBattleSourceTable;
     BattleSourceTable *sourceTable;
-    extern void mainSetPlaybackMode(s32);
+    extern void targetPanelInfoLevelSet(s32);
     extern void mainActorPrepare(void);
-    extern void planeRingSetFlag0001(s32);
-    extern void planeRingSetFlag0002(s32);
-    extern void planeRingSetFlag0010(s32);
-    extern void planeRingSetFlag0040(s32);
-    extern void planeRingSetFlag0080(s32);
-    extern void planeRingSetFlagGroup(s32, s32);
+    extern void esHudSetCommandListLayer(s32);
+    extern void esHudSetGaugeLayer(s32);
+    extern void esHudSetEffectPoolLayer(s32);
+    extern void esHudSetKeyGuideLayer(s32);
+    extern void esHudSetSheetFrameLayer(s32);
+    extern void esHudSetUnitPanelLayer(s32, s32);
     extern void battleEntryHandlerSelect(s32);
 
-    mainSetPlaybackMode(0);
+    targetPanelInfoLevelSet(0);
     sourceTable = &gBattleSourceTable;
-    mainSetPlaybackFlag(0);
+    partyPanelsSetDisplayMode(0);
     mainActorPrepare();
-    planeRingSetFlag0001(0);
-    planeRingSetFlag0010(0);
-    planeRingSetFlag0040(0);
-    planeRingSetFlag0080(0);
-    planeRingSetFlag0002(0);
-    planeRingSetFlagGroup(5, 0);
+    esHudSetCommandListLayer(0);
+    esHudSetEffectPoolLayer(0);
+    esHudSetKeyGuideLayer(0);
+    esHudSetSheetFrameLayer(0);
+    esHudSetGaugeLayer(0);
+    esHudSetUnitPanelLayer(5, 0);
     sourceTable->currentActor = 0;
     sourceTable->entryEnabled = 0;
     sourceTable->actorSettled = 0;
@@ -350,12 +350,12 @@ void battleSourceEntryEnd(void) {
 }
 
 void publishEntryRecords(void);
-s32 cursorReset();
+s32 counterBoxReset();
 
-/* Publishes the entry records, then runs cursorReset. */
+/* Publishes the entry records, then runs counterBoxReset. */
 void publishEntryRecordsAndSync(void) {
     publishEntryRecords();
-    cursorReset();
+    counterBoxReset();
 }
 
 void entryTeardown(void);
@@ -388,17 +388,17 @@ void entryStopWait(void) {
 }
 
 void battleSlotsAndVoiceClear(void);
-s32 sceneEntryStopCurrent();
-s32 entryResetSeVoiceSlots();
+s32 entryCaptionHide();
+s32 entryLabelSlotsReset();
 
 /* Clears the battle slots and the voice, resets the voice slots and stops the current scene entry. */
 void entryTeardown(void) {
     battleSlotsAndVoiceClear();
-    entryResetSeVoiceSlots();
-    sceneEntryStopCurrent();
+    entryLabelSlotsReset();
+    entryCaptionHide();
 }
 
-s32 entryPrepareStart();
+s32 entryCaptionShow();
 
 /* Starts the entry with the text. sideMode is 2 for a player actor, 1 for an enemy actor and 0 without an actor. */
 void battleEntryStartWithMode(const char *text, BattleActor *actor, s32 actionFlags) {
@@ -411,7 +411,7 @@ void battleEntryStartWithMode(const char *text, BattleActor *actor, s32 actionFl
             sideMode = 1;
         }
     }
-    entryPrepareStart(text, actionFlags, sideMode);
+    entryCaptionShow(text, actionFlags, sideMode);
 }
 
 /* Starts the entry with the text and no actor. */
@@ -419,9 +419,9 @@ void battleEntryStartDefault(const char *text) {
     battleEntryStartWithMode(text, 0, 0);
 }
 
-s32 entrySyncStep(s32);
+s32 labelSlotBindActor(s32);
 
-/* For an enemy actor, passes its owner's battle unit handle (0 without an owner) to entrySyncStep. */
+/* For an enemy actor, passes its owner's battle unit handle (0 without an owner) to labelSlotBindActor. */
 void notifyOwnerHandle(EntryActor *actor) {
     s32 ownerHandle;
     EntryOwner *owner;
@@ -434,23 +434,23 @@ void notifyOwnerHandle(EntryActor *actor) {
     if (owner != 0) {
         ownerHandle = owner->battleUnitHandle;
     }
-    entrySyncStep(ownerHandle);
+    labelSlotBindActor(ownerHandle);
 }
 
-s32 recordQueueSetup();
-s32 recordSubmitQueued(s32, s32, s32);
+s32 hitReadoutShowTotal();
+s32 hitReadoutSetTotal(s32, s32, s32);
 
 /* Sets up the record queue and submits the queued amount and value. */
 void battleUnitSubmitQueuedValue(s32 unused, s32 queuedAmount, s32 queuedValue) {
-    recordQueueSetup();
-    recordSubmitQueued(queuedAmount, queuedValue, 0);
+    hitReadoutShowTotal();
+    hitReadoutSetTotal(queuedAmount, queuedValue, 0);
 }
 
-/* Submits the motion of actor at the given rate: a non-negative rate submits it plain and services the queue, a negative rate submits a release. A queued count of at least 1 is submitted last. */
-void battleActorMotionSubmit(BattleActor *actor, s32 modeMask, s32 queuedCount, s32 queuedValue, s32 queueSetupRequest, s32 submitRate, s32 serviceLimit) {
-    extern s32 recordSubmitPlain(struct XenoActor * motion, s32 rate, s32 mode);
-    extern s32 recordQueueService(s32 delta, s32 limit);
-    extern s32 recordSubmitRelease(struct XenoActor * motion, s32 rate, s32 mode, s32 ticks);
+/* Submits the damage and recovery numbers of actor (the motion submit) at the given rate: a non-negative rate submits it plain and services the queue, a negative rate submits a release. A queued count of at least 1 is submitted last. */
+void battleActorDamageNumberSubmit(BattleActor *actor, s32 modeMask, s32 queuedCount, s32 queuedValue, s32 queueSetupRequest, s32 submitRate, s32 serviceLimit) {
+    extern s32 damageNumberSubmitPlain(struct XenoActor * motion, s32 rate, s32 mode);
+    extern s32 hitReadoutSetPair(s32 delta, s32 limit);
+    extern s32 damageNumberSubmitTeal(struct XenoActor * motion, s32 rate, s32 mode, s32 ticks);
     s32 submitMode;
     struct XenoActor *motionActor;
 
@@ -464,21 +464,21 @@ void battleActorMotionSubmit(BattleActor *actor, s32 modeMask, s32 queuedCount, 
         submitMode = 2;
     }
     if (queueSetupRequest == 0) {
-        recordQueueSetup();
+        hitReadoutShowTotal();
     }
     if (submitRate >= 0) {
         motionActor = actor->battleUnit != 0 ? actor->battleUnit->motionActor : 0;
-        recordSubmitPlain(motionActor, submitRate, submitMode);
-        recordQueueService(submitRate - serviceLimit, serviceLimit);
+        damageNumberSubmitPlain(motionActor, submitRate, submitMode);
+        hitReadoutSetPair(submitRate - serviceLimit, serviceLimit);
         if (queuedCount >= 1) {
-            recordSubmitQueued(queuedCount, queuedValue, 0);
+            hitReadoutSetTotal(queuedCount, queuedValue, 0);
         }
     } else {
         submitRate = submitRate < 0 ? -submitRate : submitRate;
         motionActor = actor->battleUnit != 0 ? actor->battleUnit->motionActor : 0;
-        recordSubmitRelease(motionActor, submitRate, submitMode, 4);
+        damageNumberSubmitTeal(motionActor, submitRate, submitMode, 4);
         if (queuedCount >= 1) {
-            recordSubmitQueued(queuedCount, queuedValue, 0);
+            hitReadoutSetTotal(queuedCount, queuedValue, 0);
         }
     }
 }
@@ -525,7 +525,7 @@ s32 requestOwnerMode4(EntryActor *actor) {
     return requestDone;
 }
 
-s32 recordSubmitRelease(s32);
+s32 damageNumberSubmitTeal(s32);
 
 /* Releases the owner's battle unit handle (0 without an owner). */
 void actorOwnerHandleRelease(EntryActor *actor) {
@@ -537,30 +537,30 @@ void actorOwnerHandleRelease(EntryActor *actor) {
     if (owner != 0) {
         ownerHandle = owner->battleUnitHandle;
     }
-    recordSubmitRelease(ownerHandle);
+    damageNumberSubmitTeal(ownerHandle);
 }
 
 s32 planeRingSetFlag2000();
 
-/* Runs planeRingSetFlag2000. */
-void robotEntryUpdateStep(void) {
+/* Runs planeRingSetFlag2000 (shows the battle caption box). */
+void battleCaptionBoxShow(void) {
     planeRingSetFlag2000();
 }
 
-s32 planeRingSetFlag0100(s32);
-s32 seVoiceStateReset();
+s32 esHudSetDamageNumbersLayer(s32);
+s32 hitReadoutHide();
 
-/* Runs planeRingSetFlag0100 for entry slot sets 0 and 1, then clears the voice state. */
+/* Runs esHudSetDamageNumbersLayer for entry slot sets 0 and 1, then clears the voice state. */
 void battleSlotsAndVoiceClear(void) {
-    planeRingSetFlag0100(0);
-    planeRingSetFlag0100(1);
-    seVoiceStateReset();
+    esHudSetDamageNumbersLayer(0);
+    esHudSetDamageNumbersLayer(1);
+    hitReadoutHide();
 }
 
 /* Publishes the record of one battle unit slot that holds a handle, as record 5. */
 void publishEntryRecord(s32 battleUnitSlot) {
     extern s32 sceneSlotRecordApply();
-    extern s32 planeRingSetFlagGroup();
+    extern s32 esHudSetUnitPanelLayer();
     extern s32 battleUnitSnapshotFill();
     s32 unitSnapshot[UNIT_SNAPSHOT_WORDS];
     BattleActor *battleUnitHandle;
@@ -570,12 +570,12 @@ void publishEntryRecord(s32 battleUnitSlot) {
         if (battleActorHasUnitHandle(battleUnitHandle) != 0) {
             battleUnitSnapshotFill(&unitSnapshot[0], battleUnitHandle);
             sceneSlotRecordApply(5, &unitSnapshot[0]);
-            planeRingSetFlagGroup(5, 1);
+            esHudSetUnitPanelLayer(5, 1);
         }
     }
 }
 
-void planeRingSetFlag0008();
+void esHudSetCounterBoxLayer();
 void publishedCountSet();
 s32 roboRemainingEnemiesGet();
 s32 roboUnitTblIndexFind();
@@ -583,7 +583,7 @@ s32 roboUnitTblIndexFind();
 /* Publishes the records of the four battle unit slots that hold a handle, then the remaining enemy count. */
 void publishEntryRecords(void) {
     extern void sceneSlotRecordApply();
-    extern void planeRingSetFlagGroup();
+    extern void esHudSetUnitPanelLayer();
     extern void battleUnitSnapshotFill();
     s32 unitSnapshot[UNIT_SNAPSHOT_WORDS];
     s32 unitSlotCursor;
@@ -603,19 +603,19 @@ void publishEntryRecords(void) {
             battleUnitSnapshotFill(&unitSnapshot[0], battleUnitHandle);
             recordId = unitActorSlot + 1;
             sceneSlotRecordApply(recordId, &unitSnapshot[0]);
-            planeRingSetFlagGroup(recordId, 1);
+            esHudSetUnitPanelLayer(recordId, 1);
         }
     } while (unitSlotCursor < 4);
-    planeRingSetFlag0008(1);
+    esHudSetCounterBoxLayer(1);
     publishedCount = roboRemainingEnemiesGet();
     publishedCountSet(publishedCount);
 }
 
-/* Fills the entry info block of the battle source table from the owner's EP and maximum EP, clears the rest, then calls planeRingSetup. */
+/* Fills the entry info block of the battle source table from the owner's EP and maximum EP, clears the rest, then calls esEnGaugeSetup. */
 void battleEntryInfoFromOwner(EntryActor *actor) {
     extern BattleSourceTable gBattleSourceTable;
     extern const char gEntryRoboName[];
-    extern void planeRingSetup(s32 *);
+    extern void esEnGaugeSetup(s32 *);
     BattleSourceTable *sourceTable = &gBattleSourceTable;
     s32 *entryInfoWords = (s32 *) &sourceTable->entryInfo;
     EntryOwner *owner;
@@ -632,13 +632,13 @@ void battleEntryInfoFromOwner(EntryActor *actor) {
     entryInfoWords[2] = 0;
     entryInfoWords[4] = 0;
     entryInfoWords[3] = 0;
-    planeRingSetup(entryInfoWords);
+    esEnGaugeSetup(entryInfoWords);
 }
 
 /* Fills the entry info of the battle source table from the actor's unit: EP, the command queue with its names and costs, and the last command commandId. */
 void battleEntryInfoFromActor(BattleActor *actor, s32 commandId) {
     extern BattleSourceTable gBattleSourceTable;
-    extern void planeRingSetup(BattleEntryInfo * info);
+    extern void esEnGaugeSetup(BattleEntryInfo * info);
     extern void *memset(void *dst, s32 value, u32 size);
     BattleSourceTable *sourceTable;
     BattleEntryInfo *entryInfo;
@@ -666,7 +666,7 @@ void battleEntryInfoFromActor(BattleActor *actor, s32 commandId) {
     queueGetCommandInfo(actor, commandId, &commandInfo);
     entryInfo->lastName = commandInfo.name;
     entryInfo->lastCost = commandInfo.cost;
-    planeRingSetup(entryInfo);
+    esEnGaugeSetup(entryInfo);
 }
 
 /* Runs a battle menu command for menuMode 0..3: 0 starts the actor entry, 1..3 reset to slots 2..4. Without an open menu it prints the message. */
@@ -675,7 +675,7 @@ void battleMenuCommandRun(BattleActor *actor, s32 menuMode) {
     extern void startActorEntry(EntryActor * actor);
 
     if (battleMenuIsOpen() == 0) {
-        debugLogSourcePosition(gBattleEntrySourceFile, 631, gEntryMenuNotOpenFormat, actor->messageParam, menuMode);
+        debugLogSourcePosition(gBattleEntrySourceFile, 631, gEntryMenuNotOpenFormat, actor->name, menuMode);
         return;
     }
     if (menuMode == 0) {
@@ -693,14 +693,14 @@ void battleMenuCommandRun(BattleActor *actor, s32 menuMode) {
     }
 }
 
-/* Rebuilds the active source records from the robo order list: clears the ids, stores the id and record of every ordered battle unit, then runs planeRingSetFlag0020(1), valueTableStorePrefix and stateResetSystems. */
+/* Rebuilds the active source records from the robo order list: clears the ids, stores the id and record of every ordered battle unit, then runs esHudSetSceneGroupsLayer(1), valueTableStorePrefix and hudResetSceneGroupsAndDamageNumbers. */
 void battleActiveRecordsRebuild(void) {
     extern BattleSourceTable gBattleSourceTable;
     extern const char gEntryFaceCountAssert[56];
     extern s32 roboOrderEntryKey(s32 orderEntryIndex);
-    extern void planeRingSetFlag0020(s32 flag);
+    extern void esHudSetSceneGroupsLayer(s32 flag);
     extern void valueTableStorePrefix(s32 * ids);
-    extern void stateResetSystems(void);
+    extern void hudResetSceneGroupsAndDamageNumbers(void);
     BattleSourceTable *activeSourceTable = &gBattleSourceTable;
     BattleSourceRecord *orderedUnit;
     s32 slotIndex;
@@ -727,9 +727,9 @@ void battleActiveRecordsRebuild(void) {
             activeSourceTable->activeRecordCount += 1;
         }
     }
-    planeRingSetFlag0020(1);
+    esHudSetSceneGroupsLayer(1);
     valueTableStorePrefix(activeSourceTable->activeSourceIds);
-    stateResetSystems();
+    hudResetSceneGroupsAndDamageNumbers();
 }
 
 /* Calls pendingValueCommit with the index of every active source sourceRecord that is the given sourceRecord. */
@@ -845,29 +845,29 @@ void flushRecordList(void) {
     }
 }
 
-s32 slotRecord2CountDiff();
+s32 slotGlobalFadeFramesLeft();
 
-/* 1 while slotRecord2CountDiff is positive. */
+/* 1 while slotGlobalFadeFramesLeft is positive. */
 s32 entryQueueHasItems(void) {
-    return slotRecord2CountDiff() > 0;
+    return slotGlobalFadeFramesLeft() > 0;
 }
 
-s32 scratchpadSendCmd23Mode1(const s32 *);
+s32 filterGlobalFadeInStart(const s32 *);
 
 /* Flushes the default entry queue block. */
 void entryQueueFlushDefault(void) {
-    scratchpadSendCmd23Mode1(gEntryQueueDefaultBlock);
+    filterGlobalFadeInStart(gEntryQueueDefaultBlock);
 }
 
-s32 scratchpadSendCmd23Mode0(const s32 *);
+s32 filterGlobalFadeAwayStart(const s32 *);
 
 /* Flushes the alternate block when alternate is nonzero, else the primary block. */
 void entryQueueFlushSelected(s32 alternate) {
     if (alternate != 0) {
-        scratchpadSendCmd23Mode0(gEntryQueueAlternateBlock);
+        filterGlobalFadeAwayStart(gEntryQueueAlternateBlock);
         return;
     }
-    scratchpadSendCmd23Mode0(gEntryQueuePrimaryBlock);
+    filterGlobalFadeAwayStart(gEntryQueuePrimaryBlock);
 }
 
 /* An empty hook. */
@@ -880,14 +880,14 @@ void battleActionMenuOpen(BattleActor *actor) {
     extern BattleSourceTable gBattleSourceTable;
     extern s32 gEntryRecordTableA[0x608 / 4];
     extern void seStartDefaultVoice(s32 voice);
-    extern void planeRingSetFlag0001(s32 flag);
-    extern void planeRingSetFlag0002(s32 flag);
-    extern void planeRingSetFlag0040(s32 flag);
-    extern void planeRingSetFlag0080(s32 flag);
+    extern void esHudSetCommandListLayer(s32 flag);
+    extern void esHudSetGaugeLayer(s32 flag);
+    extern void esHudSetKeyGuideLayer(s32 flag);
+    extern void esHudSetSheetFrameLayer(s32 flag);
     extern void battleActorFaceTargetUnit(BattleActor * actor, s32 mode);
     extern void battleActorRequestSlotState(BattleActor * actor);
-    extern void setActorState(EntryActor * actor, s32 actionState);
-    extern s32 battleAnyReadySlotHasItems(BattleActor * actor);
+    extern void setActorState(EntryActor * actor, s32 listKind);
+    extern s32 battleAnyItemReady(BattleActor * actor);
     extern s32 battleActorIsSelectable(BattleActor * actor);
     extern s32 unitGetLinkedIndex(BattleActor * actor, s32 entryStarted);
     extern s32 roboModeIsActive(BattleActor * actor, s32 mode);
@@ -902,13 +902,13 @@ void battleActionMenuOpen(BattleActor *actor) {
     s32 firstValue;
 
     publishEntryRecords();
-    publishEntryRecord(actor->unitIndex);
-    battleSourceMarkUnitSlots(actor->unitIndex);
+    publishEntryRecord(actor->targetSlot);
+    battleSourceMarkUnitSlots(actor->targetSlot);
     seStartDefaultVoice(4);
-    planeRingSetFlag0001(1);
-    planeRingSetFlag0040(1);
-    planeRingSetFlag0080(1);
-    planeRingSetFlag0002(1);
+    esHudSetCommandListLayer(1);
+    esHudSetKeyGuideLayer(1);
+    esHudSetSheetFrameLayer(1);
+    esHudSetGaugeLayer(1);
     activeSourceTable->actionStarted = 1;
     battleActorFaceTargetUnit(actor, 0);
     battleActorRequestSlotState(actor);
@@ -927,7 +927,7 @@ void battleActionMenuOpen(BattleActor *actor) {
             activeSourceTable->textRecordIndex = battleTextRecordAppendTemplate(gEntryRecordTableA, 21, modeFlag);
         }
     }
-    firstValue = battleAnyReadySlotHasItems(actor);
+    firstValue = battleAnyItemReady(actor);
     battleTextRecordAppendTemplate(gEntryRecordTableA, 20, firstValue);
     battleTextRecordAppendTemplate(gEntryRecordTableA, 5, 1);
     battleTextRecordAppendTemplate(gEntryRecordTableA, 4, battleActorIsSelectable(actor));
@@ -996,10 +996,10 @@ void battleActionTextRecordUpdate(BattleActor *actor) {
  * The unit index then moves within its side (0x8000, 0x2000), and button 0x20 restarts the command chosen by the current pack field. */
 void roboTargetSelectByPad(BattleActor *actor, u8 *padRecordBytes) {
     extern s32 padPressedAll(u8 * p, s32 mask);
-    extern s32 flagsHaveBits32(u8 * p, s32 mask);
-    extern s32 padIsMaskHeld34(u8 * p, s32 mask);
+    extern s32 padDirectionPressedAll(u8 * p, s32 mask);
+    extern s32 padDirectionRepeatedAll(u8 * p, s32 mask);
     extern s32 mainReadPackCurrentField(void);
-    extern s32 planeRingSetFlag0010(s32 value);
+    extern s32 esHudSetEffectPoolLayer(s32 value);
     extern void packDispatchUpdate(s32 step);
     extern s32 battleTargetPickByDirection(s32 kind, s32 unitIndex, s32 lo, s32 hi, s32 unitIndexCopy);
     extern void mainStepPackCurrent(s32 step);
@@ -1025,32 +1025,32 @@ void roboTargetSelectByPad(BattleActor *actor, u8 *padRecordBytes) {
         } else if ((groupRepeated & 0x20) != 0) {
             packDispatchUpdate(5);
             seStartDefaultVoice(1);
-        } else if (padIsMaskHeld34(padRecordBytes, 0x1000) != 0) {
+        } else if (padDirectionRepeatedAll(padRecordBytes, 0x1000) != 0) {
             packDispatchUpdate(1);
             seStartDefaultVoice(1);
-        } else if (padIsMaskHeld34(padRecordBytes, 0x4000) != 0) {
+        } else if (padDirectionRepeatedAll(padRecordBytes, 0x4000) != 0) {
             packDispatchUpdate(2);
             seStartDefaultVoice(1);
         }
     }
-    unitIndex = actor->unitIndex;
+    unitIndex = actor->targetSlot;
     battleActorSideSlotRange(actor, 1, &sideFirstSlot, &sideEndSlot);
-    if (flagsHaveBits32(padRecordBytes, 0x8000)) {
+    if (padDirectionPressedAll(padRecordBytes, 0x8000)) {
         unitIndex = battleTargetPickByDirection(3, unitIndex, sideFirstSlot, sideEndSlot, unitIndex);
-    } else if (flagsHaveBits32(padRecordBytes, 0x2000)) {
+    } else if (padDirectionPressedAll(padRecordBytes, 0x2000)) {
         unitIndex = battleTargetPickByDirection(4, unitIndex, sideFirstSlot, sideEndSlot, unitIndex);
     }
-    if (actor->unitIndex != unitIndex) {
+    if (actor->targetSlot != unitIndex) {
         battleActorStoreAndRefresh(actor, unitIndex);
-        armedTriggerSetMode(1, actor, roboBattleUnitGet(actor->unitIndex, gBattleEntrySourceFile, 1003),
+        battleCameraShotSet(1, actor, roboBattleUnitGet(actor->targetSlot, gBattleEntrySourceFile, 1003),
                       gBattleEntrySourceFile, 1003);
         seStartDefaultVoice(1);
         publishEntryRecords();
-        publishEntryRecord(actor->unitIndex);
-        battleSourceMarkUnitSlots(actor->unitIndex);
+        publishEntryRecord(actor->targetSlot);
+        battleSourceMarkUnitSlots(actor->targetSlot);
     }
-    planeRingSetFlag0010(1);
-    actorSetOwnerMode(roboBattleUnitGet(actor->unitIndex, gBattleEntrySourceFile, 1013), 0);
+    esHudSetEffectPoolLayer(1);
+    actorSetOwnerMode(roboBattleUnitGet(actor->targetSlot, gBattleEntrySourceFile, 1013), 0);
     linkedIndex = mainReadPackCurrentField();
     unitSetLinkedIndex(actor, linkedIndex);
     if (padPressedAll(padRecordBytes, 0x20)) {
@@ -1108,7 +1108,8 @@ const char gEntryRoboZeroName[8] = "pRobo0";
  * EN: Strategy setting %d:%d %d%d */
 const char gEntryStrategyFormat[24] = "\xba" "\xee" "\xc0" "\xef" "\xc0" "\xdf" "\xc4" "\xea" " %d:%d %d%d";
 
-/* Two function pointers per entry, 12 entries (the handlers the asm functions call). */
+/* The handlers of the battle menu: read as eight rows of three pointers (open, per frame, pad), see battleEntryHandlerSelect;
+ * the [12][2] declaration only fixes the size. */
 void entryHookNoop(void);
 void entryPublishCurrent(s32 battleUnitHandle);
 void battleActionMenuOpen(BattleActor *actor);
@@ -1116,14 +1117,14 @@ void battleActionTextRecordUpdate(BattleActor *actor);
 void roboTargetSelectByPad(BattleActor *actor, u8 *slot);
 void battleCommandMenuBuild(BattleActor *commandUnit);
 void battleCommandMenuPadStep(BattleActor *actor, s32 padButtonsRecord);
-void battleModeMenuOpen(BattleActor *actor);
+void battleAnimaMenuOpen(BattleActor *actor);
 void battleRestartMenuPadStep(BattleActor *actor, s32 padButtonsRecord);
-void battleKeyMenuOpen(BattleActor *actor);
+void battleSpecialMenuOpen(BattleActor *actor);
 void battleQueueRestartPadStep(BattleActor *actor, s32 padButtonsRecord);
-void battleReadySlotMenuOpen(BattleActor *actor);
+void battleItemMenuOpen(BattleActor *actor);
 void battleActionKindPadStep(BattleActor *actor, PadRecord *padRecord);
 void battleActionTargetPadStep(BattleActor *actor, void *flagBlock);
-void battleStateTableBuild(EntryActor *actor);
+void battleStrategyMenuBuild(EntryActor *actor);
 void battleStrategyPadStep(EntryActor *actor, s32 pad);
 
 void (*const gEntryHandlerTable[12][2])() = {
@@ -1131,19 +1132,19 @@ void (*const gEntryHandlerTable[12][2])() = {
     { entryHookNoop, battleActionMenuOpen },
     { battleActionTextRecordUpdate, roboTargetSelectByPad },
     { battleCommandMenuBuild, 0 },
-    { battleCommandMenuPadStep, battleModeMenuOpen },
+    { battleCommandMenuPadStep, battleAnimaMenuOpen },
     { 0, battleRestartMenuPadStep },
-    { battleKeyMenuOpen, 0 },
-    { battleQueueRestartPadStep, battleReadySlotMenuOpen },
+    { battleSpecialMenuOpen, 0 },
+    { battleQueueRestartPadStep, battleItemMenuOpen },
     { 0, battleActionKindPadStep },
     { entryPublishCurrent, 0 },
-    { battleActionTargetPadStep, battleStateTableBuild },
+    { battleActionTargetPadStep, battleStrategyMenuBuild },
     { 0, battleStrategyPadStep },
 };
 
 const char gEntryMenuCountAssert[56] = "pConstructor->nNum < (int)NUM_OF(pConstructor->aMenu)";
 
-void setActorState(EntryActor *actor, s32 actionState);
+void setActorState(EntryActor *actor, s32 listKind);
 s32 battleTextRecordAppend(BattleTextRecordTable *table, const char *firstText, const char *secondText, s32 thirdValue, s32 flaggedValue, s32 fallbackValue, s32 usesFlagValue);
 s32 battleEntryStateFlush(EntryActor *actor);
 
@@ -1182,15 +1183,15 @@ void battleCommandMenuPadStep(BattleActor *actor, s32 padButtonsRecord) {
     s32 found;
 
     currentPackField = mainReadPackCurrentField();
-    if (padIsMaskHeld34(padButtonsRecord, 0x1000) != 0) {
+    if (padDirectionRepeatedAll(padButtonsRecord, 0x1000) != 0) {
         packDispatchUpdate(1);
         seStartDefaultVoice(1);
-    } else if (padIsMaskHeld34(padButtonsRecord, 0x4000) != 0) {
+    } else if (padDirectionRepeatedAll(padButtonsRecord, 0x4000) != 0) {
         packDispatchUpdate(2);
         seStartDefaultVoice(1);
     }
     battleEntryInfoFromActor(actor, currentPackField);
-    actorSetOwnerMode(roboBattleUnitGet(actor->unitIndex, gBattleEntrySourceFile, 0x45A), 0);
+    actorSetOwnerMode(roboBattleUnitGet(actor->targetSlot, gBattleEntrySourceFile, 0x45A), 0);
     if (padPressedAll(padButtonsRecord, 0x20) != 0) {
         if (currentPackField == 0) {
             seStartDefaultVoice(3);
@@ -1236,16 +1237,16 @@ void battleCommandMenuPadStep(BattleActor *actor, s32 padButtonsRecord) {
     }
 }
 
-/* Opens the mode menu of actor: texts 0xC to 0xE for the modes its owner has, then the table is finished. */
-void battleModeMenuOpen(BattleActor *actor) {
-    extern void armedTriggerSetMode(s32, void *, void *, const char *, s32);
+/* Opens the Anima menu of actor (the mode menu): texts 0xC to 0xE for the modes its owner has, then the table is finished. */
+void battleAnimaMenuOpen(BattleActor *actor) {
+    extern void battleCameraShotSet(s32, void *, void *, const char *, s32);
     extern u8 gEntryRecordTableB[0x608];
     extern s32 roboParamCanStartMode(BattleActor * actor, s32 mode);
     void *battleUnit;
 
-    battleUnit = roboBattleUnitGet(actor->unitIndex, gBattleEntrySourceFile, 0x4A8);
-    armedTriggerSetMode(0xE, actor, battleUnit, gBattleEntrySourceFile, 0x4A8);
-    battleActorSetDispatchMode(actor, 1);
+    battleUnit = roboBattleUnitGet(actor->targetSlot, gBattleEntrySourceFile, 0x4A8);
+    battleCameraShotSet(0xE, actor, battleUnit, gBattleEntrySourceFile, 0x4A8);
+    battleActorFaceHome(actor, 1);
     battleActorRequestSlotState(actor);
     setActorState((EntryActor *) gEntryRecordTableB, 5);
     if ((((EntryActor *) actor)->owner != 0 ? ((EntryActor *) actor)->owner->stats : 0)->modeNumber > 0) {
@@ -1261,7 +1262,7 @@ void battleModeMenuOpen(BattleActor *actor) {
 }
 
 u32 mainReadPackCurrentField(void);
-s32 padIsMaskHeld34(s32 padButtonsRecord, s32 mask);
+s32 padDirectionRepeatedAll(s32 padButtonsRecord, s32 mask);
 void packDispatchUpdate(s32 mode);
 void battleSourceEntryEnd(void);
 void startActorEntry(EntryActor *actor);
@@ -1272,12 +1273,12 @@ void battleRestartMenuPadStep(BattleActor *actor, s32 padButtonsRecord) {
     u32 currentPackField;
 
     currentPackField = mainReadPackCurrentField();
-    if (padIsMaskHeld34(padButtonsRecord, 0x1000) != 0) {
+    if (padDirectionRepeatedAll(padButtonsRecord, 0x1000) != 0) {
         packDispatchUpdate(1);
         seStartDefaultVoice(1);
         return;
     }
-    if (padIsMaskHeld34(padButtonsRecord, 0x4000) != 0) {
+    if (padDirectionRepeatedAll(padButtonsRecord, 0x4000) != 0) {
         packDispatchUpdate(2);
         seStartDefaultVoice(1);
         return;
@@ -1304,14 +1305,14 @@ void battleRestartMenuPadStep(BattleActor *actor, s32 padButtonsRecord) {
 
 void mainStepPackCurrent(s32 packIndex);
 
-/* Opens the key menu of actor: the key records (three for a battleKey below 0x12, else one) are appended with their two texts, level and mode-active flag, then the pack steps to the active mode. */
-void battleKeyMenuOpen(BattleActor *actor) {
+/* Opens the special attack menu of actor (the key menu): the key records (three for a battleKey below 0x12, else one) are appended with their two texts, level and mode-active flag, then the pack steps to the active mode. */
+void battleSpecialMenuOpen(BattleActor *actor) {
     extern s32 gEntryRecordTableB[0x608 / 4];
-    extern s32 armedTriggerSetMode(s32, void *, void *, const char *, s32);
-    extern s32 roboKeyRecordStat(BattleActor * actor, s32 index);
+    extern s32 battleCameraShotSet(s32, void *, void *, const char *, s32);
+    extern s32 roboKeySpecialTechGet(BattleActor * actor, s32 index);
     extern s32 roboModeIsActive(BattleActor * actor, s32 index);
-    extern s32 battleGetClampedLevel(s32 battleKey, s32 record);
-    extern s8 *battleActionEntryTextGet(s32 record, s32 which);
+    extern s32 specialAttackLevelGet(s32 battleKey, s32 record);
+    extern s8 *battleSpecialEntryTextGet(s32 record, s32 which);
     BattleStats *stats;
     void *battleUnit;
     s32 keyCount;
@@ -1324,9 +1325,9 @@ void battleKeyMenuOpen(BattleActor *actor) {
     s32 modeOk;
 
     keyCount = 1;
-    battleUnit = roboBattleUnitGet(actor->unitIndex, gBattleEntrySourceFile, 0x4EE);
-    armedTriggerSetMode(0xF, actor, battleUnit, gBattleEntrySourceFile, 0x4EE);
-    battleActorSetDispatchMode(actor, 1);
+    battleUnit = roboBattleUnitGet(actor->targetSlot, gBattleEntrySourceFile, 0x4EE);
+    battleCameraShotSet(0xF, actor, battleUnit, gBattleEntrySourceFile, 0x4EE);
+    battleActorFaceHome(actor, 1);
     battleActorRequestSlotState(actor);
     stats = 0;
     if (actor->battleUnit != 0) {
@@ -1350,11 +1351,11 @@ void battleKeyMenuOpen(BattleActor *actor) {
     }
     if (keyCount > 0) {
         do {
-            keyRecord = roboKeyRecordStat(actor, entryIndex);
+            keyRecord = roboKeySpecialTechGet(actor, entryIndex);
             if (keyRecord != 0) {
-                firstText = battleActionEntryTextGet(keyRecord, 0);
-                secondText = battleActionEntryTextGet(keyRecord, 1);
-                level = battleGetClampedLevel(actor->battleKey, keyRecord);
+                firstText = battleSpecialEntryTextGet(keyRecord, 0);
+                secondText = battleSpecialEntryTextGet(keyRecord, 1);
+                level = specialAttackLevelGet(actor->battleKey, keyRecord);
                 modeIsActive = roboModeIsActive(actor, entryIndex + 1);
                 battleTextRecordAppend(gEntryRecordTableB, firstText, secondText, level, entryIndex + 0xF, 0,
                               modeIsActive);
@@ -1376,12 +1377,12 @@ void battleQueueRestartPadStep(BattleActor *actor, s32 padButtonsRecord) {
     u32 currentPackField;
 
     currentPackField = mainReadPackCurrentField();
-    if (padIsMaskHeld34(padButtonsRecord, 0x1000) != 0) {
+    if (padDirectionRepeatedAll(padButtonsRecord, 0x1000) != 0) {
         packDispatchUpdate(1);
         seStartDefaultVoice(1);
         return;
     }
-    if (padIsMaskHeld34(padButtonsRecord, 0x4000) != 0) {
+    if (padDirectionRepeatedAll(padButtonsRecord, 0x4000) != 0) {
         packDispatchUpdate(2);
         seStartDefaultVoice(1);
         return;
@@ -1404,16 +1405,16 @@ void battleQueueRestartPadStep(BattleActor *actor, s32 padButtonsRecord) {
     startActorEntry((EntryActor *) actor);
 }
 
-void planeRingSetFlag0001(s32 mode);
-void planeRingSetFlag0080(s32 mode);
-void planeRingSetFlag0040(s32 mode);
-void planeRingSetFlag0002(s32 mode);
+void esHudSetCommandListLayer(s32 mode);
+void esHudSetSheetFrameLayer(s32 mode);
+void esHudSetKeyGuideLayer(s32 mode);
+void esHudSetGaugeLayer(s32 mode);
 
-/* Opens the ready-slot menu of actor: every ready slot (1 to 0x40) is appended with its two texts, and the pack steps to the row of the current command. */
-void battleReadySlotMenuOpen(BattleActor *actor) {
-    extern s32 armedTriggerSetMode(s32, void *, void *, const char *, s32);
+/* Opens the item menu of actor (the ready-slot menu): every ready slot (1 to 0x40) is appended with its two texts, and the pack steps to the row of the current command. */
+void battleItemMenuOpen(BattleActor *actor) {
+    extern s32 battleCameraShotSet(s32, void *, void *, const char *, s32);
     extern s32 gEntryRecordTableB[0x608 / 4];
-    extern s32 planeRingSetFlagGroup(s32, s32);
+    extern s32 esHudSetUnitPanelLayer(s32, s32);
     s32 slot;
     s32 readyValue;
     s32 commandIndex;
@@ -1426,16 +1427,16 @@ void battleReadySlotMenuOpen(BattleActor *actor) {
     visibleIndex = 0;
     selectedIndex = 0;
     commandIndex = unitGetCommandIndex(actor);
-    battleUnit = roboBattleUnitGet(actor->unitIndex, gBattleEntrySourceFile, 0x53C);
-    armedTriggerSetMode(0x10, actor, battleUnit, gBattleEntrySourceFile, 0x53C);
-    battleActorSetDispatchMode(actor, 1);
+    battleUnit = roboBattleUnitGet(actor->targetSlot, gBattleEntrySourceFile, 0x53C);
+    battleCameraShotSet(0x10, actor, battleUnit, gBattleEntrySourceFile, 0x53C);
+    battleActorFaceHome(actor, 1);
     battleActorRequestSlotState(actor);
     setActorState((EntryActor *) gEntryRecordTableB, 2);
     slot = 1;
     do {
-        if (slotGetReadyValue(slot, &readyValue) != 0 && readyValue > 0) {
-            name = battleSlotTextGet(slot, 0);
-            secondText = battleSlotTextGet(slot, 1);
+        if (itemReadyCountGet(slot, &readyValue) != 0 && readyValue > 0) {
+            name = battleItemRecordTextGet(slot, 0);
+            secondText = battleItemRecordTextGet(slot, 1);
             battleTextRecordAppend(gEntryRecordTableB, name, secondText, readyValue, slot, 0, 1);
             if (slot == commandIndex) {
                 selectedIndex = visibleIndex;
@@ -1446,19 +1447,19 @@ void battleReadySlotMenuOpen(BattleActor *actor) {
     } while (slot < 0x41);
     battleEntryStateFlush((EntryActor *) gEntryRecordTableB);
     mainStepPackCurrent(selectedIndex);
-    planeRingSetFlag0001(1);
-    planeRingSetFlag0080(1);
-    planeRingSetFlag0040(1);
-    planeRingSetFlag0002(0);
-    planeRingSetFlagGroup(5, 0);
-    planeRingSetFlag0010(0);
+    esHudSetCommandListLayer(1);
+    esHudSetSheetFrameLayer(1);
+    esHudSetKeyGuideLayer(1);
+    esHudSetGaugeLayer(0);
+    esHudSetUnitPanelLayer(5, 0);
+    esHudSetEffectPoolLayer(0);
 }
 
 /* Action pad step of actor: the group repeat flags 0x80 and 0x20 and the held masks 0x1000, 0x4000, 0x2000 and 0x8000 pick a pack step; button 0x40 starts the actor entry.
  * Otherwise the action kind is read from the pack field and kept in the source table; button 0x20 then selects its target. */
 void battleActionKindPadStep(BattleActor *actor, PadRecord *padRecord) {
     extern BattleSourceTable gBattleSourceTable;
-    extern void planeRingSetFlag0001(s32 mode);
+    extern void esHudSetCommandListLayer(s32 mode);
     extern void battleEntryHandlerSelect(s32 commandId);
     extern void unitSetCommandIndex(BattleActor * actor, s32 index);
     extern s32 unitGetCommandTarget(BattleActor * actor, s32 kind);
@@ -1477,22 +1478,22 @@ void battleActionKindPadStep(BattleActor *actor, PadRecord *padRecord) {
         seStartDefaultVoice(1);
         return;
     }
-    if (padIsMaskHeld34((s32) padRecord, 0x1000) != 0) {
+    if (padDirectionRepeatedAll((s32) padRecord, 0x1000) != 0) {
         packDispatchUpdate(1);
         seStartDefaultVoice(1);
         return;
     }
-    if (padIsMaskHeld34((s32) padRecord, 0x4000) != 0) {
+    if (padDirectionRepeatedAll((s32) padRecord, 0x4000) != 0) {
         packDispatchUpdate(2);
         seStartDefaultVoice(1);
         return;
     }
-    if (padIsMaskHeld34((s32) padRecord, 0x2000) != 0) {
+    if (padDirectionRepeatedAll((s32) padRecord, 0x2000) != 0) {
         packDispatchUpdate(3);
         seStartDefaultVoice(1);
         return;
     }
-    if (padIsMaskHeld34((s32) padRecord, 0x8000) != 0) {
+    if (padDirectionRepeatedAll((s32) padRecord, 0x8000) != 0) {
         packDispatchUpdate(4);
         seStartDefaultVoice(1);
         return;
@@ -1516,39 +1517,39 @@ void battleActionKindPadStep(BattleActor *actor, PadRecord *padRecord) {
     activeIndex = unitGetCommandTarget(actor, sourceTable->currentActionKind);
     sourceTable->currentActiveIndex = activeIndex;
     mainActorPrepare();
-    planeRingSetFlag0001(0);
+    esHudSetCommandListLayer(0);
     battleEntryHandlerSelect(6);
 }
 
 void publishEntryRecord(s32 unitIndex);
-s32 planeRingSetFlag0010(s32);
+s32 esHudSetEffectPoolLayer(s32);
 void battleSourceMarkUnitSlots(s32 index);
 s32 battleUnitSetStatValue(s32, s32, s32);
 
 /* Sends the unit action (0x12 for action kind 0x1A, else 0x11), publishes the records and sets the stat value of the current source. */
 void entryPublishCurrent(s32 battleUnitHandle) {
     extern BattleSourceTable gBattleSourceTable;
-    extern s32 planeRingSetFlagGroup(s32, s32);
-    extern s32 armedTriggerSetMode(s32, s32, s32, s32 *, s32);
+    extern s32 esHudSetUnitPanelLayer(s32, s32);
+    extern s32 battleCameraShotSet(s32, s32, s32, s32 *, s32);
     BattleSourceTable *activeSourceTable = &gBattleSourceTable;
     s32 activeIndex;
     CombatCommand *actionStat;
 
-    actionStat = battleSlotGet(activeSourceTable->currentActionKind);
+    actionStat = battleItemRecordGet(activeSourceTable->currentActionKind);
     activeIndex = activeSourceTable->currentActiveIndex;
     if (activeSourceTable->currentActionKind == 0x1A) {
-        armedTriggerSetMode(0x12, battleUnitHandle, 0, &gBattleEntrySourceFile, 0x5BC);
+        battleCameraShotSet(0x12, battleUnitHandle, 0, &gBattleEntrySourceFile, 0x5BC);
     } else {
-        armedTriggerSetMode(0x11, battleUnitHandle, 0, &gBattleEntrySourceFile, 0x5BE);
+        battleCameraShotSet(0x11, battleUnitHandle, 0, &gBattleEntrySourceFile, 0x5BE);
     }
     if (actionStat->flags & ITEM_TARGETS_PARTY) {
-        planeRingSetFlagGroup(5, 0);
+        esHudSetUnitPanelLayer(5, 0);
     }
     publishEntryRecords();
     publishEntryRecord(activeIndex);
     battleUnitSetStatValue(battleUnitHandle, activeSourceTable->currentActionKind, activeSourceTable->currentActiveIndex);
     battleSourceMarkUnitSlots(activeIndex);
-    planeRingSetFlag0010(1);
+    esHudSetEffectPoolLayer(1);
 }
 
 /* Moves the action target of actor by the pad flag block: a group target (0x8) sets the owner mode of each unit of the entry range; otherwise the target moves within its side (0x8000, 0x2000).
@@ -1556,7 +1557,7 @@ void entryPublishCurrent(s32 battleUnitHandle) {
 void battleActionTargetPadStep(BattleActor *actor, void *padFlagBlock) {
     extern BattleSourceTable gBattleSourceTable;
     BattleSourceTable *sourceTable;
-    extern s32 flagsHaveBits32(void *flagBlock, s32 mask);
+    extern s32 padDirectionPressedAll(void *flagBlock, s32 mask);
     extern void battleActorSideSlotRange(BattleActor * actor, s32 advance, s32 * sideFirstSlot,
                                          s32 * sideEndSlot);
     extern s32 battleTargetPickByDirection(s32 mode, s32 index, s32 firstSlot, s32 endSlot, s32 index2);
@@ -1572,7 +1573,7 @@ void battleActionTargetPadStep(BattleActor *actor, void *padFlagBlock) {
     EntryActor *target;
 
     sourceTable = &gBattleSourceTable;
-    actionCommand = battleSlotGet(sourceTable->currentActionKind);
+    actionCommand = battleItemRecordGet(sourceTable->currentActionKind);
     notPlayer = roboCurrentIsPlayer(actor) == 0;
     entryKindRange = gEntryKindTable + 6 * notPlayer + 3 * (!(actionCommand->flags & 1));
     if ((actionCommand->flags & 8) != 0) {
@@ -1587,9 +1588,9 @@ void battleActionTargetPadStep(BattleActor *actor, void *padFlagBlock) {
         activeIndex = sourceTable->currentActiveIndex;
         side = (actionCommand->flags & 2) != 0;
         battleActorSideSlotRange(actor, side, &sideFirstSlot, &sideEndSlot);
-        if (flagsHaveBits32(padFlagBlock, 0x8000) != 0) {
+        if (padDirectionPressedAll(padFlagBlock, 0x8000) != 0) {
             activeIndex = battleTargetPickByDirection(3, activeIndex, sideFirstSlot, sideEndSlot, activeIndex);
-        } else if (flagsHaveBits32(padFlagBlock, 0x2000) != 0) {
+        } else if (padDirectionPressedAll(padFlagBlock, 0x2000) != 0) {
             activeIndex = battleTargetPickByDirection(4, activeIndex, sideFirstSlot, sideEndSlot, activeIndex);
         }
         target = roboBattleUnitGet(activeIndex, gBattleEntrySourceFile, 0x5F8);
@@ -1607,10 +1608,10 @@ void battleActionTargetPadStep(BattleActor *actor, void *padFlagBlock) {
             actorSetOwnerMode(target, 2);
         }
     }
-    if (flagsHaveBits32(padFlagBlock, 0x40) != 0) {
+    if (padDirectionPressedAll(padFlagBlock, 0x40) != 0) {
         seStartDefaultVoice(8);
         battleEntryHandlerSelect(5);
-    } else if (flagsHaveBits32(padFlagBlock, 0x20) != 0) {
+    } else if (padDirectionPressedAll(padFlagBlock, 0x20) != 0) {
         seStartDefaultVoice(2);
         queueRestartWithValue(actor, 0x12);
         queueSetPair(actor, sourceTable->currentActionKind, sourceTable->currentActiveIndex);
@@ -1651,9 +1652,9 @@ s32 packSetModeAndArm(s32 mode);
 s32 mainSelectEntry(s32 *table);
 extern s32 gEntryStateTable[0x48 / 4];
 
-/* Builds the state table of the two entries of actor: their label texts (string table 0x2B to 0x32), their message params, and the slot index of each stat (matched against the owner's unk_8E).
+/* Builds the strategy menu (the state table) of the two entries of actor: their label texts (string table 0x2B to 0x32), their message params, and the slot index of each stat (matched against the owner's unk_8E).
  * Then mainSelectEntry runs and packSetModeAndArm(7) follows. */
-void battleStateTableBuild(EntryActor *actor) {
+void battleStrategyMenuBuild(EntryActor *actor) {
     EntryActor *actors[2];
     BattleStats *stats;
     s32 *cursor;
@@ -1664,8 +1665,8 @@ void battleStateTableBuild(EntryActor *actor) {
     s32 i;
 
     battleUnitHandle = roboBattleUnitGet(actor->entryId, gBattleEntrySourceFile, 0x627);
-    armedTriggerSetMode(0xF, actor, battleUnitHandle, gBattleEntrySourceFile, 0x627);
-    battleActorSetDispatchMode(actor, 1);
+    battleCameraShotSet(0xF, actor, battleUnitHandle, gBattleEntrySourceFile, 0x627);
+    battleActorFaceHome(actor, 1);
     battleActorRequestSlotState(actor);
     if ((actor->owner != 0 ? actor->owner->stats : 0)->activeMode < 0 ||
         (actor->owner != 0 ? actor->owner->stats : 0)->activeMode >= 4) {
@@ -1715,7 +1716,7 @@ void battleStateTableBuild(EntryActor *actor) {
     packSetModeAndArm(7);
 }
 
-void roboScriptPairSoundPlay(EntryActor *first, EntryActor *second);
+void roboStrategyLinesPlay(EntryActor *first, EntryActor *second);
 
 /* Strategy pad step of actor: 0x1000, 0x4000, 0x2000 and 0x8000 pick a pack step; button 0x20 stores the chosen strategy in both entries' owners and starts the entry; button 0x40 starts the actor entry. */
 void battleStrategyPadStep(EntryActor *actor, s32 padButtonsRecord) {
@@ -1725,16 +1726,16 @@ void battleStrategyPadStep(EntryActor *actor, s32 padButtonsRecord) {
     EntryActor *second;
 
     mainReadPackCurrentField();
-    if (padIsMaskHeld34(padButtonsRecord, 0x1000)) {
+    if (padDirectionRepeatedAll(padButtonsRecord, 0x1000)) {
         packDispatchUpdate(1);
         seStartDefaultVoice(1);
-    } else if (padIsMaskHeld34(padButtonsRecord, 0x4000)) {
+    } else if (padDirectionRepeatedAll(padButtonsRecord, 0x4000)) {
         packDispatchUpdate(2);
         seStartDefaultVoice(1);
-    } else if (padIsMaskHeld34(padButtonsRecord, 0x2000)) {
+    } else if (padDirectionRepeatedAll(padButtonsRecord, 0x2000)) {
         packDispatchUpdate(3);
         seStartDefaultVoice(1);
-    } else if (padIsMaskHeld34(padButtonsRecord, 0x8000)) {
+    } else if (padDirectionRepeatedAll(padButtonsRecord, 0x8000)) {
         packDispatchUpdate(4);
         seStartDefaultVoice(1);
     } else if (padPressedAll(padButtonsRecord, 0x20)) {
@@ -1749,7 +1750,7 @@ void battleStrategyPadStep(EntryActor *actor, s32 padButtonsRecord) {
             stats = second->owner != 0 ? second->owner->stats : 0;
             stats->unk_8E = gEntryStateTable[17];
         }
-        roboScriptPairSoundPlay(first, second);
+        roboStrategyLinesPlay(first, second);
         startActorEntry(actor);
     } else if (padPressedAll(padButtonsRecord, 0x40)) {
         seStartDefaultVoice(8);
@@ -1784,24 +1785,24 @@ s32 mainActorPrepare();
 /* Starts the actor's entry: prepares it, sends its unit to the entry action and resets slot 1. */
 void startActorEntry(EntryActor *actor) {
     extern BattleSourceTable gBattleSourceTable;
-    extern s32 armedTriggerSetMode(s32, void *, void *, void *, s32);
+    extern s32 battleCameraShotSet(s32, void *, void *, void *, s32);
     void *actorUnitSlot;
     gBattleSourceTable.actorEntryStarted = 1;
     mainActorPrepare();
     actorUnitSlot = roboBattleUnitGet(actor->entryId, gBattleEntrySourceFile, 0x6B8);
-    armedTriggerSetMode(1, actor, actorUnitSlot, gBattleEntrySourceFile, 0x6B8);
+    battleCameraShotSet(1, actor, actorUnitSlot, gBattleEntrySourceFile, 0x6B8);
     battleEntryHandlerSelect(1);
 }
 
 /* 1 when the slot entry targets through commandArgA. */
 s32 entryRecordIsMarked(s32 entryNumber) {
-    return (battleSlotGet(entryNumber)->flags & BATTLE_SLOT_TARGETS_ARG_A) != 0;
+    return (battleItemRecordGet(entryNumber)->flags & BATTLE_SLOT_TARGETS_ARG_A) != 0;
 }
 
-/* Sets the action state of the actor and clears its state tag. */
-void setActorState(EntryActor *actor, s32 actionState) {
-    actor->stateTag = 0;
-    actor->actionState = actionState;
+/* Sets the list kind of the actor's text record table and clears its record count. */
+void setActorState(EntryActor *actor, s32 listKind) {
+    actor->textRecordCount = 0;
+    actor->textListKind = listKind;
 }
 
 void setBattleEntryRecord(BattleTextRecord *textRecords, s32 textRecordIndex, const char *firstText, const char *secondText, s32 thirdValue, s32 flaggedValue, s32 fallbackValue, s32 usesFlagValue);
@@ -1841,17 +1842,17 @@ void setBattleEntryRecord(BattleTextRecord *textRecords, s32 textRecordIndex, co
     textRecord->selectedValue = fallbackValue;
 }
 
-/* Forwards the actor state to the callbacks: a non-zero action state goes through packAppendCallsModeB first. */
+/* Forwards the text record count and list kind of the actor to the callbacks: a non-zero list kind goes through packAppendCallsModeB first. */
 s32 battleEntryStateFlush(EntryActor *actor) {
     extern s32 packAppendCallsModeB(EntryActor *, s32);
     extern s32 packAppendCallsModeA(EntryActor *, s32);
     extern s32 packSetModeAndArm(s32);
 
-    if (actor->actionState != 0) {
-        packAppendCallsModeB(actor, actor->stateTag);
-        return packSetModeAndArm(actor->actionState);
+    if (actor->textListKind != 0) {
+        packAppendCallsModeB(actor, actor->textRecordCount);
+        return packSetModeAndArm(actor->textListKind);
     }
-    return packAppendCallsModeA(actor, actor->stateTag);
+    return packAppendCallsModeA(actor, actor->textRecordCount);
 }
 
 extern const char gEntryTemplateAssertMessage[16];
@@ -1909,7 +1910,7 @@ void battleUnitSnapshotFill(UnitSnapshot *snapshot, BattleActor *actor) {
 
     battleUnit = actor->battleUnit;
     memset(snapshot, 0, sizeof(UnitSnapshot));
-    snapshot->messageParam = actor->messageParam;
+    snapshot->messageParam = actor->name;
     snapshot->hp = battleUnit->stats->hp;
     snapshot->maxHp = battleUnit->stats->maxHp;
     snapshot->ep = battleUnit->stats->ep;
@@ -1930,13 +1931,13 @@ void battleUnitSnapshotFill(UnitSnapshot *snapshot, BattleActor *actor) {
         snapshot->currentPoints = battleUnit->stats->currentPoints;
         snapshot->modeCost = roboParamCurrentModeCost(actor);
     }
-    snapshot->active = actor->active;
+    snapshot->active = actor->isLeader;
     snapshot->activeMode = battleUnit->stats->activeMode;
     snapshot->battleKey = actor->battleKey;
 }
 
-s32 mainSetPlaybackMode();
-s32 stateApplyEnableLevel();
+s32 targetPanelInfoLevelSet();
+s32 esReticlePoint();
 s32 roboParamSumMatching();
 
 /* Sets the owner mode of the actor's owner. Mode 0 plays playback mode 3 when roboParamSumMatching is set, else 2; other modes play 0. */
@@ -1949,16 +1950,16 @@ void actorSetOwnerMode(EntryActor *actor, s32 ownerMode) {
     if (owner != 0) {
         ownerHandle = owner->battleUnitHandle;
     }
-    stateApplyEnableLevel(ownerHandle, ownerMode);
+    esReticlePoint(ownerHandle, ownerMode);
     if (ownerMode == 0) {
         if (roboParamSumMatching(0xB, 2, 0) != 0) {
-            mainSetPlaybackMode(3);
+            targetPanelInfoLevelSet(3);
             return;
         }
-        mainSetPlaybackMode(2);
+        targetPanelInfoLevelSet(2);
         return;
     }
-    mainSetPlaybackMode(0);
+    targetPanelInfoLevelSet(0);
 }
 
 extern unsigned char entryCompareKey[];

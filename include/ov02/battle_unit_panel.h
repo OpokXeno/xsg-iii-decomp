@@ -3,7 +3,7 @@
 #define INCLUDE_OV02_BATTLE_UNIT_PANEL_H
 
 #include "ov02/robo.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 #include "shared.h"
 
 void sceneEnableBlockFlags(void);

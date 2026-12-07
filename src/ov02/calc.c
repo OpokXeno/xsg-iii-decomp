@@ -1,5 +1,6 @@
 /*
- * OV02 original TU 59: 0x00a982e8..0x00a98ec8 (16 functions)
+ * The two stat pools of a battle (BattleStats of the playable units and of the enemies), their load from the party
+ * records, the E.S. stat combination of two pilots and the copy of the results back to the party records.
  */
 #include "common.h"
 #include "ov02/exp_record.h"
@@ -28,7 +29,7 @@ BattleStats * battleEntrySlot(int key) {
     return gBattleKeySlots + (key - 1);
 }
 
-/* The record battleRecord14Get returns: three weapon keys, then the armor, accessories, frame, generator and cpu keys. */
+/* The record battleStartEquipmentGet returns: three weapon keys, then the armor, accessories, frame, generator and cpu keys. */
 typedef struct BattleRecord14 {
     u16 weapons[3];     /* +0x00 */
     u16 armor;          /* +0x06 */
@@ -38,7 +39,7 @@ typedef struct BattleRecord14 {
     u16 cpu;            /* +0x12 */
 } BattleRecord14;
 
-u8 *battleRecord14Get(s32 entryNumber);
+u8 *battleStartEquipmentGet(s32 entryNumber);
 
 /* kept: one unaligned member; the alignment 1 of the struct gives lwl/lwr. */
 typedef struct ExpWord {
@@ -59,22 +60,22 @@ void battleEntriesLoadFromRecords(void) {
 
     for (key = 1; key < 18; key++) {
         battleUnitStats = battleEntrySlot(key);
-        battleFormEntryGet(key);
+        battleGrowthEntryGet(key);
         expRecord = expRecordGet(key);
         battleEntryLoadBase(battleUnitStats, key);
-        expRecord->expToNext = ((ExpWord *) battleWordEntryGet(battleUnitStats->expLevel))->expValue;
-        formHalves = (u16 *) battleFormEntryGet(key);
+        expRecord->expToNext = ((ExpWord *) battleExpNeededGet(battleUnitStats->expLevel))->expValue;
+        formHalves = (u16 *) battleGrowthEntryGet(key);
         for (i = 0; i < 11; i++) {
             /* kept: formHalves[i] compiles differently from this byte-offset read. */
             expRecord->growth[i] = *(u16 *) ((u8 *) formHalves + (i << 1));
         }
-        equipKeys = (BattleRecord14 *) battleRecord14Get(key);
+        equipKeys = (BattleRecord14 *) battleStartEquipmentGet(key);
         for (i = 0; i < 3; i++) {
             weaponKey = equipKeys->weapons[i];
             battleUnitStats->weapons[i] = weaponKey;
             weaponKeySigned = (s16) weaponKey;
             if (weaponKeySigned != 0) {
-                battleUnitStats->joints[i] = battleTemplateEntryGet(weaponKeySigned)->joint;
+                battleUnitStats->joints[i] = battleWeaponEntryGet(weaponKeySigned)->joint;
             }
         }
         battleUnitStats->weapons[3] = 0;
@@ -286,13 +287,13 @@ void battleEntryApplyKeyFixup(BattleStats *combinedStats, int primaryKey, int se
     }
     combinedStats->evadeRate = combinedRate;
     primarySlot = battleEntrySlot(primaryKey);
-    combinedRate = combinedStats->rollBias + primarySlot->rollBias;
+    combinedRate = combinedStats->speed + primarySlot->speed;
     if (combinedRate < 0) {
         combinedRate = 0;
     } else if (combinedRate >= 100) {
         combinedRate = 99;
     }
-    combinedStats->rollBias = combinedRate;
+    combinedStats->speed = combinedRate;
     primarySlot = battleEntrySlot(primaryKey);
     combinedRate = combinedStats->critRate + primarySlot->critRate;
     if (combinedRate < 0) {
@@ -305,9 +306,9 @@ void battleEntryApplyKeyFixup(BattleStats *combinedStats, int primaryKey, int se
     expRecord = expRecordGet(combinedStats->lookupKey);
     memset((u8 *) expRecord + BATTLE_BASE_RECORD_BYTES, 0, 15);
     for (expFlagId = 1; expFlagId < 120; expFlagId++) {
-        if (expRecordFlagIsSet(primaryKey, expFlagId) != 0) {
-            if (((u16) ((BattleStats *) battlePoolEntryGet(expFlagId))->physAttack & 1) != 0) {
-                expRecordFlagSet(combinedStats->lookupKey, expFlagId);
+        if (skillIsLearned(primaryKey, expFlagId) != 0) {
+            if (((u16) ((BattleStats *) battleSkillEntryGet(expFlagId))->physAttack & 1) != 0) {
+                skillLearn(combinedStats->lookupKey, expFlagId);
             }
         }
     }
@@ -347,7 +348,7 @@ void calcPara2OrgSub(BattleUnit *owner)
         keySlotEntry->hp = 1;
     }
     keySlotEntry->ep = ownerPoolEntry->ep;
-    keySlotEntry->skillPoints = ownerPoolEntry->skillPoints;
+    keySlotEntry->killCount = ownerPoolEntry->killCount;
     keySlotEntry->unk_8E = ownerPoolEntry->unk_8E;
     keySlotEntry->currentPoints = ownerPoolEntry->currentPoints;
 }

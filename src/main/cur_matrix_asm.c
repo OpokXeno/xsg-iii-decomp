@@ -4,7 +4,7 @@
 #include "main/xgl_render.h"
 #include "main/pxy_packet_state.h"
 #include "gs.h"
-#include "main/tu007.h"
+#include "main/xgl_pad.h"
 #include "main/cur_matrix_asm.h"
 
 void _CurSetViewScaleTrans(Vector4 *scale, Vector4 *translation);
@@ -56,10 +56,10 @@ void nmlPacketSendCircleTexture(const void *indices, void *palette)
     sceVif1PkRef(packet, xglPacketCopy16(palette, 66), 66, 0, 0, 0);
 }
 
-/* Builds the render-target state packet for the movie frame: a GIF tag, six A+D writes (texture flush, TEX0,
+/* Builds the state packet that makes the previous picture (the flip_base page, 512x448) the texture of the next sprites: a GIF tag, six A+D writes (texture flush, TEX0,
  * CLAMP chosen by CROSS being held on pad 0, TEX1, TEST, ZBUF) and three float vector quadwords, then uploads the
- * ten quadwords to VIF address 0x348. The writes after TEX0 go through a quadword cursor. */
-void func_001AF648(void)
+ * ten quadwords to VIF address 0x348. The writes after TEX0 go through a quadword cursor. No function calls it. */
+void nmlPacketSendFlipFrameState(void)
 {
     GifQword packet[12];
     GifQword *q;
@@ -111,13 +111,14 @@ void func_001AF648(void)
     pxyPacketUploadUnpack(packet, 10, 0x348);
 }
 
-/* Builds the render-target upload packet: a GIF tag, six A+D writes (texture flush, TEX0, CLAMP, TEX1, TEST,
- * ZBUF) and three float vector quadwords, then uploads the ten quadwords to VIF address 0x348. */
-void func_001AF828(void)
+/* Builds the state of the screen sampled parts: the 128x128 shrunken copy of the screen in the texture page is the texture.
+ * A GIF tag, six A+D writes (texture flush, TEX0, CLAMP, TEX1, TEST, ZBUF) and three float vector quadwords, then uploads
+ * the ten quadwords to VIF address 0x348. */
+void nmlPacketSendScreenSampleState(void)
 {
     /* Written as A+D doublewords, floats and tag words, so the packet is a union of the three views. */
     union {
-        u64 quad[24];
+        u64 doublewords[24];
         float f[48];
         u32 w[48];
     } packet;
@@ -126,18 +127,18 @@ void func_001AF828(void)
     packet.w[1] = 0x10000000;
     packet.w[2] = GIF_AD;
     packet.w[3] = 0;
-    packet.quad[2] = 0;
-    packet.quad[3] = GS_TEXFLUSH;
-    packet.quad[4] = GS_SET_TEX0((gRenderStateBlock.texture_base << 5) + 0x80, 8, 0, 9, 9, 1, 0, 0, 0, 0, 0, 1);
-    packet.quad[5] = GS_TEX0_1;
-    packet.quad[6] = GS_SET_CLAMP(2, 2, 1, 127, 129, 255); /* REGION_CLAMP u and v on the 128x128 strip */
-    packet.quad[7] = GS_CLAMP_1;
-    packet.quad[8] = GS_SET_TEX1(0, 0, 1, 1, 0, 0, 0); /* bilinear MMAG/MMIN */
-    packet.quad[9] = GS_TEX1_1;
-    packet.quad[10] = GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 2); /* depth test GEQUAL */
-    packet.quad[11] = GS_TEST_1;
-    packet.quad[12] = GS_SET_ZBUF(gRenderStateBlock.zbuf_base, 1, 1); /* PSMZ24, no Z write */
-    packet.quad[13] = GS_ZBUF_1;
+    packet.doublewords[2] = 0;
+    packet.doublewords[3] = GS_TEXFLUSH;
+    packet.doublewords[4] = GS_SET_TEX0((gRenderStateBlock.texture_base << 5) + 0x80, 8, 0, 9, 9, 1, 0, 0, 0, 0, 0, 1);
+    packet.doublewords[5] = GS_TEX0_1;
+    packet.doublewords[6] = GS_SET_CLAMP(2, 2, 1, 127, 129, 255); /* REGION_CLAMP u and v on the 128x128 strip */
+    packet.doublewords[7] = GS_CLAMP_1;
+    packet.doublewords[8] = GS_SET_TEX1(0, 0, 1, 1, 0, 0, 0); /* bilinear MMAG/MMIN */
+    packet.doublewords[9] = GS_TEX1_1;
+    packet.doublewords[10] = GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 2); /* depth test GEQUAL */
+    packet.doublewords[11] = GS_TEST_1;
+    packet.doublewords[12] = GS_SET_ZBUF(gRenderStateBlock.zbuf_base, 1, 1); /* PSMZ24, no Z write */
+    packet.doublewords[13] = GS_ZBUF_1;
     packet.f[28] = (float)gRenderStateBlock.frame_width * 0.5f - 2048.0f;
     packet.f[29] = (float)gRenderStateBlock.frame_height * 0.5f - 2048.0f;
     packet.w[30] = 0;
@@ -151,22 +152,26 @@ void func_001AF828(void)
     packet.w[38] = 0;
     packet.w[39] = 0;
 
-    pxyPacketUploadUnpack(packet.quad, 10, 0x348);
+    pxyPacketUploadUnpack(packet.doublewords, 10, 0x348);
 }
 
 typedef int s32;
 
-extern s32 D_00551284;
+extern s32 gPxyBlackFogFlag;
 
-void _CurSetValue(s32 value) {
-    D_00551284 = value;
+/* Stores the black fog flag (draw flag 0x80, which pxyFlush passes as drawFlags & 0x80) in gPxyBlackFogFlag; pxy_packet_state
+ * sets state flag 0x800 of the VU1 flag quadword from it. Nothing to do with the current matrix. */
+void pxySetBlackFogFlag(s32 drawFlag) {
+    gPxyBlackFogFlag = drawFlag;
 }
 
+/* Makes matrix the current VU0 matrix (vf27..vf30) through Vu0SetCurrentMatrix. */
 void _CurMatrixSet(Matrix4 *matrix)
 {
     Vu0SetCurrentMatrix(matrix);
 }
 
+/* Transforms inPoint by the current matrix (vf27..vf30, w lane included) into outPoint, without a perspective divide. */
 void _CurTransformPoint(Vector4 *outPoint, const Vector4 *inPoint) {
     __asm__ __volatile__("lqc2 vf31, 0(%0)" : : "r"(inPoint) : "memory");
     __asm__ __volatile__("vmulax.xyzw ACC, vf27, vf31x" : : : "memory");
@@ -176,6 +181,7 @@ void _CurTransformPoint(Vector4 *outPoint, const Vector4 *inPoint) {
     __asm__ __volatile__("sqc2 vf31, 0(%0)" : : "r"(outPoint) : "memory");
 }
 
+/* Transforms inDirection by the 3x3 part of the current matrix (vf27..vf29), with no translation term, into outDirection. */
 void _CurTransformDirection(Vector4 *outDirection, const Vector4 *inDirection) {
     __asm__ __volatile__("lqc2 vf31, 0(%0)" : : "r"(inDirection) : "memory");
     __asm__ __volatile__("vmulax.xyzw ACC, vf27, vf31x" : : : "memory");
@@ -184,6 +190,7 @@ void _CurTransformDirection(Vector4 *outDirection, const Vector4 *inDirection) {
     __asm__ __volatile__("sqc2 vf31, 0(%0)" : : "r"(outDirection) : "memory");
 }
 
+/* Multiplies the current matrix (vf27..vf30) by the 4x4 matrix at matrix and leaves the product in vf27..vf30. */
 void _CurMatrixMul(Matrix4 matrix)
 {
     __asm__ __volatile__(
@@ -216,10 +223,12 @@ void _CurMatrixMul(Matrix4 matrix)
     );
 }
 
+/* Loads the VU0 view scale and translation vectors from scale and translation (Vu0SetViewScaleTranslation). */
 void _CurSetViewScaleTrans(Vector4 *scale, Vector4 *translation) {
     Vu0SetViewScaleTranslation(scale, translation);
 }
 
+/* Scales the first three rows of the current matrix (vf27..vf29) by the x, y and z components of scale. */
 void _CurMatrixScale(Vector4 *scale) {
     __asm__ __volatile__(
         "lqc2 vf31, 0(%0)\n"
@@ -231,6 +240,7 @@ void _CurMatrixScale(Vector4 *scale) {
         : "memory");
 }
 
+/* Transforms point by the current matrix, perspective-divides it and stores the screen position in screenOut; returns the VU0 clip flags (vi18 & 0x3f). */
 int _CurRotTransPersClipScreen(ScreenVector4 *screenOut, const Vector4 *point) {
     int clipFlags;
 
@@ -265,6 +275,7 @@ int _CurRotTransPersClipScreen(ScreenVector4 *screenOut, const Vector4 *point) {
     return clipFlags;
 }
 
+/* Projects the eight corners of the box from boxMin and boxMax by the current matrix and runs the min/max compare chain against the constants loaded into f0..f5; returns 1 when no test rejects the box, 0 otherwise. */
 int _CurBoxVisible(Vector4 *boxMin, Vector4 *boxMax) {
     int visible;
 

@@ -1,5 +1,6 @@
 /*
- * OV02 original TU 4: 0x00a837c0..0x00a839a8 (5 functions)
+ * Whether a battle command can be used now: its cost is paid and it has enough targets, for tech attacks, ethers, special
+ * attacks and items.
  */
 #include "common.h"
 #include "ov02/battle_data_records.h"
@@ -23,58 +24,58 @@ s32 unitCountCommandTargets(BattleUnit *battleUnit, void *commandEntry)
 }
 
 #include "main/xenoActor.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 
-/* An item entry is usable when the unit has its EP cost and more targets than the flag 0x80 asks for (one more with it set). */
-s32 unitSlotUsable(BattleUnit *battleUnit, s32 itemNumber)
+/* A tech attack is usable when the unit has its EP cost and more targets than the flag 0x80 asks for (one more with it set). */
+s32 unitTechAttackUsable(BattleUnit *battleUnit, s32 techAttackNumber)
 {
-    CombatCommand *itemSlotDetail;
+    CombatCommand *techAttack;
     s32 slotUsableFlags;
     s32 flagMask;
-    itemSlotDetail = battleItemEntryGet(itemNumber);
-    if (!(battleUnit->stats->ep >= entryCostGet(battleUnit, itemSlotDetail)))
+    techAttack = battleArtsEntryGet(techAttackNumber);
+    if (!(battleUnit->stats->ep >= entryCostGet(battleUnit, techAttack)))
     {
         return 0;
     }
-    slotUsableFlags = itemSlotDetail->flags;
+    slotUsableFlags = techAttack->flags;
     flagMask = 0x80;
-    return unitCountCommandTargets(battleUnit, itemSlotDetail) > ((slotUsableFlags & flagMask) != 0);
+    return unitCountCommandTargets(battleUnit, techAttack) > ((slotUsableFlags & flagMask) != 0);
 }
 
-/* A slot entry is usable when the unit has its EP cost and at least one target. */
-s32 unitRecordSlotUsable(BattleUnit *battleUnit, s32 slotNumber)
+/* An ether is usable when the unit has its EP cost and at least one target. */
+s32 unitEtherUsable(BattleUnit *battleUnit, s32 etherNumber)
 {
-    CombatCommand *slotDetail;
+    CombatCommand *ether;
 
-    slotDetail = battleSlotEntryGet(slotNumber);
-    if (!(battleUnit->stats->ep >= entryCostGet(battleUnit, slotDetail))) {
+    ether = battleEtherEntryGet(etherNumber);
+    if (!(battleUnit->stats->ep >= entryCostGet(battleUnit, ether))) {
         return 0;
     }
-    return unitCountCommandTargets(battleUnit, slotDetail) > 0;
+    return unitCountCommandTargets(battleUnit, ether) > 0;
 }
 
-/* An action entry is usable when the unit's boost stock covers its cost and it has at least one target. */
-s32 unitStockSlotUsable(BattleUnit *battleUnit, s32 actionNumber)
+/* A special attack is usable when the unit's Boost stock covers its cost and it has at least one target. */
+s32 unitSpecialAttackUsable(BattleUnit *battleUnit, s32 specialAttackNumber)
 {
-    CombatCommand *actionSlotDetail;
+    CombatCommand *specialAttack;
     s32 boostStock;
 
-    actionSlotDetail = battleActionEntryGet(actionNumber);
+    specialAttack = battleSpecialEntryGet(specialAttackNumber);
     boostStock = boostGaugeGet(battleUnit)->stock;
-    if (!(boostStock >= entryCostGet(battleUnit, actionSlotDetail))) {
+    if (!(boostStock >= entryCostGet(battleUnit, specialAttack))) {
         return 0;
     }
-    return unitCountCommandTargets(battleUnit, actionSlotDetail) > 0;
+    return unitCountCommandTargets(battleUnit, specialAttack) > 0;
 }
 
-/* A stat entry is usable when it has at least one target. The two calls to unitCountCommandTargets are kept as the original. */
-s32 unitStatUsable(BattleUnit *battleUnit, s32 statNumber)
+/* An item is usable when it has at least one target. kept: the two calls to unitCountCommandTargets decide the emitted code. */
+s32 unitItemUsable(BattleUnit *battleUnit, s32 itemNumber)
 {
-    CombatCommand *statSlotDetail;
+    CombatCommand *item;
 
-    statSlotDetail = battleSlotGet(statNumber);
-    if (unitCountCommandTargets(battleUnit, statSlotDetail) <= 0) {
+    item = battleItemRecordGet(itemNumber);
+    if (unitCountCommandTargets(battleUnit, item) <= 0) {
         return 0;
     }
-    return unitCountCommandTargets(battleUnit, statSlotDetail) > 0;
+    return unitCountCommandTargets(battleUnit, item) > 0;
 }

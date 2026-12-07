@@ -69,11 +69,11 @@
    "0x00a874a0",
    "0x00a88a08"
   ],
-  "ov02/mons_slot": [
+  "ov02/battleMapRecord": [
    "0x00a88a08",
    "0x00a88e28"
   ],
-  "ov02/targeting_slot": [
+  "ov02/cursor_memory": [
    "0x00a88e28",
    "0x00a89128"
   ],
@@ -105,7 +105,7 @@
    "0x00a8b4b0",
    "0x00a8b620"
   ],
-  "ov02/mons_slot_run": [
+  "ov02/battleMapRecords": [
    "0x00a8b620",
    "0x00a8b7a8"
   ],
@@ -113,7 +113,7 @@
    "0x00a8b7a8",
    "0x00a8b9e8"
   ],
-  "ov02/obj_slot": [
+  "ov02/battleStepStack": [
    "0x00a8b9e8",
    "0x00a8baa0"
   ],
@@ -121,39 +121,39 @@
    "0x00a8baa0",
    "0x00a8c5e8"
   ],
-  "ov02/sb_natives_unit": [
+  "ov02/batNativesUnit": [
    "0x00a8c5e8",
    "0x00a8cfb0"
   ],
-  "ov02/sb_natives": [
+  "ov02/batNativesVPad": [
    "0x00a8cfb0",
    "0x00a8d018"
   ],
-  "ov02/sb_natives_flag_se": [
+  "ov02/batNativesMsgOpen": [
    "0x00a8d018",
    "0x00a8d0f8"
   ],
-  "ov02/sb_natives_se_voice": [
+  "ov02/batNativesMsgWindow": [
    "0x00a8d0f8",
    "0x00a8d218"
   ],
-  "ov02/sb_natives_unit_035": [
+  "ov02/battleFogLight": [
    "0x00a8d218",
    "0x00a8d710"
   ],
-  "ov02/battle_actor_light": [
+  "ov02/batNativesMapLook": [
    "0x00a8d710",
    "0x00a8d900"
   ],
-  "ov02/sb_natives_unit_037": [
+  "ov02/battleSoundNatives": [
    "0x00a8d900",
    "0x00a8ddb8"
   ],
-  "ov02/battle_srs_effect": [
+  "ov02/batNativesRain": [
    "0x00a8ddb8",
    "0x00a8dee8"
   ],
-  "ov02/sb_natives_unit_039": [
+  "ov02/batNativesActor": [
    "0x00a8dee8",
    "0x00a8e120"
   ],
@@ -173,7 +173,7 @@
    "0x00a8ee98",
    "0x00a8fb00"
   ],
-  "ov02/mons_session": [
+  "ov02/actionSession": [
    "0x00a8fb00",
    "0x00a914d0"
   ],
@@ -193,7 +193,7 @@
    "0x00a92c88",
    "0x00a936b8"
   ],
-  "ov02/battle_drop_action": [
+  "ov02/battle_special_action": [
    "0x00a936b8",
    "0x00a93ea0"
   ],
@@ -309,7 +309,7 @@
    "0x00aa7890",
    "0x00aab628"
   ],
-  "ov02/armed_trigger": [
+  "ov02/battle_camera_shot": [
    "0x00aab628",
    "0x00aabbc8"
   ],
@@ -329,7 +329,7 @@
    "0x00aace98",
    "0x00aad1c8"
   ],
-  "ov02/monster_facing": [
+  "ov02/roboFacing": [
    "0x00aad1c8",
    "0x00aad248"
   ],
@@ -410,12 +410,12 @@
     "0x00ab7ad4"
    ],
    [
-    "ov02/mons_slot",
+    "ov02/battleMapRecord",
     "0x00ab7ad4",
     "0x00ab7ad8"
    ],
    [
-    "ov02/targeting_slot",
+    "ov02/cursor_memory",
     "0x00ab7ad8",
     "0x00ab7ae0"
    ],
@@ -430,7 +430,7 @@
     "0x00ab7e80"
    ],
    [
-    "ov02/mons_session",
+    "ov02/actionSession",
     "0x00ab7e80",
     "0x00ab7ec0"
    ],
@@ -440,7 +440,7 @@
     "0x00ab7f70"
    ],
    [
-    "ov02/battle_drop_action",
+    "ov02/battle_special_action",
     "0x00ab7f70",
     "0x00ab7fa0"
    ],
@@ -542,12 +542,12 @@
     "0x00ab87b0"
    ],
    [
-    "ov02/sb_natives_unit",
+    "ov02/batNativesUnit",
     "0x00ab87b0",
     "0x00ab87d0"
    ],
    [
-    "ov02/sb_natives_unit_035",
+    "ov02/battleFogLight",
     "0x00ab87d0",
     "0x00ab87f0"
    ],
@@ -557,7 +557,7 @@
     "0x00ab8ae0"
    ],
    [
-    "ov02/mons_session",
+    "ov02/actionSession",
     "0x00ab8ae0",
     "0x00ab8b60"
    ],
@@ -572,7 +572,7 @@
     "0x00ab8c70"
    ],
    [
-    "ov02/battle_drop_action",
+    "ov02/battle_special_action",
     "0x00ab8c70",
     "0x00ab8cc0"
    ],
@@ -657,7 +657,7 @@
     "0x00abad30"
    ],
    [
-    "ov02/armed_trigger",
+    "ov02/battle_camera_shot",
     "0x00abad30",
     "0x00abada0"
    ],
@@ -759,7 +759,7 @@
     "0x00abd31c"
    ],
    [
-    "ov02/mons_slot",
+    "ov02/battleMapRecord",
     "0x00abd31c",
     "0x00abd350"
    ],
@@ -784,7 +784,7 @@
     "0x00abfeb0"
    ],
    [
-    "ov02/mons_slot_run",
+    "ov02/battleMapRecords",
     "0x00abfeb0",
     "0x00abff70"
    ],
@@ -799,17 +799,17 @@
     "0x00ac1bb0"
    ],
    [
-    "ov02/sb_natives_unit_035",
+    "ov02/battleFogLight",
     "0x00ac1bb0",
     "0x00ac1d50"
    ],
    [
-    "ov02/battle_actor_light",
+    "ov02/batNativesMapLook",
     "0x00ac1d50",
     "0x00ac1d54"
    ],
    [
-    "ov02/sb_natives_unit_037",
+    "ov02/battleSoundNatives",
     "0x00ac1d54",
     "0x00ac1d58"
    ],
@@ -824,7 +824,7 @@
     "0x00ac1ee0"
    ],
    [
-    "ov02/mons_session",
+    "ov02/actionSession",
     "0x00ac1ee0",
     "0x00ac3320"
    ],
@@ -839,7 +839,7 @@
     "0x00ac3418"
    ],
    [
-    "ov02/battle_drop_action",
+    "ov02/battle_special_action",
     "0x00ac3418",
     "0x00ac34a8"
    ],
@@ -899,7 +899,7 @@
     "0x00ac8080"
    ],
    [
-    "ov02/armed_trigger",
+    "ov02/battle_camera_shot",
     "0x00ac8080",
     "0x00ac80e0"
    ],

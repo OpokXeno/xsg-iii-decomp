@@ -1,8 +1,8 @@
 #include "common.h"
 #include "shared.h"
 
-#include "main/sv_get_image_item_142.h"
-#include "main/tu007.h"
+#include "main/sv_get_image_item.h"
+#include "main/xgl_pad.h"
 
 
 extern DrawList svDrawList;
@@ -33,6 +33,7 @@ extern PadRecord PadData[2];
 void xglFontDebugPrintf(int x, int y, const char *format, ...);
 void xglRenderClearFrame(void);
 
+/* Writes flushCode to svDrawListFlushCode[0], the word that svDrawListFlush uses as the closing record of the list. */
 void drawListSetFlushCode(int flushCode)
 {
     svDrawListFlushCode[0] = flushCode;
@@ -63,42 +64,42 @@ void drawListCommitSlots(int increment)
 }
 
 /* Appends one slot passed by value. */
-void drawListAppendSlot(Quadword slotValue)
+void drawListAppendSlot(Quadword appendedSlot)
 {
-    svDrawList.entries[svDrawList.end_index] = slotValue;
+    svDrawList.entries[svDrawList.end_index] = appendedSlot;
     svDrawList.end_index = svDrawList.end_index + 1;
 }
 
 /* Appends one slot given as its two doublewords, the low one first. */
-void drawListAppendSlotHalves(u64 lowHalf, u64 highHalf)
+void drawListAppendSlotHalves(u64 lowDoubleword, u64 highDoubleword)
 {
-    DrawSlotView slotView;
+    DrawSlotView drawSlotView;
 
-    /* the slot is written through the DrawSlot union slotView (the halves are u64 stores); entries is a Quadword * */
-    slotView.quads = &svDrawList.entries[svDrawList.end_index];
-    slotView.asSlots->halves[0] = lowHalf;
-    slotView.asSlots->halves[1] = highHalf;
+    /* the slot is written through the DrawSlot union drawSlotView (the halves are u64 stores); entries is a Quadword * */
+    drawSlotView.quads = &svDrawList.entries[svDrawList.end_index];
+    drawSlotView.asSlots->halves[0] = lowDoubleword;
+    drawSlotView.asSlots->halves[1] = highDoubleword;
     svDrawList.end_index = svDrawList.end_index + 1;
 }
 
-/* Appends four consecutive slots copied from src. */
-void drawListAppendFourSlots(const Quadword *srcSlots)
+/* Appends four consecutive slots copied from inputSlots. */
+void drawListAppendFourSlots(const Quadword *inputSlots)
 {
-    int firstSlot = svDrawList.end_index;
-    svDrawList.end_index = firstSlot + 4;
-    svDrawList.entries[firstSlot] = srcSlots[0];
-    svDrawList.entries[firstSlot + 1] = srcSlots[1];
-    svDrawList.entries[firstSlot + 2] = srcSlots[2];
-    svDrawList.entries[firstSlot + 3] = srcSlots[3];
+    int appendStart = svDrawList.end_index;
+    svDrawList.end_index = appendStart + 4;
+    svDrawList.entries[appendStart] = inputSlots[0];
+    svDrawList.entries[appendStart + 1] = inputSlots[1];
+    svDrawList.entries[appendStart + 2] = inputSlots[2];
+    svDrawList.entries[appendStart + 3] = inputSlots[3];
 }
 
-/* Appends one slot copied from src. */
-void drawListAppendSlotCopy(const Quadword *srcSlot)
+/* Appends one slot copied from inputSlot. */
+void drawListAppendSlotCopy(const Quadword *inputSlot)
 {
-    svDrawList.entries[svDrawList.end_index++] = *srcSlot;
+    svDrawList.entries[svDrawList.end_index++] = *inputSlot;
 }
 
-/* Shows the reset message until SELECT and START are held together. */
+/* Prints "RESET" and clears the frame every iteration until SELECT and START are held together on pad 0. */
 void resetWaitForPad(void)
 {
     while ((PadData[0].heldAndPressed & (PAD_SELECT | PAD_START)) != (PAD_SELECT | PAD_START)) {

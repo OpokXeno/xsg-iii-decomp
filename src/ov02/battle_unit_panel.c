@@ -8,25 +8,25 @@
 #include "ov02/robo.h"
 #include "ov02/battle_unit_panel.h"
 
-void stateFlag1000Set(s32 bitOn);
-void stateFlag0040Set(s32 bitOn);
+void hudTargetPanelSetVisible(s32 bitOn);
+void hudReticlesSetVisible(s32 bitOn);
 
 /* Turns on the two block flags 0x40 and 0x1000 of the scene state. */
 void sceneEnableBlockFlags(void) {
-    stateFlag0040Set(1);
-    stateFlag1000Set(1);
+    hudReticlesSetVisible(1);
+    hudTargetPanelSetVisible(1);
 }
 
 void sceneFlagsClearSlots(void);
 
 /* Turns both block flags off and clears the scene slots. */
 void sceneDisableBlockFlags(void) {
-    stateFlag0040Set(0);
-    stateFlag1000Set(0);
+    hudReticlesSetVisible(0);
+    hudTargetPanelSetVisible(0);
     sceneFlagsClearSlots();
 }
 
-void slotValueSetEnabled(s32 actorHandle, s32 level);
+void reticlePoint(s32 actorHandle, s32 level);
 void sceneIndexFlagSet(s32 slotNumber);
 void sceneRecordFlagSet(s32 recordNumber);
 
@@ -41,7 +41,7 @@ void vpadUnitPanelHighlight(BattleUnit *panelUnit)
     s32 column;
     BattleUnit *candidate;
 
-    slotValueSetEnabled((s32) panelUnit->motionActor, (panelUnit->stats->lookupKey < BATTLE_UNIT_COUNT) * 2);
+    reticlePoint((s32) panelUnit->motionActor, (panelUnit->stats->lookupKey < BATTLE_UNIT_COUNT) * 2);
     for (i = 0; i < battleUnitCount(); i++) {
         candidate = battleUnitGet(i);
         if (candidate != 0) {
@@ -55,7 +55,7 @@ void vpadUnitPanelHighlight(BattleUnit *panelUnit)
     /* kept: 2 rows; the row count of the grid is not proven here. */
     for (i = 0; i < 2; i++) {
         for (column = 0; column < BATTLE_TABLE_COLUMN_COUNT; column++) {
-            candidate = battleTableCellGet(i, column);
+            candidate = boostGridCellGet(i, column);
             if (candidate != 0 && candidate == panelUnit) {
                 sceneRecordFlagSet((panelUnit->stats->lookupKey < BATTLE_UNIT_COUNT) ^ 1);
             }
@@ -72,7 +72,7 @@ void sceneResetAndRun(BattleUnit *panelUnit) {
 /* Clears the scene slots and enables the motion actor of one unit at level 1. */
 void sceneActorResetFlags(BattleUnit *sceneUnit) {
     sceneFlagsClearSlots();
-    slotValueSetEnabled((s32) sceneUnit->motionActor, 1);
+    reticlePoint((s32) sceneUnit->motionActor, 1);
 }
 
 /* Clears the scene slots only. */

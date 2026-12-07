@@ -3,7 +3,7 @@
 #define INCLUDE_OV04_SCREEN_MODE_CONTROL_H
 
 #include "shared.h"
-#include "main/tu278.h"
+#include "main/textStep.h"
 #include "ov04/edge_buffer.h"
 
 /* Coordinate of one cell of the board at gBoardTable (see ov04/board.h). */
@@ -73,7 +73,7 @@ typedef struct ScreenModeControl {
     s16 resultRows[2];             /* 0x001E: not sure; rows marked on the result screen */
     u8 unmodeled_0022[4];
     s16 unlockedStages;            /* 0x0026 */
-    s16 liftTravel;                /* 0x0028: cells a lift travels */
+    s16 liftStrokeFrames;                /* 0x0028: cells a lift travels */
     s16 menuTexts[11];             /* 0x002A: text handles of the menu entries, -1 after the last */
     u8 unmodeled_0040[2];
     s16 optionValueTexts[10];      /* 0x0042: text handles of the option values */
@@ -150,9 +150,9 @@ typedef struct ScreenModeControl {
     s16 stageNumber;               /* 0x0B76: not sure; other screens split it as stageNumber / 10 */
     u8 unmodeled_0B78[8];
     TransformPosition boardOrigin; /* 0x0B80: world position of cell (0, 0, 0) */
-    s16 placedKindAD;              /* 0x0B90 */
-    s16 placedKindC;               /* 0x0B92 */
-    s16 placedKindD;               /* 0x0B94 */
+    s16 blockAndGoalCount;              /* 0x0B90 */
+    s16 startCount;               /* 0x0B92 */
+    s16 goalCount;               /* 0x0B94 */
     s16 cellTransforms[19 * 8 * 19]; /* 0x0B96: the transform slot of each board cell (boardCellTransformSetup) */
     EntryCoord spawnPoints[4];     /* 0x2226: the start cells of the moving actors, used in turn (actorTableSpawn) */
     s16 spawnCharacters[4];        /* 0x223E: the character each start spawns, 4 a random one */
@@ -168,7 +168,7 @@ typedef struct ScreenModeControl {
     s16 comboTimer;                /* 0x2278 */
     s16 quota;              /* 0x227A: final denominator in the HUD text; not sure what limits it */
     s16 progressCount;             /* 0x227C: capped at 9999 */
-    s16 remainingCharacters;              /* 0x227E: capped at 99 */
+    s16 characterStock;              /* 0x227E: the stock of characters (lives) that combos raise, capped at 99 */
     s16 spawnedCount;              /* 0x2280: not sure; actors spawned while SCREEN_MODE 0x100 is clear */
     s16 spawnCursor;               /* 0x2282: the spawn point used last, 0..3 */
     s16 spawnRateIndex;           /* 0x2284: cleared for play */
@@ -183,13 +183,13 @@ typedef struct ScreenModeControl {
     f32 textWidth[32];             /* 0x3C70 */
     f32 textHeight[32];            /* 0x3CF0 */
     u8 unmodeled_3D70[0x60];
-    EdgeVertexBuffer edgeBuffers[3]; /* 0x3DD0: light set and edge endpoints */
+    HakoxLightSet lightSets[3]; /* 0x3DD0: light set and edge endpoints */
     Vector4 fadeColor;             /* 0x4250 */
     void *modelBuffers[5];         /* 0x4260: the model file buffers of the character select (characterSelectUpdate) */
     void *motionBuffers[5];        /* 0x4274: the motion file buffers, as modelBuffers */
     s8 stageCacheLoaded[100];      /* 0x4288: not sure; one flag per stage */
     u8 unmodeled_42EC[4];
-} ScreenModeControl;                /* 0x42F0: gEffectRecordBase follows */
+} ScreenModeControl;                /* 0x42F0: gWorldTable follows (the World.Dat table) */
 
 extern ScreenModeControl gScreenModeControlStorage;
 
@@ -215,7 +215,7 @@ extern ScreenModeControl gScreenModeControlStorage;
 #define SPAWN_CHARACTER_RANDOM 4 /* spawnCharacters entry 4 picks one of the first four characters */
 #define SPAWN_CHARACTER_RANDOM_LAST 3
 
-/* Constants of ov04/background.c. */
+/* Constants of ov04/backgroundModel.c. */
 #define EDGE_LIGHT_SET_COUNT 3
 
 /* Constants of ov04/board_play.c. */
@@ -229,14 +229,14 @@ extern ScreenModeControl gScreenModeControlStorage;
 /* Constants of ov04/board_script.c. */
 #define SCREEN_MODE_SCRIPT_RUNNING 0x8
 
-/* Constants of ov04/edge_lights.c. */
+/* Constants of ov04/lights.c. */
 #define EDGE_BUFFER_CURRENT 0
 #define EDGE_BUFFER_TARGET 1
 #define EDGE_BUFFER_ACTOR 2
 
-/* Constants of ov04/hud.c. */
+/* Constants of ov04/hud.c (the HUD counters; the background net is also drawn there). */
 #define PROGRESS_MAX 9999
-#define REMAINING_MAX 99
+#define CHARACTER_STOCK_MAX 99
 #define SCORE_MAX 10000
 #define TIMER_FRAMES_MAX 27000
 
@@ -268,7 +268,7 @@ extern ScreenModeControl gScreenModeControlStorage;
 #define TEXT_CHAR_BYTES 2
 #define TEXT_ASCII_LIMIT 0x7F
 
-/* Values of screenMode: the screen minigameMainLoop runs . */
+/* Values of screenMode: the screen minigameMainLoop runs. */
 #define SCREEN_TITLE_DELAY 0 /* waits before the title */
 #define SCREEN_EXITING 1 /* fades out, then SCREEN_END */
 #define SCREEN_COUNTDOWN 2

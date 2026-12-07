@@ -1,7 +1,7 @@
 #include "common.h"
-#include "ov02/obj_slot.h"
-#include "ov02/tu060.h"
-#include "ov02/mons_slot.h"
+#include "ov02/battleStepStack.h"
+#include "ov02/unit_tbl.h"
+#include "ov02/battleMapRecord.h"
 #include "main/battle_shared.h"
 #include "ov02/boost_gauge.h"
 #include "ov02/robo.h"
@@ -10,7 +10,6 @@
 #include "main/pad_data.h"
 #include "ov02/battle_stat_flags.h"
 #include "ov02/calc_hit.h"
-#include "ov02/unit_tbl.h"
 
 extern int padMode;
 extern short padData;
@@ -50,10 +49,10 @@ int battleStackGetSlot(struct SaveStack *stack, int cellInLevel)
 }
 
 extern BattleUnit *gBattleUnitTable[];
-extern BattleUnit *gBattleUnitGrid[];
+extern BattleUnit *gBoostCells[];
 
-/* Zeroes the 32-word table at gBattleUnitTable (walked from its last word down), the two rows of
- * two words at gBattleUnitGrid (each row written from its second word down), and the words
+/* Zeroes the 32-word turn table gBattleUnitTable (walked from its last word down), the two rows of
+ * two words of the Boost grid gBoostCells (each row written from its second word down), and the words
  * gBattleUnitCount and gBattleCounter. */
 void battleTablesReset(void)
 {
@@ -74,7 +73,7 @@ void battleTablesReset(void)
     }
 
     i = 0;
-    rowBase = gBattleUnitGrid;
+    rowBase = gBoostCells;
     do {
         rowStep = 1;
         column = rowStep;
@@ -94,17 +93,18 @@ void battleTablesReset(void)
     gBattleCounter = 0;
 }
 
-/* Thread mode used by the sound thread: 4 when bit 3 of the flags is set while the mode is zero,
- * 1 for mode 2, 2 for mode 3 and 0 otherwise. */
+/* Start mode of the battle from the thread block: 4 when bit 3 of the flags is set while the thread mode is zero
+ * (a head start), 1 for thread mode 2 (only the party acts first), 2 for thread mode 3 (only the enemies act first) and
+ * 0 otherwise. */
 int battleStartModeGet(void)
 {
     int threadMode;
 
-    if (gSbThreadBlock.threadMode == 0) {
-        if (gSbThreadBlock.threadFlags & 8)
+    if (gBattleRequest.battleMode == 0) {
+        if (gBattleRequest.battleFlags & 8)
             return 4;
     }
-    threadMode = gSbThreadBlock.threadMode;
+    threadMode = gBattleRequest.battleMode;
     if (threadMode == 2)
         return 1;
     if (threadMode == 3)
@@ -112,15 +112,16 @@ int battleStartModeGet(void)
     return 0;
 }
 
-/* The wait count, as X2's calcWct, with another formula (X2: (waitWeight - valueBias) * 9 + 180): (100 - rollBias) * waitWeight + rnd(8) + 1, then the stat responses of calcStatGet
- * for (row 0, mask 0x2000), (row 0, mask 0x100) and (row 1, mask 0x20) add or subtract shares of it. */
+/* The wait count of a unit in the turn order (the lower, the sooner it acts): (100 - rollBias) * waitWeight + rnd(8) + 1,
+ * where rollBias is the speed stat; then the statuses (row 0, mask 0x2000), (row 0, mask 0x100) and (row 1, mask 0x20)
+ * of calcStatGet add or subtract half of it. */
 int calcWct(BattleUnit *battleUnit)
 {
     int derived;
     int adjust;
 
     adjust = 0;
-    derived = (100 - battleUnit->stats->rollBias) * battleUnit->stats->waitWeight + rnd(8) + 1;
+    derived = (100 - battleUnit->stats->speed) * battleUnit->stats->waitWeight + rnd(8) + 1;
     if (calcStatGet(battleUnit, 0, 0x2000) != 0) {
         adjust = derived / 2;
     } else if (calcStatGet(battleUnit, 0, 0x100) != 0) {
@@ -178,8 +179,9 @@ void battleTurnOrderInit(void)
     battleEmptyHook();
 }
 
-/* Zeroes the unit count and the turn counter, adds side 2 to the turn order and runs battleEmptyHook. */
-void battleCountersReset(void) {
+/* Builds the turn order of a new round: zeroes the unit count and the turn counter, adds both sides (side 2) sorted by
+ * wait count and runs battleEmptyHook. */
+void battleTurnOrderNewRound(void) {
     extern int gBattleUnitCount;
     extern int gBattleCounter;
     gBattleUnitCount = 0;
@@ -225,9 +227,8 @@ void battleTurnOrderAddSide(s32 side)
     }
 }
 
-/* Counts the units of gBattleUnitTable[gBattleCounter..gBattleUnitCount) with bit 0x8000 of
- * targetingFlags set; when none, walks the 2x2 table at gBattleUnitGrid and returns 0 if it holds
- * a unit without that bit. */
+/* Returns 1 when the round is over: no targetable unit is left in gBattleUnitTable[gBattleCounter..gBattleUnitCount)
+ * (bit 0x8000 of targetingFlags marks an untargetable unit) and none waits in the Boost grid gBoostCells. */
 int battleTurnOrderIsDone(void)
 {
     extern int gBattleUnitCount;
@@ -247,7 +248,7 @@ int battleTurnOrderIsDone(void)
     }
     for (i = 0; i < 2; i++) {
         for (column = 0; column < 2; column++) {
-            if (gBattleUnitGrid[i * 2 + column] != 0 && !(gBattleUnitGrid[i * 2 + column]->targetingFlags & BATTLE_UNIT_UNTARGETABLE)) {
+            if (gBoostCells[i * 2 + column] != 0 && !(gBoostCells[i * 2 + column]->targetingFlags & BATTLE_UNIT_UNTARGETABLE)) {
                 return 0;
             }
         }
@@ -255,7 +256,8 @@ int battleTurnOrderIsDone(void)
     return 1;
 }
 
-/* Returns the next unit of the turn order, or 0 when none is left, and writes its grid cursor to *cursor. The unit gets bit 0x800 of targetingFlags while the cursor is not 0. */
+/* Returns the next unit of the turn order, or 0 when none is left. A unit waiting in the Boost grid goes first and its
+ * lane id (11 + row + 10 * column) is written to *cursor, else *cursor is 0. The unit gets bit 0x800 of targetingFlags while the cursor is not 0. */
 BattleUnit *battleTurnOrderNext(s32 *cursor)
 {
     BattleUnit *nextUnit = 0;
@@ -266,9 +268,9 @@ BattleUnit *battleTurnOrderNext(s32 *cursor)
     do {
         for (row = 0; row < 2; row++) {
             for (column = 0; column < 2; column++) {
-                if (gBattleUnitGrid[column * 2 + row] != 0) {
-                    nextUnit = gBattleUnitGrid[column * 2 + row];
-                    gBattleUnitGrid[column * 2 + row] = 0;
+                if (gBoostCells[column * 2 + row] != 0) {
+                    nextUnit = gBoostCells[column * 2 + row];
+                    gBoostCells[column * 2 + row] = 0;
                     if (nextUnit->targetingFlags & BATTLE_UNIT_UNTARGETABLE) {
                         nextUnit = 0;
                     } else {
@@ -317,9 +319,8 @@ void battleTurnOrderInsert(BattleUnit *battleUnit)
     }
 }
 
-/* Clears every cell of the 2x2 table at gBattleUnitGrid that holds battleUnit (cells are
- * visited column-major: row r, column c is element r + c*2). */
-void battleTurnGridRemove(BattleUnit *battleUnit)
+/* Removes battleUnit from the Boost grid gBoostCells (2 sides by 2 columns): every cell that holds it is cleared. */
+void boostGridRemove(BattleUnit *battleUnit)
 {
     int rowsPerPass;
     int columnsLeft;
@@ -329,8 +330,8 @@ void battleTurnGridRemove(BattleUnit *battleUnit)
     clearedCount = 0;
     do {
         for (columnsLeft = 0; columnsLeft < 2; columnsLeft++) {
-            if (gBattleUnitGrid[columnsLeft * 2 + clearedCount] == battleUnit) {
-                gBattleUnitGrid[columnsLeft * 2 + clearedCount] = 0;
+            if (gBoostCells[columnsLeft * 2 + clearedCount] == battleUnit) {
+                gBoostCells[columnsLeft * 2 + clearedCount] = 0;
             }
         }
         clearedCount++;
@@ -339,9 +340,9 @@ void battleTurnGridRemove(BattleUnit *battleUnit)
 
 s32 scenePollStatus(void);
 
-/* 1 when the unit can be given the effect: no blocker flag, not on the battle grid and the
- * action poll succeeds; for mode 1 only while the gauge is up. */
-s32 calcBoostChk(BattleUnit *battleUnit, s32 levelMode)
+/* The Boost check: 1 when the unit can be given a Boost in boostColumn: no blocker flag, Boost not sealed (status 0x800),
+ * the turn order lane not opening, the grid cell of its side and column empty; for column 1 also one stock left. */
+s32 calcBoostChk(BattleUnit *battleUnit, s32 boostColumn)
 {
     struct BoostGauge *gauge;
     int gridRow;
@@ -351,30 +352,30 @@ s32 calcBoostChk(BattleUnit *battleUnit, s32 levelMode)
     }
     gridRow = battleUnit->stats->lookupKey <= (BATTLE_UNIT_COUNT - 1);
     gridRow = gridRow == 0;
-    if (gBattleUnitGrid[gridRow * 2 + levelMode] != 0) {
+    if (gBoostCells[gridRow * 2 + boostColumn] != 0) {
         return 0;
     }
     gauge = boostGaugeGet(battleUnit);
-    if (levelMode == 1 && gauge->stock <= 0) {
+    if (boostColumn == 1 && gauge->stock <= 0) {
         return 0;
     }
     return 1;
 }
 
-/* Stores record into the 2x2 table at gBattleUnitGrid, in the column given by index and the row
- * chosen from the 16-bit count at record->0x2B0->0x3E; returns that cell's byte offset. */
-int battleUnitTableStore(BattleUnit *battleUnit, int column)
+/* Stores battleUnit in the Boost grid gBoostCells: the row is its side (lookup key below BATTLE_UNIT_COUNT is the
+ * party), the column is boostColumn (1 takes one stock). Returns that cell's byte offset. */
+int boostGridStore(BattleUnit *battleUnit, int boostColumn)
 {
     int cellIndex;
     int gridRow;
 
-    if (column == 1) {
+    if (boostColumn == 1) {
         boostGaugeAddStockCurrent(battleUnit, -1);
     }
     gridRow = battleUnit->stats->lookupKey <= (BATTLE_UNIT_COUNT - 1);
     gridRow = gridRow == 0;
-    cellIndex = gridRow * 2 + column;
-    gBattleUnitGrid[cellIndex] = battleUnit;
+    cellIndex = gridRow * 2 + boostColumn;
+    gBoostCells[cellIndex] = battleUnit;
     return cellIndex * 4;
 }
 
@@ -384,10 +385,10 @@ BattleUnit *battleUnitGet(int unitNumber)
     return gBattleUnitTable[unitNumber];
 }
 
-/* Battle unit pointer at row, column of the 2x2 table at gBattleUnitGrid. */
-BattleUnit *battleTableCellGet(int row, int column)
+/* Unit waiting in the Boost grid cell (row = side, column = Boost column), or 0. */
+BattleUnit *boostGridCellGet(int row, int column)
 {
-    return gBattleUnitGrid[row * 2 + column];
+    return gBoostCells[row * 2 + column];
 }
 
 /* Turn counter minus one, never below zero. */
@@ -492,10 +493,10 @@ unsigned short dataVPadReadTailWord(int buttonState)
 BattleUnit *gBattleUnitTable[BATTLE_TURN_TABLE_COUNT];
 static s32 gBattleUnitCount;
 static s32 gBattleCounter;
-BattleUnit *gBattleUnitGrid[4];
+BattleUnit *gBoostCells[4];
 int padMode;
 short padData;
-u64 gRunEffEntry[2];
+u64 gCaptionEntry[2];
 
 /* .data: the virtual pad conversion table (16 entries; the first 14 buttons). */
 unsigned short padConvTbl[16] = {

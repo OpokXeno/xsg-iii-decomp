@@ -669,6 +669,7 @@ void xacEvalTransDynamics(f32 *channelValues, TiHrcDynamics *pDyn, u8 **keyCurso
     }
 }
 
+/* Evaluates the nine channels of a dynamics header like xacEvalTransDynamics, but with the weight fixed at 0 instead of read from the header. */
 void xacEvalTransDynamicsUnweighted(f32 *channelValues, TiHrcDynamics *pDyn, u8 **keyCursor, f32 curveParam) {
     TiXacTransformHeader *transformHeader;
     u8 *cursor;
@@ -767,6 +768,7 @@ u8 *xacEvalJointValue(f32 curveParam, f32 *channelValues, u8 **ppJointHeader) {
     return cursor;
 }
 
+/* Reads 24 curve channels into channelValues[0..23] from the joint header (cursor 4 bytes past *ppJointHeader) and advances *ppJointHeader; returns the advanced cursor. */
 u8 *xacReadJointCurves24(f32 *channelValues, u8 **ppJointHeader, f32 curveParam) {
     u8 *cursor;
 
@@ -816,6 +818,7 @@ void xacEvalJointTransformCurves(f32 curveParam, f32 *channelValues, u8 *jointHe
     channelValues[8] = xacEvalCurve(curveParam, &cursor);
 }
 
+/* Reads the wind direction curves from the key cursor, 4 bytes in: channel 0 is the enable value and a zero enable stops there, leaving *keyCursor unchanged; otherwise channels 1..11 follow and *keyCursor advances. */
 void xacReadWindDirCurves(f32 *channelValues, u8 **keyCursor, f32 curveParam) {
     u8 *cursor;
 
@@ -838,6 +841,7 @@ void xacReadWindDirCurves(f32 *channelValues, u8 **keyCursor, f32 curveParam) {
     *keyCursor = cursor;
 }
 
+/* Reads the wind point curves from the key cursor, 4 bytes in: channel 0 is the enable value and a zero enable stops there, leaving *keyCursor unchanged; otherwise channels 1..11 follow and *keyCursor advances. */
 void xacReadWindPointCurves(f32 *channelValues, u8 **keyCursor, f32 curveParam) {
     u8 *cursor;
 
@@ -860,6 +864,7 @@ void xacReadWindPointCurves(f32 *channelValues, u8 **keyCursor, f32 curveParam) 
     *keyCursor = cursor;
 }
 
+/* Reads eleven curve channels into channelValues[0..10] and the twelfth into [11], pads [12..14] with 1.0, and advances *ppJointHeader past the 4-byte header. */
 u8 *xacReadJointCurvesPadded(f32 *channelValues, u8 **ppJointHeader, f32 curveParam) {
     u8 *cursor;
     f32 twelfthChannelValue;
@@ -909,6 +914,7 @@ u8 *xacReadJointCurves15(f32 *channelValues, u8 **ppJointHeader, f32 curveParam)
     return cursor;
 }
 
+/* Reads the first two curve values, channelValues[0] and [1] (the joint start and value), 4 bytes past *ppJointHeader; unused_arg1 is not read. */
 u8 *xacReadJointValueAndStart(f32 *channelValues, int unused_arg1, u8 **ppJointHeader, f32 curveParam) {
     u8 *cursor;
 
@@ -957,10 +963,10 @@ f32 gXacOutTangentScale = 9.99999975e-05f;
 
 f32 gXacInTangentScale = 9.99999975e-05f;
 
-f32 D_005512D0 = 0.333333343f;
+f32 gXacTangentThirdScale = 0.333333343f;
 
-f32 D_005512D4 = 5729578.0f;
+f32 gXacZeroSpanSlope = 5729578.0f;
 
-f32 D_005512D8 = 0.0333333351f;
+f32 gXacFrameTimeScale = 0.0333333351f;
 
 const char xacUnreachableAssertText[4] = "0";

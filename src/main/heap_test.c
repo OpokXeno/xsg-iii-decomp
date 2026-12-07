@@ -5,14 +5,14 @@
  * QuadwordZero would drop the por and change the register allocation of xglPadRead). */
 typedef unsigned int PadQuadword __attribute__((mode(TI)));
 
-#include "main/tu007.h"
+#include "main/xgl_pad.h"
 
 extern PadRecord PadData[2];
 
 struct RgHeap;
 void InitRgHeap(struct RgHeap *pHeap, void *pMemory, int arenaSize);
 
-/* Heap count of the heap windows (the assert text names it HEAP_MAX). */
+/* Number of RgHeap heaps (heap 5 holds the actor matrices; the assert text names this value HEAP_MAX). */
 #define HEAP_MAX 6
 
 /* Size of one heap arena (the 2048 bytes InitRgHeap is given). */
@@ -42,12 +42,12 @@ void InitRgHeap(struct RgHeap *pHeap, void *pMemory, int arenaSize);
 #define HEAP_ALLOC_WINDOW_WIDTH 480
 #define HEAP_ALLOC_WINDOW_HEIGHT 200
 
-/* Text scale options of heapWindowMapStrideAdjust and the clamp range of the scale (1.0 is 0x10000). */
-#define TEXT_SCALE_OPTION_DOUBLE 0x10
+/* Pad buttons of the heap map window that double or halve mapStride (the zoom of the map), and the clamp range of mapStride. */
+#define HEAP_MAP_ZOOM_DOUBLE_BUTTON 0x10
 
-#define TEXT_SCALE_OPTION_HALF 0x80
-#define TEXT_SCALE_MIN 1
-#define TEXT_SCALE_MAX 0x10000
+#define HEAP_MAP_ZOOM_HALVE_BUTTON 0x80
+#define HEAP_MAP_STRIDE_MIN 1
+#define HEAP_MAP_STRIDE_MAX 0x10000
 
 /*
  * RgHeapBlock: the fixed 0x40-byte header RgHeapAlloc places immediately
@@ -180,6 +180,7 @@ extern const char heapMakeBlockComment[48];
 extern char heapWindowAllocTitle[16];
 
 
+/* Heap assert: prints the failed expression with its source position, dumps pHeap when it is set (else the NIL text), then spins forever. */
 void _Error(const char *pExpression, const void *unused, struct RgHeap *pHeap,
                    const char *pSourceFile, int line)
 {
@@ -198,6 +199,7 @@ void _Error(const char *pExpression, const void *unused, struct RgHeap *pHeap,
 /* Format of the assert dump when there is no heap; the "gAMe sHoW" stamp at +0x10 is heapMagicStringPtr. */
 const char heapAssertHeapNilFormat[40] = "heap = NIL\n\0\0\0\0\0gAMe sHoW 2001.10.15";
 
+/* Sets the chain links of heapBlock: chainPrev = pPre, chainNext = followingBlock. */
 void _Link(struct RgHeapBlock *heapBlock, struct RgHeapBlock *pPre,
                   struct RgHeapBlock *followingBlock)
 {
@@ -205,6 +207,7 @@ void _Link(struct RgHeapBlock *heapBlock, struct RgHeapBlock *pPre,
     heapBlock->chainNext = followingBlock;
 }
 
+/* Inserts insertedBlock into the circular list just before heapBlock. */
 void _InsertPre(struct RgHeapBlock *heapBlock, struct RgHeapBlock *insertedBlock)
 {
     _Link(insertedBlock, heapBlock->chainPrev, heapBlock);
@@ -212,6 +215,7 @@ void _InsertPre(struct RgHeapBlock *heapBlock, struct RgHeapBlock *insertedBlock
     heapBlock->chainPrev = insertedBlock;
 }
 
+/* Inserts insertedBlock into the circular list just after heapBlock. */
 void _InsertNext(struct RgHeapBlock *heapBlock, struct RgHeapBlock *insertedBlock)
 {
     _Link(insertedBlock, heapBlock, heapBlock->chainNext);
@@ -219,22 +223,26 @@ void _InsertNext(struct RgHeapBlock *heapBlock, struct RgHeapBlock *insertedBloc
     heapBlock->chainNext = insertedBlock;
 }
 
+/* Removes heapBlock from its circular list by joining its two neighbours. */
 void _Unlink(struct RgHeapBlock *heapBlock)
 {
     heapBlock->chainNext->chainPrev = heapBlock->chainPrev;
     heapBlock->chainPrev->chainNext = heapBlock->chainNext;
 }
 
+/* Sets the allocated mark of a block. */
 void _MarkAlloc(struct RgHeapBlock *heapBlock)
 {
     heapBlock->mark = 1;
 }
 
+/* Clears the allocated mark of a block. */
 void _UnmarkAlloc(struct RgHeapBlock *heapBlock)
 {
     heapBlock->mark = 0;
 }
 
+/* Returns nonzero when the mark of the block says it is allocated. */
 int _IsAllocated(struct RgHeapBlock *heapBlock)
 {
     return heapBlock->mark != 0;
@@ -267,6 +275,7 @@ int _IsCollectMagicString(struct RgHeapBlock *heapBlock)
     return 1;
 }
 
+/* Makes heapBlock a one-block circular list of blockLength bytes and returns it; blocks below HEAP_MIN_BLOCK_SIZE assert. */
 struct RgHeapBlock *_SetHeapHead(struct RgHeapBlock *heapBlock, u32 blockLength)
 {
     if (blockLength < HEAP_MIN_BLOCK_SIZE) {
@@ -304,6 +313,7 @@ void _MergeBlocks(struct RgHeapBlock *pHead)
     } while (heapBlock != pHead);
 }
 
+/* Returns heap heapId; its arena (heapArenas[heapId]) is set up by the first call. */
 struct RgHeap *InstanceOfRgHeapById(u32 heapId)
 {
     if (heapArenaInitialized[heapId] == 0) {
@@ -313,11 +323,13 @@ struct RgHeap *InstanceOfRgHeapById(u32 heapId)
     return &heapInstances[heapId].heap;
 }
 
+/* Resets pHeap to one free block that covers its whole arena. */
 void ClearRgHeap(struct RgHeap *pHeap)
 {
     pHeap->freeHead = _SetHeapHead(pHeap->top, pHeap->arenaSize);
 }
 
+/* Sets up pHeap over pMemory: clears the arena, makes it one free block with no allocations, and stores HEAP_MAP_STRIDE_DEFAULT as its map stride. The arena size must be a multiple of 16. */
 void InitRgHeap(struct RgHeap *pHeap, void *pMemory, int arenaSize)
 {
     struct RgHeapBlock *initialFreeBlock;
@@ -340,6 +352,7 @@ int sprintf(char *destination, const char *format, ...);
 /* The result is unused here. */
 char *strncpy(char *pDest, const char *pSrc, u32 count);
 
+/* Best-fit allocation from heap heapId: takes the smallest free block that holds the request (payload rounded up to 64 bytes plus the 0x40-byte header), splits off the rest when it is large enough, records the call site and returns the payload just after the header. */
 void *RgHeapAllocById(u32 heapId, u32 requestedBytes, const char *pSourceFile, int line)
 {
     char dumpComment[32];
@@ -428,6 +441,7 @@ void *RgHeapAllocById(u32 heapId, u32 requestedBytes, const char *pSourceFile, i
 }
 
 
+/* Frees a payload: unlinks its block from the allocated chain, puts it back into the free chain in address order and merges adjacent free blocks. */
 void RgHeapFree(void *payloadAddress, const char *pSourceFile, int line)
 {
     struct RgHeapBlock *heapBlock;
@@ -496,6 +510,7 @@ void RgHeapFree(void *payloadAddress, const char *pSourceFile, int line)
     _MergeBlocks(pHeap->freeHead);
 }
 
+/* Returns 1 when payloadAddress lies inside the arena of pHeap, else 0. */
 int RgHeapIsInSelf(struct RgHeap *pHeap, void *payloadAddress)
 {
     if (payloadAddress < pHeap->top || (u8 *)payloadAddress >= (u8 *)pHeap->top + pHeap->arenaSize) {
@@ -504,6 +519,7 @@ int RgHeapIsInSelf(struct RgHeap *pHeap, void *payloadAddress)
     return 1;
 }
 
+/* Returns 1 when payloadAddress is NULL, is not an allocated block, has no valid magic stamp or is outside pHeap; else 0. */
 int RgHeapIsInvalidMemory(struct RgHeap *pHeap, void *payloadAddress)
 {
     struct RgHeapBlock *heapBlock;
@@ -521,6 +537,7 @@ int RgHeapIsInvalidMemory(struct RgHeap *pHeap, void *payloadAddress)
     return RgHeapIsInSelf(pHeap, heapBlock) == 0;
 }
 
+/* Prints the free chain and then the allocated chain of pHeap, labelled with pComment and the calling site. */
 void RgHeapDump_sub(struct RgHeap *pHeap, const char *pComment, const char *pSourceFile, int line)
 {
     struct RgHeapBlock *heapBlock;
@@ -544,6 +561,7 @@ void RgHeapDump_sub(struct RgHeap *pHeap, const char *pComment, const char *pSou
     }
 }
 
+/* Prints the chain links, size, mark and allocation site of the block of payloadAddress, or that it is not in pHeap. */
 void RgHeapDumpBlock(struct RgHeap *pHeap, void *payloadAddress)
 {
     struct RgHeapBlock *heapBlock;
@@ -573,24 +591,26 @@ void RgHeapDumpById(u32 heapId)
     }
 }
 
-void textScaleApplyOptions(int window)
+/* Window callback of a heap window: the pad doubles (0x10) or halves (0x80) the map stride of the window's heap, which
+ * zooms its map, kept within HEAP_MAP_STRIDE_MIN..HEAP_MAP_STRIDE_MAX. */
+void heapWindowMapZoom(int window)
 {
     struct RgHeap *pHeap;
     u16 pressedButtons;
 
     pHeap = testWindowGetUserData(window);
     pressedButtons = PadData[0].pressed;
-    if ((pressedButtons & TEXT_SCALE_OPTION_DOUBLE) != 0) {
+    if ((pressedButtons & HEAP_MAP_ZOOM_DOUBLE_BUTTON) != 0) {
         pHeap->mapStride = pHeap->mapStride * 2;
     }
-    if ((pressedButtons & TEXT_SCALE_OPTION_HALF) != 0) {
+    if ((pressedButtons & HEAP_MAP_ZOOM_HALVE_BUTTON) != 0) {
         pHeap->mapStride = pHeap->mapStride / 2;
     }
     if (pHeap->mapStride <= 0) {
-        pHeap->mapStride = TEXT_SCALE_MIN;
+        pHeap->mapStride = HEAP_MAP_STRIDE_MIN;
     }
-    if (pHeap->mapStride > TEXT_SCALE_MAX) {
-        pHeap->mapStride = TEXT_SCALE_MAX;
+    if (pHeap->mapStride > HEAP_MAP_STRIDE_MAX) {
+        pHeap->mapStride = HEAP_MAP_STRIDE_MAX;
     }
 }
 
@@ -702,18 +722,19 @@ extern char heapWindowEmptyModuleName[4];
 
 void assertFailed(const char *pText, const char *pSourceFile, int line);
 
+/* Shows the window of one heap (heap id from the user data of parentWindow) or creates it with one row bound to that heap. */
 void heapWindowCreate(int parentWindow)
 {
     struct WindowCreateParam windowSpec;
     struct HeapWindowRow row;
-    u32 nId;
+    u32 heapId;
     int window;
 
-    nId = (u32) testWindowGetUserData(parentWindow);
-    if (nId >= HEAP_MAX) {
+    heapId = (u32) testWindowGetUserData(parentWindow);
+    if (heapId >= HEAP_MAX) {
         assertFailed("nId>=0 && nId < HEAP_MAX", "test.euc.c", 680);
     }
-    window = testWindowFindByName(parentWindow, heapWindowTitles[nId]);
+    window = testWindowFindByName(parentWindow, heapWindowTitles[heapId]);
     if (window >= 0) {
         testWindowShow(window);
         return;
@@ -722,14 +743,15 @@ void heapWindowCreate(int parentWindow)
     windowSpec.y = 80;
     windowSpec.width = 256;
     windowSpec.height = 300;
-    strcpy(windowSpec.name, heapWindowTitles[nId]);
+    strcpy(windowSpec.name, heapWindowTitles[heapId]);
     window = testWindowCreate(&windowSpec, parentWindow);
     row = heapWindowRowTemplate.row;
     row.pModuleName = heapWindowEmptyModuleName;
-    row.heap.pHeap = InstanceOfRgHeapById(nId);
+    row.heap.pHeap = InstanceOfRgHeapById(heapId);
     testWindowAddRow(window, &row);
 }
 
+/* Shows the allocation position window of parentWindow, or creates it with a refresh callback and one row per allocated block of heap 0. */
 void heapWindowOpen(int parentWindow)
 {
     const char *pName = heapWindowAllocTitle;
@@ -762,8 +784,11 @@ extern struct HeapWindowRowTemplate heapOverviewWindowColumnTable;
 extern struct HeapWindowRowTemplate heapOverviewRowTemplate;
 
 void testWindowSetColumnTable(int window, const unsigned char *pTable);
-void func_AB46E8(const char *pText, int window);
+/* A debug-overlay message call: no overlay on the disc starts a function at 0x00AB46E8 (it falls inside OV02's
+ * roboThinkAnimaOrSpecial), so the overlay this debug tool expects is not shipped. */
+void debugWindowPrintf(const char *pText, int window);
 
+/* Shows the heap overview window of parentWindow, or creates it with one row per heap (ids 0 to 5) and then calls debugWindowPrintf with the close message. */
 void heapOverviewWindowOpen(int parentWindow)
 {
     struct WindowCreateParam windowSpec;
@@ -806,7 +831,7 @@ void heapOverviewWindowOpen(int parentWindow)
     row.pModuleName = heapWindowTitleMatrix;
     row.heap.heapId = 5;
     testWindowAddRow(window, &row);
-    func_AB46E8("window close not %d", window);
+    debugWindowPrintf("window close not %d", window);
 }
 
 /* Heap windows: the heap-state flags, the window titles and the row templates the windows copy. */
@@ -864,7 +889,7 @@ struct HeapWindowRowTemplate heapOverviewRowTemplate = {
 };
 
 struct HeapWindowRowTemplate heapWindowRowTemplate = {
-    { { (void *) textScaleApplyOptions, (void *) heapWindowPaintMap }, heapWindowTitleHeapZero, 0, { 20 }, { 0 }, { 0 }, 0, { 0 } },
+    { { (void *) heapWindowMapZoom, (void *) heapWindowPaintMap }, heapWindowTitleHeapZero, 0, { 20 }, { 0 }, { 0 }, 0, { 0 } },
     { 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff },
 };
 

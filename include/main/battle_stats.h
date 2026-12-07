@@ -14,7 +14,7 @@ typedef struct BattleStats {
     short maxBreak;                     /* +0x0E: the cap of breakAmount */
     signed char hitRate;                /* +0x10 */
     signed char evadeRate;              /* +0x11 */
-    signed char rollBias;               /* +0x12: also the rank roboActorCompareRank sorts by */
+    signed char speed;               /* +0x12: also the rank roboActorCompareRank sorts by */
     signed char critRate;               /* +0x13: calcCritRoll adds it to its roll */
     signed char expLevel;               /* +0x14 */
     signed char unk_15;                 /* +0x15 */
@@ -26,7 +26,7 @@ typedef struct BattleStats {
     int unk_24;                         /* +0x24 */
     int unk_28;                         /* +0x28 */
     unsigned char extraEntries[3];      /* +0x2C */
-    unsigned char entryNumbers[5];      /* +0x2F: entry numbers handed to battleSlotEntryGet */
+    unsigned char entryNumbers[5];      /* +0x2F: entry numbers handed to battleEtherEntryGet */
     unsigned char fallbackValue;        /* +0x34 */
     unsigned char unk_35[0x38 - 0x35];
     int hp;                  /* +0x38: the HP; calcHp adds to it and clamps */
@@ -46,7 +46,7 @@ typedef struct BattleStats {
     float targetX;                      /* +0x78: first percent / 100 */
     float targetZ;                      /* +0x7C: second percent / 100 */
     short breakAmount;                  /* +0x80: calcBreak adds to it; the unit breaks at maxBreak, arriving clears it */
-    short skillPoints;                  /* +0x82: 0..999; levelFromExpPoints turns it into a level */
+    short killCount;                  /* +0x82: 0..999; levelFromExpPoints turns it into a level */
     short linkedUnit;                   /* +0x84: the unit index targetPickLinked looks up */
     short gaugePercent;                 /* +0x86: items raise it up to 100 */
     short currentPoints;                /* +0x88 */

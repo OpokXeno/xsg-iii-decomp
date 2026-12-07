@@ -580,7 +580,7 @@ void tiMotionSolveFaceNodes(TiMRPackage *pMRPack) {
 
     nodeIndex = pMRPack->hrcData->jointCount + pMRPack->hrcData->joint2Count + pMRPack->hrcData->joint3Count;
     if (anim != 0) {
-        cursor = BYTE_OFFSET(anim, anim->tables.second.unmodeled_28);
+        cursor = BYTE_OFFSET(anim, anim->tables.second.faceOffset);
     } else {
         cursor = 0;
     }
@@ -647,6 +647,8 @@ void tiMotionSolveFaceNodes(TiMRPackage *pMRPack) {
     }
 }
 
+/* Solves the dynamics nodes of the package from dynamics on: each node takes its step, then its global matrix is the
+ * parent's global matrix times its local matrix (identity for a root). Ends with the cell pairs. */
 void tiMotionChainDynamics(TiMRPackage *pMRPack, TiHrcDynamics *dynamics)
 {
     TiHrcData *hrc;
@@ -819,7 +821,7 @@ void tiMotionApplyCopyHeight(TiMRPackage *pMRPack) {
         return;
     }
     /* kept: the float at +0x12C of the package has no proven role (no field name). */
-    if (pMRPack->blendHeight == 0.0f && *(float *) &pMRPack->unmodeled_128[4] == 0.0f) {
+    if (pMRPack->copyCurveADuration == 0.0f && *(float *) &pMRPack->unmodeled_128[4] == 0.0f) {
         return;
     }
     if (pMRPack->bodyAnimBlend.motionFlags & 0x2) {
@@ -838,7 +840,7 @@ void tiMotionApplyCopyHeight(TiMRPackage *pMRPack) {
     if (!(pMRPack->globalMat[5][3][1] < pMRPack->globalMat[9][3][1])) {
         groundOffset = heightB;
     }
-    groundOffset = groundOffset + pMRPack->blendHeight;
+    groundOffset = groundOffset + pMRPack->copyCurveADuration;
     for (i = 0; i < pMRPack->hrcData->transformCount; i++) {
         matrix = pMRPack->globalMat + i;
         (*matrix)[3][1] = (*matrix)[3][1] + groundOffset;
@@ -987,12 +989,12 @@ void tiMotionSolveGlobalMatrices(TiMRPackage *pMRPack) {
     tiMotionApplyCopyHeight(pMRPack);
 }
 
-/* Sets or clears node visibility bit visibilityIndex from its visibility curve; the curve table exists from version 1.4. */
+/* Sets or clears part-mask bit visibilityIndex from its visibility table (a non-zero value clears the bit, so the part is shown; a set bit hides it); the tables exist from version 1.4. */
 void tiMotionUpdateVisibility(TiMRPackage *pMRPack, unsigned char *visibilityBits)
 {
     TiOffsetEntry *bodyAnimEntry;
     XacCurveKeyTable *visibilityTable;
-    int isHidden;
+    int isVisible;
     int visibilityIndex;
 
     if (pMRPack == 0) {
@@ -1010,8 +1012,8 @@ void tiMotionUpdateVisibility(TiMRPackage *pMRPack, unsigned char *visibilityBit
     if (bodyAnimEntry->tables.second.visibilityCount != 0) {
         do {
             /* The next table follows the keys of this one. */
-            visibilityTable = xacFindCurveKey(&isHidden, visibilityTable, pMRPack->bodyAnimBlend.position);
-            if (isHidden != 0) {
+            visibilityTable = xacFindCurveKey(&isVisible, visibilityTable, pMRPack->bodyAnimBlend.position);
+            if (isVisible != 0) {
                 BIT_WORD(visibilityBits, visibilityIndex) &= ~(1 << (visibilityIndex & 0x1F));
             } else {
                 BIT_WORD(visibilityBits, visibilityIndex) |= 1 << (visibilityIndex & 0x1F);
@@ -1530,6 +1532,7 @@ void tiMotionTransformToMatrix(Matrix4 matrix, TiMotionTransform *transform)
     tiMotionApplyTransform(matrix, transform);
 }
 
+/* Samples one curve block into sampledCurve, reading its values from the cursor (tiMotionSampleCurveAt). */
 void tiMotionSampleCurve(TiMRPackage *pMRPack, TiMotionCurveBlock *curveBlock, unsigned char **ppCursor,
                          TiMotionCurveDest *sampledCurve)
 {

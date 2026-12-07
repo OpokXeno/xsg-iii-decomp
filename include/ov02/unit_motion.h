@@ -3,7 +3,7 @@
 #define INCLUDE_OV02_UNIT_MOTION_H
 
 #include "shared.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 #include "ov02/calc_hit.h"
 #include "main/xenoActor.h"
 s32 unitActorKeyNext(BattleUnit *battleUnit);

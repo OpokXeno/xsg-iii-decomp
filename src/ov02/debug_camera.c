@@ -3,19 +3,19 @@
  */
 #include "common.h"
 #include "main/xgl_2.h"
-#include "main/tu007.h"
+#include "main/xgl_pad.h"
 
 typedef int s32;
 typedef float f32;
-extern s32 gActiveEntryIndex;
-extern char *gActiveEntryTable[];
+extern s32 gCameraModeIndex;
+extern char *gCameraModeNames[];
 
-s32 activeEntryIndexGet(void) {
-    return gActiveEntryIndex;
+s32 cameraModeIndexGet(void) {
+    return gCameraModeIndex;
 }
 
-s32 activeEntryGet(void) {
-    return (s32) gActiveEntryTable[gActiveEntryIndex];
+s32 cameraModeNameGet(void) {
+    return (s32) gCameraModeNames[gCameraModeIndex];
 }
 
 f32 cameraYawOpposite(void) {
@@ -66,8 +66,9 @@ void debugCameraUpdate(void) {
     sdvSetCameraPadOverride(pad.held, pad.pressed, pad.repeated, pad.rightX, pad.rightY, pad.leftX, pad.leftY);
 }
 
-/* Names of the camera entries (activeEntryGet returns the one at gActiveEntryIndex). */
-char *gActiveEntryTable[28] = {
+/* Names of the 28 camera modes of the battle commands (a likely reading: no source writes gCameraModeIndex);
+ * cameraModeNameGet returns the name at gCameraModeIndex. */
+char *gCameraModeNames[28] = {
     "NOCTRL",
     "MENU",
     "FAR_MOVE",

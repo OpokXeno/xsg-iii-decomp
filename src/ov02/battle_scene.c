@@ -1,9 +1,9 @@
 /*
- * Battle command status application, the battle scene main loop and the item awards of the battle
- * (battle overlay, original 0x00a947e8..0x00a94c68).
+ * Battle command status application, and the test loop that plays battles one after another and awards the experience
+ * of each victory (battle overlay). The loop is reached only through the unused test entry matuzawaTestEntry.
  */
 #include "common.h"
-#include "main/tu361.h"
+#include "main/sceneStateLayout.h"
 #include "main/battle_shared.h"
 #include "ov02/scene_load.h"
 #include "main/xgl_render.h"
@@ -12,20 +12,20 @@
 #include "ov02/battle_model_load.h"
 #include "ov02/battle_text.h"
 #include "ov02/battle_noop_callbacks.h"
-#include "ov02/mons_slot.h"
+#include "ov02/battleMapRecord.h"
 #include "ov02/battle_advance.h"
 #include "ov02/calc_hit.h"
 #include "ov02/robo.h"
-#include "main/tu176.h"
+#include "main/partyRoster.h"
 #include "shared.h"
 #include "main/control_entry.h"
-#include "main/tu055.h"
+#include "main/poolBlock.h"
 #include "ov02/battle_stat_flags.h"
 #include "ov02/exp_record.h"
 #include "ov02/calc.h"
 #include "ov02/battle_drops.h"
 
-void sceneSetFlagClearsPlanes(int value);
+void hudDamageMarkersSetVisible(int value);
 
 /* Applies the statuses of the command to the target with one roll for all its bits. */
 void calcStatAtk(Combatant *attacker, CombatTarget *hitTarget)
@@ -68,8 +68,8 @@ void calcStatAtk(Combatant *attacker, CombatTarget *hitTarget)
     }
     if (row == 0) {
         if (hitTarget->unit->stats->unk_24 & mask) {
-            sceneStateFlush(hitTarget->unit->motionActor, 1);
-            sceneSetFlagClearsPlanes(1);
+            damageMarkerAdd(hitTarget->unit->motionActor, 1);
+            hudDamageMarkersSetVisible(1);
             return;
         }
         if (hitTarget->unit->stats->unk_28 & mask) {
@@ -96,13 +96,13 @@ void xglRenderClearFrame(void);
 
 void poolInit(s32, s32);
 
-extern u8 gBattleSceneRunning;
+extern u8 gSubtitlesOption;
 
 extern XglRenderStateBlock gRenderStateBlock;
 
 void xglCdReadQueueClear(void);
 
-void gameOverCopyRecord(void);
+void partyCostumesReset(void);
 
 void sefResetEffectSystem(void);
 
@@ -118,8 +118,9 @@ void sbClearVmTables(void);
 unsigned char *XenoActorPoolInitDefault(void);
 void soundSetFullVolume(void);
 
-/* Runs the battle scene loop until battleAlwaysTrue returns 0, then tears the scene down and restores the render state. */
-void battleSceneMain(void)
+/* Test harness: sets up the memory pools itself and plays one battle after another until battleAlwaysTrue returns 0,
+ * awarding experience after each one, then tears the scene down and restores the render state. */
+void battleTestLoop(void)
 {
     s32 soundBufferSize;
 
@@ -130,18 +131,18 @@ void battleSceneMain(void)
     gSceneScriptHandlerBlock->color_b = 0;
     poolInit(0xE00000, 0x1200000);
     xglCdReadQueueClear();
-    gameOverCopyRecord();
+    partyCostumesReset();
     sefResetEffectSystem();
     soundBufferSize = soundWorkBufferSize(2);
     soundWorkSource(0, (void *) poolBlockAlloc(soundBufferSize), soundBufferSize);
     soundWorkSource(1, (void *) poolBlockAlloc(soundBufferSize), soundBufferSize);
     battleInit();
-    scriptImageBlocksAlloc();
+    battleModelBlocksAlloc();
     sbNativeOwnersAddExtra();
     cameraRegisterBcamNatives();
     gBattleStatusBlock.statusWords[0] = 1;
     gBattleStatusBlock.statusWords[6] = 1;
-    gBattleSceneRunning = 1;
+    gSubtitlesOption = 1;
     for (;;) {
         battleSceneInit();
         if (battleAlwaysTrue() == 0) {
@@ -150,9 +151,9 @@ void battleSceneMain(void)
         poolBlockWalkReport();
         sceneStartSubsystem();
         battleSceneTeardown();
-        battleAwardEntryItems();
+        battleTestAwardExperience();
         battleCallbackNoOp();
-        sceneStateSpinWait();
+        battleSpoilsSpinWait();
         xglSleep();
     }
     battleSceneTeardown();
@@ -164,57 +165,58 @@ void battleSceneMain(void)
     soundSetFullVolume();
 }
 
-/* Power of the items and record points awarded to each roster entry: the first three entries get the full
- * share, the others 0x50/100 of it (BATTLE_AWARD_REDUCED_PERCENT). */
+/* Experience and skill points awarded to each roster entry: the first three entries get the full share, the others
+ * 0x50 percent of it (BATTLE_AWARD_REDUCED_PERCENT). */
 #define BATTLE_AWARD_FULL_SHARE_COUNT 3
 #define BATTLE_AWARD_REDUCED_PERCENT 0x50
 
-/* Awards the experience and record points of every roster entry, and applies the items that the experience grants. */
-void battleAwardEntryItems(void)
+/* Awards the experience and skill points of the battle result record to every roster entry (none after a defeat) and
+ * applies the learn tables of every level gained; it awards no items. */
+void battleTestAwardExperience(void)
 {
     s32 entryId;
-    s32 awardedItemCount;
-    s32 itemAwardBase;
+    s32 levelsGained;
+    s32 experienceAward;
     s32 remaining;
-    s32 nextItemSlotNumber;
+    s32 nextLevel;
     s32 awardIndex;
-    s32 recordPointAward;
-    s32 itemSlotNumber;
-    s32 firstItemSlotNumber;
-    SceneState *sceneState;
-    LearnGroupEntry *awardedItem;
+    s32 skillPointAward;
+    s32 level;
+    s32 startLevel;
+    BattleSpoils *spoils;
+    LearnGroupEntry *learnedEntry;
     if (advanceBlockGet()->advanceStatus != 2)
     {
         awardIndex = 0;
-        sceneState = sceneStateGet();
+        spoils = battleSpoilsGet();
         while (awardIndex < battleCurrentRosterEntryCountGet())
         {
             entryId = battleCurrentRosterEntryIdGet(awardIndex);
-            firstItemSlotNumber = battleEntrySlot(entryId)->expLevel;
+            startLevel = battleEntrySlot(entryId)->expLevel;
             if (awardIndex >= BATTLE_AWARD_FULL_SHARE_COUNT)
             {
-                itemAwardBase = (sceneState->exp * BATTLE_AWARD_REDUCED_PERCENT) / 100;
-                recordPointAward = (sceneState->skillPoints * BATTLE_AWARD_REDUCED_PERCENT) / 100;
+                experienceAward = (spoils->exp * BATTLE_AWARD_REDUCED_PERCENT) / 100;
+                skillPointAward = (spoils->skillPoints * BATTLE_AWARD_REDUCED_PERCENT) / 100;
             }
             else
             {
-                itemAwardBase = sceneState->exp;
-                recordPointAward = sceneState->skillPoints;
+                experienceAward = spoils->exp;
+                skillPointAward = spoils->skillPoints;
             }
-            recordPointsAdd(entryId, recordPointAward);
-            awardedItemCount = expAdd(entryId, itemAwardBase);
-            if (awardedItemCount > 0)
+            skillPointsAdd(entryId, skillPointAward);
+            levelsGained = expAdd(entryId, experienceAward);
+            if (levelsGained > 0)
             {
-                nextItemSlotNumber = firstItemSlotNumber + 1;
-                remaining = awardedItemCount;
+                nextLevel = startLevel + 1;
+                remaining = levelsGained;
                 do
                 {
-                    itemSlotNumber = nextItemSlotNumber;
-                    nextItemSlotNumber += 1;
-                    awardedItem = groupEntryApply(entryId, itemSlotNumber);
-                    if (awardedItem != 0)
+                    level = nextLevel;
+                    nextLevel += 1;
+                    learnedEntry = groupEntryApply(entryId, level);
+                    if (learnedEntry != 0)
                     {
-                        battleCommandNameByKind(awardedItem->kind, awardedItem->id);
+                        battleCommandNameByKind(learnedEntry->kind, learnedEntry->id);
                     }
                     remaining -= 1;
                 }

@@ -15,10 +15,10 @@
 #include "ov02/robo_attackseq.h"
 #include "ov02/robo_motion.h"
 #include "ov02/robo_map.h"
-#include "main/tu176.h"
+#include "main/partyRoster.h"
 #include "main/xenoActor.h"
 #include "ov02/formation_records.h"
-#include "main/tu237.h"
+#include "main/battleMode.h"
 #include "main/runtime.h"
 
 const char gRoboBattleAdrTag[8] = "adr";
@@ -41,23 +41,23 @@ const char gRoboBattleLeaderNotSetText[48] = "\245\320\245\310\245\353\306\315\3
 
 const char gRoboBattleMainLoopName[16] = "mainLoop";
 
-void soundSlotsDrawFrame(void);
+void faceCutInsDraw(void);
 /* Unprototyped: it takes a unit index, which roboCurrentBattleUnitGet leaves in $a0 from its own caller. */
 void sefResetEffectWorld();
-void sefReleaseUnlistedOwnerRecords();
+void sefReleaseUnlistedEffects();
 s32 battleSourceEntryEnd(void);
 void roboPosLayoutBattle(void);
 /* void here: declared s32 roboBattleTurnBegin differs by 2 words. */
 void roboBattleFlowSetState(s32 kind, const char *file, s32 line);
 
-#include "main/tu007.h"
+#include "main/xgl_pad.h"
 #include "vu0_macro.h"
 
 extern s32 gSoftResetPressed;
 extern RoboBattleState gRoboBattleStateBlock;
 extern s32 gRoboStartupStage;
-extern s32 monsValueGet(void);
-extern s32 handleMakeType01(s32 v);
+extern s32 battleMapNumberGet(void);
+extern s32 mapModelKeyMake(s32 v);
 extern s32 poolBlockFindByTag(s32 a, s32 b, s32 c, s32 d);
 extern void *xglStudioSelectGetActiveCamera(s32 a);
 extern void xglCameraSetWindow(void *camera, s32 a, s32 b, s32 c, s32 d);
@@ -65,19 +65,19 @@ extern void assertFailedWithFormat(const char *expr, const char *file, s32 line,
 extern void debugLogSourcePosition(const char *file, s32 line, const char *fmt, ...);
 extern void assertWarnFormatted(const char *expr, const char *file, s32 line, const char *fmt, ...);
 extern void poolBlockTagWordSet(s32 a, s32 b, s32 c);
-extern void monsRecordInit(void *a, s32 b);
+extern void roboMapInit(void *a, s32 b);
 extern void sefSetSceneMode(s32 a);
 extern void scSampleEnableClear(void);
 extern s32 battleCurrentRosterEntryCountGet(void);
 extern s32 battleCurrentRosterEntryIdGet(s32 i);
 extern s32 battleCurrentRosterCursorEntryIdGet(void);
 extern void *memset(void *dst, s32 val, u32 n);
-extern void actorSetPosition(void *actor, void *pos);
-extern s32 bgmIndexGet(void);
-extern s32 sefKeyTableSetMode(s32 a);
-extern void actorSetMode(void *actor, s32 mode);
-extern float unitTblGetCachedFloat(void);
-extern void actorSetRotationY(void *actor, float y);
+extern void roboMapSetPosition(void *actor, void *pos);
+extern s32 batMapFieldTypeGet(void);
+extern s32 sefSetFieldType(s32 a);
+extern void roboMapSetFieldType(void *actor, s32 mode);
+extern float batMapAngleGet(void);
+extern void roboMapSetYaw(void *actor, float y);
 extern s32 lightBlockGet(void);
 extern void xglLightSetDefaults(s32 a);
 extern u8 gSceneScriptHandlerBlock[];
@@ -101,37 +101,37 @@ void roboBattleStartup(void) {
     s32 currentWord;
     s32 cursorEntryId;
     s32 found;
-    s32 bgmIndex;
+    s32 gMapFieldType;
     BattleActor *actor;
     struct XenoActor *motionActor;
     float rotationY;
     f32 slotPositions[16];
 
-    monsRecordHandle = handleMakeType01(monsValueGet());
+    monsRecordHandle = mapModelKeyMake(battleMapNumberGet());
     battlePoolBlock = poolBlockFindByTag(0, 1, 0xCF010001, -1);
     gSceneScriptHandlerBlock[64] = 0;
     gSceneScriptHandlerBlock[65] = 0;
     gSceneScriptHandlerBlock[66] = 0;
     gSceneScriptHandlerBlock[67] = 0x80;
     xglCameraSetWindow(xglStudioSelectGetActiveCamera(0), 0, 0, 512, 448);
-    gRoboBattleTable.secondaryCounter = 0;
-    threadWords = (s32 *) &gSbThreadBlock;
+    gRoboBattleTable.startMode = 0;
+    threadWords = (s32 *) &gBattleRequest;
     threadStatus = threadWords[6];
     if ((threadStatus & 0x20) != 0) {
-        gRoboBattleTable.secondaryCounter = 5;
+        gRoboBattleTable.startMode = 5;
     } else if (threadWords[8] == 3) {
-        gRoboBattleTable.secondaryCounter = 2;
+        gRoboBattleTable.startMode = 2;
     } else if (threadWords[8] == 2) {
-        gRoboBattleTable.secondaryCounter = 1;
+        gRoboBattleTable.startMode = 1;
     } else if ((threadStatus & 0x8) != 0 && threadWords[8] == 0) {
-        gRoboBattleTable.secondaryCounter = 3;
+        gRoboBattleTable.startMode = 3;
     }
     roboEnemyListBuild();
     if (battlePoolBlock == 0) {
         assertFailedWithFormat(gRoboBattleAdrTag, gRoboBattleSourceFile, 214, gRoboBattleMapMemoryMissingText);
     }
     poolBlockTagWordSet(battlePoolBlock, 0, monsRecordHandle);
-    monsRecordInit(&gRoboBattleStateBlock, monsRecordHandle);
+    roboMapInit(&gRoboBattleStateBlock, monsRecordHandle);
     sefSetSceneMode(0);
     scSampleEnableClear();
     /* The enemies start at unit slot ROBO_BATTLE_PLAYER_COUNT; the first five of them attach to a unit side. */
@@ -178,8 +178,8 @@ void roboBattleStartup(void) {
     for (i = 0; i < ROBO_BATTLE_PLAYER_COUNT; i++) {
         actor = roboBattleUnitGet(i, gRoboBattleSourceFile, 290);
         if (battleActorHasUnitHandle(actor) && actor->battleKey == cursorEntryId) {
-            debugLogSourcePosition(gRoboBattleSourceFile, 292, gRoboBattleCheckLeaderFormat, actor->messageParam);
-            actor->active = 1;
+            debugLogSourcePosition(gRoboBattleSourceFile, 292, gRoboBattleCheckLeaderFormat, actor->name);
+            actor->isLeader = 1;
             found = 1;
             break;
         }
@@ -191,36 +191,36 @@ void roboBattleStartup(void) {
     roboScriptEnqueueRequest(gRoboBattleMainLoopName, 3, 0, 0, 0);
     roboScriptRunThreads();
     /* Each of the four order bits places the state block at a height: 0x4 at +15, 0x80 at -10, 0x100 at -20, 0x200 at -30. */
-    currentWord = roboOrderGetCurrentUnit();
+    currentWord = roboSpecialFlagsGet();
     if ((currentWord & 0x4) != 0) {
         memset(slotPositions, 0, 16);
         slotPositions[1] = 15.0f;
-        actorSetPosition(&gRoboBattleStateBlock, slotPositions);
+        roboMapSetPosition(&gRoboBattleStateBlock, slotPositions);
     }
-    currentWord = roboOrderGetCurrentUnit();
+    currentWord = roboSpecialFlagsGet();
     if ((currentWord & 0x80) != 0) {
         memset(&slotPositions[4], 0, 16);
         slotPositions[5] = -10.0f;
-        actorSetPosition(&gRoboBattleStateBlock, &slotPositions[4]);
+        roboMapSetPosition(&gRoboBattleStateBlock, &slotPositions[4]);
     }
-    currentWord = roboOrderGetCurrentUnit();
+    currentWord = roboSpecialFlagsGet();
     if ((currentWord & 0x100) != 0) {
         memset(&slotPositions[8], 0, 16);
         slotPositions[9] = -20.0f;
-        actorSetPosition(&gRoboBattleStateBlock, &slotPositions[8]);
+        roboMapSetPosition(&gRoboBattleStateBlock, &slotPositions[8]);
     }
-    currentWord = roboOrderGetCurrentUnit();
+    currentWord = roboSpecialFlagsGet();
     if ((currentWord & 0x200) != 0) {
         memset(&slotPositions[12], 0, 16);
         slotPositions[13] = -30.0f;
-        actorSetPosition(&gRoboBattleStateBlock, &slotPositions[12]);
+        roboMapSetPosition(&gRoboBattleStateBlock, &slotPositions[12]);
     }
-    bgmIndex = bgmIndexGet();
-    sefKeyTableSetMode(bgmIndex);
-    actorSetMode(&gRoboBattleStateBlock, bgmIndex);
-    rotationY = unitTblGetCachedFloat();
-    actorSetRotationY(&gRoboBattleStateBlock, rotationY);
-    if (curActorModeIsOneOrTwo(&gRoboBattleStateBlock) == 0) {
+    gMapFieldType = batMapFieldTypeGet();
+    sefSetFieldType(gMapFieldType);
+    roboMapSetFieldType(&gRoboBattleStateBlock, gMapFieldType);
+    rotationY = batMapAngleGet();
+    roboMapSetYaw(&gRoboBattleStateBlock, rotationY);
+    if (roboMapIsAirField(&gRoboBattleStateBlock) == 0) {
         i = 0;
         do {
             actor = roboBattleUnitGet(i, gRoboBattleSourceFile, 352);
@@ -242,7 +242,7 @@ void roboBattleStartup(void) {
 #define ENEMY_RECORD_SLOTS 5
 
 /* The type of its definition in main/xgl_2.c; not declared in xgl_2.h: that header redefines the struct XglCamera of
- * main/tu237.h (included above), and main/filter.c needs a u32 declaration (1 byte differs with this one). */
+ * main/battleMode.h (included above), and main/filter.c needs a u32 declaration (1 byte differs with this one). */
 unsigned short xglSRand(void);
 
 /* Collects the enemy ids of the enemy record table, then adds copies of randomly chosen ones as formationPickEntry asks. */
@@ -254,9 +254,9 @@ void roboEnemyListBuild(void) {
 
     memset(&gRoboEnemyList, 0, sizeof(gRoboEnemyList));
     /* Empty delay loops (unk_04 here, one per listed enemy at the end). */
-    for (i = 0; i < gSbThreadBlock.unk_04; i++) {
+    for (i = 0; i < gBattleRequest.unk_04; i++) {
     }
-    if (gSbThreadBlock.unk_00 != 0) {
+    if (gBattleRequest.unk_00 != 0) {
         pending = formationPickEntry();
     }
     enemyRecords = enemyRecordTableGet();
@@ -274,14 +274,15 @@ void roboEnemyListBuild(void) {
     }
 }
 
-/* Starts the turn order, resets the flow, the attack sequence and every actor, and enters flow state 1. */
-void roboBattleRoundStart(void) {
+/* Runs once at the start of the battle (not per round): starts the turn order, resets the flow, the attack sequence and
+ * every actor, and enters flow state 1. */
+void roboBattleStart(void) {
     s32 battleSlot;
     s32 orderFlag;
     s32 orderCounter;
     BattleActor *actor;
 
-    roboOrderStart(gRoboBattleTable.secondaryCounter);
+    roboOrderStart(gRoboBattleTable.startMode);
     roboPosLayoutBattle();
     /* unk_2840 is cleared first: with resumeRequested first, 4 words differ. */
     gRoboBattleTable.unk_2840 = 0;
@@ -312,7 +313,7 @@ void roboBattleRoundStart(void) {
 void battleActorApplyEntryFlags(BattleActor *actor);
 void battleActorRunCallback(BattleActor *actor);
 void roboActorSteerTowardTarget(BattleActor *actor);
-void roboBattleEndedSet(void);
+void roboSoftResetAllowSet(void);
 void xglSleep(void);
 
 /* Battle main loop thread: starts the round, then updates every unit each frame until a resume is requested. Once the battle
@@ -322,21 +323,21 @@ void roboBattleMainLoop(void) {
     s32 i;
 
     pad = padGetPortData(0);
-    roboBattleRoundStart();
+    roboBattleStart();
     for (;;) {
         if (gRoboBattleTable.resumeRequested != 0) {
             break;
         }
-        if (gRoboBattleTable.unk_2854 == 0 && seReleaseIfReady() != 0) {
+        if (gRoboBattleTable.openingSoundStarted == 0 && seReleaseIfReady() != 0) {
             soundSlotStartIfFlag();
-            roboBattleEndedSet();
-            gRoboBattleTable.unk_2854 = 1;
+            roboSoftResetAllowSet();
+            gRoboBattleTable.openingSoundStarted = 1;
         }
         pxyEnableFlag8();
-        pxySetHeaderScanEnabled(1);
+        pxySetFieldMode(1);
         if (roboIsEnabled(pad) != 0) {
-            soundSetPaused(0);
-            soundCaptionSlotsUpdate();
+            faceCutInVoiceSetPaused(0);
+            faceCutInsUpdate();
             for (i = 0; i < ROBO_BATTLE_UNIT_COUNT;) {
                 battleActorApplyEntryFlags(roboBattleUnitGet(i++, gRoboBattleSourceFile, 0x202));
             }
@@ -348,29 +349,29 @@ void roboBattleMainLoop(void) {
             for (i = 0; i < ROBO_BATTLE_UNIT_COUNT;) {
                 roboActorSteerTowardTarget(roboBattleUnitGet(i++, gRoboBattleSourceFile, 0x212));
             }
-            monsRecordApplyTransform(&gRoboBattleTable.state);
+            roboMapApplyTransform(&gRoboBattleTable.state);
             XenoActorDoit();
             roboAttackSeqResetKeyRanges();
             sefFrameUpdate();
-            battleFlagPoll();
+            battleCameraShotUpdate();
             entryCancelCurrent();
             /* The flag counter stops at 0xFFFFFFFF. */
-            if ((u32) gRoboBattleTable.flag < 0xFFFFFFFFU) {
-                gRoboBattleTable.flag++;
+            if ((u32) gRoboBattleTable.frameCounter < 0xFFFFFFFFU) {
+                gRoboBattleTable.frameCounter++;
             }
         } else {
-            soundSetPaused(1);
+            faceCutInVoiceSetPaused(1);
         }
         pxyEnableFlag80000();
         pxyLoadCurrentLight(&gRoboBattleTable.state);
         XenoActorDisp();
         xglSleep();
-        if (gRoboBattleTable.battleEnded != 0 && padHeldAll(pad, 4) != 0 && padHeldAll(pad, 8) != 0 &&
+        if (gRoboBattleTable.softResetAllowed != 0 && padHeldAll(pad, 4) != 0 && padHeldAll(pad, 8) != 0 &&
             padHeldAll(pad, 0x100) != 0 && padPressedAll(pad, 0x800) != 0) {
             gRoboBattleTable.exitRequested = 1;
         }
-        if (gRoboBattleTable.battleEnded != 0 && gRoboBattleTable.exitRequested != 0) {
-            sefFlagSetBit26();
+        if (gRoboBattleTable.softResetAllowed != 0 && gRoboBattleTable.exitRequested != 0) {
+            gameAbortRequest();
             gSoftResetPressed = 1;
             gRoboStartupStage = 0;
             roboResumeRequest(3);
@@ -379,9 +380,9 @@ void roboBattleMainLoop(void) {
     }
 }
 
-/* Calls the scene hook soundSlotsDrawFrame. */
+/* Calls the scene hook faceCutInsDraw. */
 void roboSceneHookCall(void) {
-    soundSlotsDrawFrame();
+    faceCutInsDraw();
 }
 
 /* Returns the number of enemies still standing. */
@@ -397,9 +398,9 @@ void roboRemainingEnemiesSet(s32 remainingEnemies) {
     }
 }
 
-/* Returns the secondary counter of the robo battle table. */
-s32 roboSecondaryCounterGet(void) {
-    return gRoboBattleTable.secondaryCounter;
+/* Returns the start mode of the robo battle table (secondaryCounter, the argument of roboOrderStart). */
+s32 roboStartModeGet(void) {
+    return gRoboBattleTable.startMode;
 }
 
 /* Requests the exit that roboBattleMainLoop carries out once battleEnded is set. No caller found. */
@@ -407,20 +408,20 @@ void roboBattleExitRequest(void) {
     gRoboBattleTable.exitRequested = 1;
 }
 
-/* Sets battleEnded. */
-void roboBattleEndedSet(void) {
-    gRoboBattleTable.battleEnded = 1;
+/* Sets battleEnded, the flag that allows the soft reset. */
+void roboSoftResetAllowSet(void) {
+    gRoboBattleTable.softResetAllowed = 1;
 }
 
-/* Clears battleEnded. */
-void roboBattleEndedClear(void) {
-    gRoboBattleTable.battleEnded = 0;
+/* Clears battleEnded: no soft reset while reserves load. */
+void roboSoftResetAllowClear(void) {
+    gRoboBattleTable.softResetAllowed = 0;
 }
 
 void battleActiveRecordsRebuild(void);
 void roboParamEnsureActive(void);
-void roboSetActive(s32 active);
-void pxyObjectResetWord1B4(RoboBattleState *object);
+void roboEffectsCleanup(s32 active);
+void roboFacingOffsetClear(RoboBattleState *object);
 void entryTeardown(void);
 s32 roboOrderCursorKey(void);
 void battleActorBeginEntry(BattleActor *actor);
@@ -435,9 +436,9 @@ void roboBattleTurnBegin(void) {
         battleActiveRecordsRebuild();
     }
     roboParamEnsureActive();
-    roboSetActive(0);
+    roboEffectsCleanup(0);
     roboAttackSeqClear();
-    pxyObjectResetWord1B4(roboBattleStateBlockGet());
+    roboFacingOffsetClear(roboBattleStateBlockGet());
     entryTeardown();
     for (actorBattleSlot = 0; actorBattleSlot < ROBO_BATTLE_UNIT_COUNT; actorBattleSlot++) {
         battleActorResetForTurn(roboBattleUnitGet(actorBattleSlot, gRoboBattleSourceFile, 0x2B2));
@@ -447,21 +448,21 @@ void roboBattleTurnBegin(void) {
     roboScriptEnqueueRequest("think", 4, actor, 0, 0);
     roboActorStartEntry(actor);
     roboBattleFlowSetState(0, gRoboBattleSourceFile, 0x2BE);
-    gRoboBattleTable.battleUnitCount = 0;
+    gRoboBattleTable.deadListCount = 0;
 }
 
-/* Appends a unit to battleUnits, after the assert that the list has room. */
-void roboBattleUnitRegister(BattleActor *battleUnit) {
+/* Appends a unit to the dead list (apDeadList of the assert), after the assert that the list has room. */
+void roboDeadListAdd(BattleActor *battleUnit) {
     RoboBattleTable *battleTable = &gRoboBattleTable;
-    s32 *battleUnitCounter;
+    s32 *deadListCounter;
 
-    if (battleTable->battleUnitCount >= ROBO_BATTLE_UNIT_COUNT) {
+    if (battleTable->deadListCount >= ROBO_BATTLE_UNIT_COUNT) {
         assertFailed("s_RB.nDeadListNum < (int)NUM_OF(s_RB.apDeadList)", gRoboBattleSourceFile, 0x2C7);
     }
-    debugLogSourcePosition(gRoboBattleSourceFile, 0x2C9, "DEAD LIST ADD %s", battleUnit->messageParam);
-    battleUnitCounter = &battleTable->battleUnitCount;
-    battleTable->battleUnits[*battleUnitCounter] = battleUnit;
-    *battleUnitCounter += 1;
+    debugLogSourcePosition(gRoboBattleSourceFile, 0x2C9, "DEAD LIST ADD %s", battleUnit->name);
+    deadListCounter = &battleTable->deadListCount;
+    battleTable->deadList[*deadListCounter] = battleUnit;
+    *deadListCounter += 1;
 }
 
 /* BattleActor.actorFlags: a reserve member is to take the place of a dead unit ("RESERVER REPLASE"). */
@@ -480,19 +481,19 @@ void roboBattleReserveReplace(BattleActor *actor) {
     s32 i;
 
     if (actor->actorFlags & ROBO_ACTOR_FLAG_RESERVE_REPLACE) {
-        debugLogSourcePosition(gRoboBattleSourceFile, 0x2D5, "RESERVER REPLASE new:%s", actor->messageParam);
+        debugLogSourcePosition(gRoboBattleSourceFile, 0x2D5, "RESERVER REPLASE new:%s", actor->name);
         roboActorLoadModelResources(actor);
         dead = 0;
-        if (!curActorModeIsOneOrTwo(roboBattleStateBlockGet())) {
+        if (!roboMapIsAirField(roboBattleStateBlockGet())) {
             motion = actor->battleUnit != 0 ? actor->battleUnit->motionActor : 0;
             motion->shadowKind = 2;
         }
         battleActorStateSet(actor, 1, 0, 0);
         if (roboCurrentIsPlayer(actor)) {
-            for (i = 0; i < gRoboBattleTable.battleUnitCount; i++) {
-                candidate = gRoboBattleTable.battleUnits[i];
+            for (i = 0; i < gRoboBattleTable.deadListCount; i++) {
+                candidate = gRoboBattleTable.deadList[i];
                 if (candidate != 0 && roboCurrentIsPlayer(candidate)) {
-                    gRoboBattleTable.battleUnits[i] = 0;
+                    gRoboBattleTable.deadList[i] = 0;
                     dead = candidate;
                     break;
                 }
@@ -504,10 +505,10 @@ void roboBattleReserveReplace(BattleActor *actor) {
             actorRosterIndex = battleRosterEntryIdIndexGet(actor->battleKey);
             battleRosterEntrySwap(deadRosterIndex, actorRosterIndex, 1);
         } else {
-            for (i = 0; i < gRoboBattleTable.battleUnitCount; i++) {
-                candidate = gRoboBattleTable.battleUnits[i];
+            for (i = 0; i < gRoboBattleTable.deadListCount; i++) {
+                candidate = gRoboBattleTable.deadList[i];
                 if (candidate != 0 && roboCurrentIsEnemy(candidate)) {
-                    gRoboBattleTable.battleUnits[i] = 0;
+                    gRoboBattleTable.deadList[i] = 0;
                     dead = candidate;
                     break;
                 }
@@ -517,7 +518,7 @@ void roboBattleReserveReplace(BattleActor *actor) {
             assertFailed("pDead", gRoboBattleSourceFile, 0x2FB);
         }
         roboOrderAppend(roboBattleUnitSlot(actor));
-        battleClearEntryFlags();
+        battleActorSlotsClearFlags();
         actor->actorFlags &= ~ROBO_ACTOR_FLAG_RESERVE_REPLACE;
     }
 }
@@ -735,8 +736,8 @@ s32 roboQueryDisabled(void) {
 }
 
 /* Returns the flag word of the robo battle table. */
-s32 roboFlagGet(void) {
-    return gRoboBattleTable.flag;
+s32 roboBattleFrameCountGet(void) {
+    return gRoboBattleTable.frameCounter;
 }
 
 /* Returns the serial of the robo battle table (see roboUnitTableSerialBump). */
@@ -826,18 +827,19 @@ void roboCurrentPercentRatio(s32 battleSlot, f32 *ratio, f32 *limit) {
     }
 }
 
-/* Resets the effect world when active is set, otherwise releases the records of unlisted owners. */
-void roboSetActive(s32 active) {
+/* Effect cleanup: resets the effect world when active is set, otherwise releases the effect records of unlisted
+ * owners. */
+void roboEffectsCleanup(s32 active) {
     if (active != 0) {
         sefResetEffectWorld();
         return;
     }
-    sefReleaseUnlistedOwnerRecords();
+    sefReleaseUnlistedEffects();
 }
 
 /* Stores the resume action of the thread block and sets resumeRequested. */
 void roboResumeRequest(s32 resumeAction) {
-    gSbThreadBlock.resumeAction = resumeAction;
+    gBattleRequest.resumeAction = resumeAction;
     gRoboBattleTable.resumeRequested = 1;
 }
 
@@ -855,7 +857,7 @@ void roboParamEnsureActive(void) {
     foundIndex = -1;
     for (battleSlot = 0; battleSlot < ROBO_BATTLE_PLAYER_COUNT; battleSlot++) {
         actor = roboBattleUnitGet(battleSlot, gRoboBattleSourceFile, 0x4AD);
-        if (battleActorHasUnitHandle(actor) != 0 && actor->active != 0) {
+        if (battleActorHasUnitHandle(actor) != 0 && actor->isLeader != 0) {
             foundIndex = battleSlot;
             break;
         }

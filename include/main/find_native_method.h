@@ -4,7 +4,8 @@
 
 typedef int s32;
 
-/* A native method row: the script name, the native and an argument count; a table ends with a null name. */
+/* A native method row: the script name, the native and the minimum argument count (the same record as SbNativeMethod in
+   main/sb_vm.h, declared there with an unmodeled 4-byte count); a table ends with a null name. */
 typedef struct SbNativeMethod {
     const char *name;
     int (*func)();

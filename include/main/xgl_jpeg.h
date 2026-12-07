@@ -11,7 +11,7 @@ typedef struct JpegImageDimensions {
     short height;
 } JpegImageDimensions;
 
-/* The 32-byte decode request. With destination 0 the image is uploaded to
+/* The 32-byte decode request (xglJpegDecode parses the JPEG at jpegBytes; the scale percentages have no effect). With destination 0 the image is uploaded to
  * the GS frame buffer at frameBufferBase / frameBufferWidth, origin
  * originX / originY; otherwise it is written to destination. */
 typedef struct JpegDecodeControl {
@@ -23,7 +23,7 @@ typedef struct JpegDecodeControl {
     u16 originX;
     u16 originY;
     JpegImageDimensions imageLimits; /* +0x14 */
-    u8 luminancePercent;
+    u8 luminancePercent; /* +0x18: scale percentages (scaleMode 1 and 2) are stored by the decoder but never applied */
     u8 chrominancePercent;
     u8 scaleMode; /* +0x1a */
     u8 pixelFormat;

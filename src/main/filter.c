@@ -1,7 +1,7 @@
 #include "common.h"
 #include "main/Packet.h"
 #include "gs.h"
-#include "main/tu007.h"
+#include "main/xgl_pad.h"
 #include "main/xgl_2.h"
 
 #include "quadword.h"
@@ -20,14 +20,14 @@ typedef struct DrawEnvRecord {
     s32 blendMode;   /* +0x18: 0 to 7, picks the GS ALPHA equation */
     s32 sourceRect[4];
     s32 destinationRect[4];
-    s32 blockWidth;
-    s32 blockHeight;
-    s32 unk44;
-    s32 unk48;
+    s32 textureBlockWidth; /* +0x3C: TEX0 TBW of the source page */
+    s32 frameBlockWidth;   /* +0x40: FRAME FBW of the target page */
+    s32 texturePsm;        /* +0x44: TEX0 pixel format of the source */
+    s32 framePsm;          /* +0x48: FRAME pixel format of the target */
     s32 unk4C;
-    s64 unk50;
-    s64 unk58;
-    s64 unk60;
+    s64 zbuf;  /* GS ZBUF_1 value */
+    s64 test;  /* GS TEST_1 value */
+    s64 clamp; /* GS CLAMP_1 value */
     union {
         u64 all;
         s32 pageOffset;
@@ -38,10 +38,11 @@ typedef struct DrawEnvRecord {
     } flags; /* +0x68 */
 } DrawEnvRecord;
 
-/* The draw-environment drawRecord pool (struct completed below with the xgl filter code). */
+/* The single draw environment record every filter and area sender fills before sending it (struct completed below with the xgl filter code). */
 static struct DrawEnvRecord gDrawArea;
 void drawAreaSetWindow(s32, s32, s32, s32, s32, s32, s32, s32, s32, s32);
 
+/* Returns the draw environment record gDrawArea. */
 struct DrawEnvRecord *drawEnvGetRecord(void) {
     return &gDrawArea;
 }
@@ -73,11 +74,11 @@ void drawEnvSendRecordPacket(void) {
     xglPacketAppendEntry(0x8000, 0x10000000, 14, 0);
     xglPacketAppendQuad(GS_TEXFLUSH, 0);
     xglPacketAppendQuad(GS_FBA_1, 0);
-    xglPacketAppendQuad(GS_ZBUF_1, drawRecord->unk50);
-    xglPacketAppendQuad(GS_TEST_1, drawRecord->unk58);
-    xglPacketAppendQuad(GS_CLAMP_1, drawRecord->unk60);
-    xglPacketAppendQuad(GS_FRAME_1, (s64) drawRecord->frameBase | ((s64) drawRecord->blockHeight << 16) |
-                                  ((s64) drawRecord->unk48 << 24) | ((s64) 0xFF000000U << 32));
+    xglPacketAppendQuad(GS_ZBUF_1, drawRecord->zbuf);
+    xglPacketAppendQuad(GS_TEST_1, drawRecord->test);
+    xglPacketAppendQuad(GS_CLAMP_1, drawRecord->clamp);
+    xglPacketAppendQuad(GS_FRAME_1, (s64) drawRecord->frameBase | ((s64) drawRecord->frameBlockWidth << 16) |
+                                  ((s64) drawRecord->framePsm << 24) | ((s64) 0xFF000000U << 32));
     switch (drawRecord->blendMode) {
     case 5:
         xglPacketAppendQuad(GS_ALPHA_1, (s64) 0x58 | ((s64) drawRecord->blendFix << 32));
@@ -105,8 +106,8 @@ void drawEnvSendRecordPacket(void) {
         xglPacketAppendQuad(GS_ALPHA_1, (s64) 0x64 | ((s64) drawRecord->blendFix << 32));
         break;
     }
-    xglPacketAppendQuad(GS_TEX0_1, (s64) (drawRecord->workBase * 32) | ((s64) drawRecord->blockWidth << 14) |
-                               ((s64) drawRecord->unk44 << 20) | ((s64) 10 << 26) | ((s64) 9 << 30) |
+    xglPacketAppendQuad(GS_TEX0_1, (s64) (drawRecord->workBase * 32) | ((s64) drawRecord->textureBlockWidth << 14) |
+                               ((s64) drawRecord->texturePsm << 20) | ((s64) 10 << 26) | ((s64) 9 << 30) |
                                ((s64) 1 << 34));
     xglPacketAppendQuad(GS_TEX1_1, 0x60);
     if (drawRecord->flags.all & DRAW_FLAG_COLOR) {
@@ -203,262 +204,266 @@ void drawEnvSendRecordPacket(void) {
     drawRecord->flags.word.bits = 0;
 }
 
+/* Local view of the render state block: the pages the filters draw into. spareBase and drawBase are the filters' own
+ * names; the work page is a full-size spare page, spareBase a second one used at half size, drawBase the page the
+ * frame is drawn into. */
 typedef struct XglDrawBuffers {
     u8 unk00[8];
     u16 depthBase; /* +0x08: ZBUF page */
-    u16 moviePage; /* +0x0A: page of the movie frame buffer */
+    u16 displayPage; /* +0x0A: page the display circuit reads (the 640-wide 16-bit display buffer in the scaled mode) */
     u16 unk0C;
     u16 workBase;    /* +0x0E: page of the work texture */
     u16 unk10;       /* +0x10 */
-    u16 frameBase;   /* +0x12: page of the frame being drawn */
+    u16 spareBase;   /* +0x12: spare half-size work page of the filters */
     u16 unk14;       /* +0x14 */
-    u16 displayBase; /* +0x16: page of the displayed frame */
+    u16 drawBase; /* +0x16: page the frame is drawn into; the filters read and write it back */
     u16 largeBase;   /* +0x18 */
-    u8 unmodeled_1A[0x38 - 0x1A];
-    void (*sendFrame)(s32 packet); /* +0x38: slotSendFrame */
-    u8 unmodeled_3C[0x64 - 0x3C];
-    void (*setFixedValue)(s32 fixedValue); /* +0x64: slotSetFixedValue */
+    u8 unmodeled_1A[0x1C - 0x1A];
+    void (*finalPacketCallbacks[19])(s32); /* +0x1C: [7] = slotSendFrame, [18] = slotSetFixedValue (see xgl_render.h) */
 } XglDrawBuffers;
 
 extern XglDrawBuffers gRenderStateBlock;
-void func_001D5398();
+void drawEnvSendLargeArea();
 
 /* Draw area: work page = display page, frame page = work page, 8x8 blocks, no edge or inset flags. */
-void func_001D5398(void) {
+void drawEnvSendLargeArea(void) {
     DrawEnvRecord *drawRecord;
 
     drawRecord = drawEnvGetRecord();
-    drawRecord->workBase = gRenderStateBlock.displayBase;
+    drawRecord->workBase = gRenderStateBlock.drawBase;
     drawRecord->frameBase = gRenderStateBlock.workBase;
-    drawRecord->blockWidth = 8;
-    drawRecord->blockHeight = 8;
-    drawRecord->unk44 = 0;
-    drawRecord->unk48 = 0;
+    drawRecord->textureBlockWidth = 8;
+    drawRecord->frameBlockWidth = 8;
+    drawRecord->texturePsm = 0;
+    drawRecord->framePsm = 0;
     drawEnvSendRecordPacket();
 }
 
-void func_001D53E0();
+void drawEnvSendHalfDrawArea();
 
 /* Draw area for the half draw: work = display, frame = unk10 page, 8x4 blocks, edge flags. */
-void func_001D53E0(void) {
+void drawEnvSendHalfDrawArea(void) {
     DrawEnvRecord *drawRecord;
 
     drawRecord = drawEnvGetRecord();
-    drawRecord->workBase = gRenderStateBlock.displayBase;
+    drawRecord->workBase = gRenderStateBlock.drawBase;
     drawRecord->frameBase = gRenderStateBlock.unk10;
-    drawRecord->blockWidth = 8;
-    drawRecord->blockHeight = 4;
-    drawRecord->unk44 = 0;
-    drawRecord->unk48 = 0;
+    drawRecord->textureBlockWidth = 8;
+    drawRecord->frameBlockWidth = 4;
+    drawRecord->texturePsm = 0;
+    drawRecord->framePsm = 0;
     drawRecord->flags.all |= DRAW_FLAG_EDGES;
     drawEnvSendRecordPacket();
 }
 
-s32 xglRenderMovieIsActive();
+s32 xglRenderScaledModeIsOn();
 void drawEnvSetFieldArea(void);
 
-/* Draw area for the field: a movie frame uses the movie page (10 wide), otherwise the large page. */
+/* Draw area for the field: in the scaled display mode the 640-wide display page (10 blocks wide), otherwise the large page. */
 void drawEnvSetFieldArea(void) {
     DrawEnvRecord *drawRecord;
 
     drawRecord = drawEnvGetRecord();
-    if (xglRenderMovieIsActive()) {
-        drawRecord->blockWidth = 10;
-        drawRecord->unk44 = 2;
-        drawRecord->workBase = gRenderStateBlock.moviePage;
+    if (xglRenderScaledModeIsOn()) {
+        drawRecord->textureBlockWidth = 10;
+        drawRecord->texturePsm = 2;
+        drawRecord->workBase = gRenderStateBlock.displayPage;
     } else {
-        drawRecord->blockWidth = 8;
-        drawRecord->unk44 = 0;
+        drawRecord->textureBlockWidth = 8;
+        drawRecord->texturePsm = 0;
         drawRecord->workBase = gRenderStateBlock.largeBase;
     }
-    drawRecord->blockHeight = 8;
-    drawRecord->unk48 = 0;
+    drawRecord->frameBlockWidth = 8;
+    drawRecord->framePsm = 0;
     drawRecord->frameBase = gRenderStateBlock.workBase;
     drawEnvSendRecordPacket();
 }
 
-void func_001D54C8();
+void drawEnvSendWorkFrameArea();
 
 /* Draw area: work = work page, frame = frame page, 8x4 blocks, edge flags. */
-void func_001D54C8(void) {
+void drawEnvSendWorkFrameArea(void) {
     DrawEnvRecord *drawRecord;
 
     drawRecord = drawEnvGetRecord();
     drawRecord->workBase = gRenderStateBlock.workBase;
-    drawRecord->frameBase = gRenderStateBlock.frameBase;
-    drawRecord->blockWidth = 8;
-    drawRecord->blockHeight = 4;
-    drawRecord->unk44 = 0;
-    drawRecord->unk48 = 0;
+    drawRecord->frameBase = gRenderStateBlock.spareBase;
+    drawRecord->textureBlockWidth = 8;
+    drawRecord->frameBlockWidth = 4;
+    drawRecord->texturePsm = 0;
+    drawRecord->framePsm = 0;
     drawRecord->flags.all |= DRAW_FLAG_EDGES;
     drawEnvSendRecordPacket();
 }
 
-void func_001D5528();
+void drawEnvSendHalfDrawLastArea();
 
 /* Draw area for the last half draw: work = work, frame = unk14 page, 8x4, edge flags. */
-void func_001D5528(void) {
+void drawEnvSendHalfDrawLastArea(void) {
     DrawEnvRecord *drawRecord;
 
     drawRecord = drawEnvGetRecord();
     drawRecord->workBase = gRenderStateBlock.workBase;
     drawRecord->frameBase = gRenderStateBlock.unk14;
-    drawRecord->blockWidth = 8;
-    drawRecord->blockHeight = 4;
-    drawRecord->unk44 = 0;
-    drawRecord->unk48 = 0;
+    drawRecord->textureBlockWidth = 8;
+    drawRecord->frameBlockWidth = 4;
+    drawRecord->texturePsm = 0;
+    drawRecord->framePsm = 0;
     drawRecord->flags.all |= DRAW_FLAG_EDGES;
     drawEnvSendRecordPacket();
 }
 
 /* Draw area: work = work page, frame = unk10 page, 8x4 blocks, edge flags. */
-void func_001D5588(void) {
+void drawEnvSendWorkFrameEdges(void) {
     DrawEnvRecord *drawRecord;
 
     drawRecord = drawEnvGetRecord();
     drawRecord->workBase = gRenderStateBlock.workBase;
     drawRecord->frameBase = gRenderStateBlock.unk10;
-    drawRecord->blockWidth = 8;
-    drawRecord->blockHeight = 4;
-    drawRecord->unk44 = 0;
-    drawRecord->unk48 = 0;
+    drawRecord->textureBlockWidth = 8;
+    drawRecord->frameBlockWidth = 4;
+    drawRecord->texturePsm = 0;
+    drawRecord->framePsm = 0;
     drawRecord->flags.all |= DRAW_FLAG_EDGES;
     drawEnvSendRecordPacket();
 }
 
 /* Draw area: work = work page, frame = display page, 8x8 blocks, no flags. */
-void func_001D55E8(void) {
+void drawEnvSendWorkDisplayArea(void) {
     DrawEnvRecord *drawRecord;
 
     drawRecord = drawEnvGetRecord();
     drawRecord->workBase = gRenderStateBlock.workBase;
-    drawRecord->frameBase = gRenderStateBlock.displayBase;
-    drawRecord->blockWidth = 8;
-    drawRecord->blockHeight = 8;
-    drawRecord->unk44 = 0;
-    drawRecord->unk48 = 0;
+    drawRecord->frameBase = gRenderStateBlock.drawBase;
+    drawRecord->textureBlockWidth = 8;
+    drawRecord->frameBlockWidth = 8;
+    drawRecord->texturePsm = 0;
+    drawRecord->framePsm = 0;
     drawEnvSendRecordPacket();
 }
 
 /* Draw area: work = unk14 page, frame = frame page, 4x4 blocks, no flags. */
-void func_001D5630(void) {
+void drawEnvSendSecondaryFrameArea(void) {
     DrawEnvRecord *drawRecord;
 
     drawRecord = drawEnvGetRecord();
     drawRecord->workBase = gRenderStateBlock.unk14;
-    drawRecord->frameBase = gRenderStateBlock.frameBase;
-    drawRecord->blockWidth = 4;
-    drawRecord->blockHeight = 4;
-    drawRecord->unk44 = 0;
-    drawRecord->unk48 = 0;
+    drawRecord->frameBase = gRenderStateBlock.spareBase;
+    drawRecord->textureBlockWidth = 4;
+    drawRecord->frameBlockWidth = 4;
+    drawRecord->texturePsm = 0;
+    drawRecord->framePsm = 0;
     drawEnvSendRecordPacket();
 }
 
 /* Draw area: work = unk14 page, frame = display page, 4x8 blocks, inset flags. */
-void func_001D5678(void) {
+void drawEnvSendSecondaryDisplayInsets(void) {
     DrawEnvRecord *drawRecord;
 
     drawRecord = drawEnvGetRecord();
     drawRecord->workBase = gRenderStateBlock.unk14;
-    drawRecord->frameBase = gRenderStateBlock.displayBase;
-    drawRecord->blockWidth = 4;
-    drawRecord->blockHeight = 8;
-    drawRecord->unk44 = 0;
-    drawRecord->unk48 = 0;
+    drawRecord->frameBase = gRenderStateBlock.drawBase;
+    drawRecord->textureBlockWidth = 4;
+    drawRecord->frameBlockWidth = 8;
+    drawRecord->texturePsm = 0;
+    drawRecord->framePsm = 0;
     drawRecord->flags.all |= DRAW_FLAG_INSETS;
     drawEnvSendRecordPacket();
 }
 
-void func_001D56D8();
+void drawEnvSendHalfDisplayArea();
 
 /* Draw area: work = unk10 page, frame = display page, 4x8 blocks, inset flags. */
-void func_001D56D8(void) {
+void drawEnvSendHalfDisplayArea(void) {
     DrawEnvRecord *drawRecord;
 
     drawRecord = drawEnvGetRecord();
     drawRecord->workBase = gRenderStateBlock.unk10;
-    drawRecord->frameBase = gRenderStateBlock.displayBase;
-    drawRecord->blockWidth = 4;
-    drawRecord->blockHeight = 8;
-    drawRecord->unk44 = 0;
-    drawRecord->unk48 = 0;
+    drawRecord->frameBase = gRenderStateBlock.drawBase;
+    drawRecord->textureBlockWidth = 4;
+    drawRecord->frameBlockWidth = 8;
+    drawRecord->texturePsm = 0;
+    drawRecord->framePsm = 0;
     drawRecord->flags.all |= DRAW_FLAG_INSETS;
     drawEnvSendRecordPacket();
 }
 
-void func_001D5738();
+void drawEnvSendHalfDisplayNextArea();
 
 /* Draw area: work = unk10 page, frame = work page, 4x8 blocks, inset flags. */
-void func_001D5738(void) {
+void drawEnvSendHalfDisplayNextArea(void) {
     DrawEnvRecord *drawRecord;
 
     drawRecord = drawEnvGetRecord();
     drawRecord->workBase = gRenderStateBlock.unk10;
     drawRecord->frameBase = gRenderStateBlock.workBase;
-    drawRecord->blockWidth = 4;
-    drawRecord->blockHeight = 8;
-    drawRecord->unk44 = 0;
-    drawRecord->unk48 = 0;
+    drawRecord->textureBlockWidth = 4;
+    drawRecord->frameBlockWidth = 8;
+    drawRecord->texturePsm = 0;
+    drawRecord->framePsm = 0;
     drawRecord->flags.all |= DRAW_FLAG_INSETS;
     drawEnvSendRecordPacket();
 }
 
 /* Draw area: work = unk10 page, frame = frame page, 4x4 blocks, no flags. */
-void func_001D5798(void) {
+void drawEnvSendPrimaryFrameArea(void) {
     DrawEnvRecord *drawRecord;
 
     drawRecord = drawEnvGetRecord();
     drawRecord->workBase = gRenderStateBlock.unk10;
-    drawRecord->frameBase = gRenderStateBlock.frameBase;
-    drawRecord->blockWidth = 4;
-    drawRecord->blockHeight = 4;
-    drawRecord->unk44 = 0;
-    drawRecord->unk48 = 0;
+    drawRecord->frameBase = gRenderStateBlock.spareBase;
+    drawRecord->textureBlockWidth = 4;
+    drawRecord->frameBlockWidth = 4;
+    drawRecord->texturePsm = 0;
+    drawRecord->framePsm = 0;
     drawEnvSendRecordPacket();
 }
 
 /* Draw area: work = frame page, frame = work page, 4x8 blocks, inset flags. */
-void func_001D57E0(void) {
+void drawEnvSendFrameWorkInsetArea(void) {
     DrawEnvRecord *drawRecord;
 
     drawRecord = drawEnvGetRecord();
-    drawRecord->workBase = gRenderStateBlock.frameBase;
+    drawRecord->workBase = gRenderStateBlock.spareBase;
     drawRecord->frameBase = gRenderStateBlock.workBase;
-    drawRecord->blockWidth = 4;
-    drawRecord->blockHeight = 8;
-    drawRecord->unk44 = 0;
-    drawRecord->unk48 = 0;
+    drawRecord->textureBlockWidth = 4;
+    drawRecord->frameBlockWidth = 8;
+    drawRecord->texturePsm = 0;
+    drawRecord->framePsm = 0;
     drawRecord->flags.all |= DRAW_FLAG_INSETS;
     drawEnvSendRecordPacket();
 }
 
 /* Draw area: work = frame page, frame = display page, 4x8 blocks, inset flags. */
-void func_001D5840(void) {
+void drawEnvSendFrameDisplayInsetArea(void) {
     DrawEnvRecord *drawRecord;
 
     drawRecord = drawEnvGetRecord();
-    drawRecord->workBase = gRenderStateBlock.frameBase;
-    drawRecord->frameBase = gRenderStateBlock.displayBase;
-    drawRecord->blockWidth = 4;
-    drawRecord->blockHeight = 8;
-    drawRecord->unk44 = 0;
-    drawRecord->unk48 = 0;
+    drawRecord->workBase = gRenderStateBlock.spareBase;
+    drawRecord->frameBase = gRenderStateBlock.drawBase;
+    drawRecord->textureBlockWidth = 4;
+    drawRecord->frameBlockWidth = 8;
+    drawRecord->texturePsm = 0;
+    drawRecord->framePsm = 0;
     drawRecord->flags.all |= DRAW_FLAG_INSETS;
     drawEnvSendRecordPacket();
 }
 
+/* Large window (512x448) and the default draw area drawEnvSendLargeArea. */
 void drawEnvSetLarge(void) {
     drawAreaSetWindow(0x80, 3, 0, 0, 0x200, 0x1C0, 0, 0, 0x200, 0x1C0);
-    func_001D5398();
+    drawEnvSendLargeArea();
 }
 
+/* Half-draw window (256x224) and the half-draw area drawEnvSendHalfDrawArea. */
 void drawEnvSetHalfDraw(void) {
     drawAreaSetWindow(0x80, 3, 0, 0, 0x200, 0x1C0, 0, 0, 0x100, 0xE0);
-    func_001D53E0();
+    drawEnvSendHalfDrawArea();
 }
 
+/* Field window: 640 wide in the scaled display mode, else 512; 447 high. Then drawEnvSetFieldArea(). */
 void drawEnvSetField(void) {
-    if (xglRenderMovieIsActive() != 0) {
+    if (xglRenderScaledModeIsOn() != 0) {
         drawAreaSetWindow(0x80, 3, 0, 0, 0x280, 0x1BF, 0, 0, 0x200, 0x1BF);
     } else {
         drawAreaSetWindow(0x80, 3, 0, 0, 0x200, 0x1BF, 0, 0, 0x200, 0x1BF);
@@ -466,29 +471,34 @@ void drawEnvSetField(void) {
     drawEnvSetFieldArea();
 }
 
+/* Half-display window (256x224) and the area drawEnvSendHalfDisplayArea. */
 void drawEnvSetHalfDisplay(void) {
     drawAreaSetWindow(0x80, 3, 0, 0, 0x100, 0xE0, 0, 0, 0x200, 0x1C0);
-    func_001D56D8();
+    drawEnvSendHalfDisplayArea();
 }
 
+/* Half-display window (256x224) and the area drawEnvSendHalfDisplayNextArea. */
 void drawEnvSetHalfDisplayNext(void) {
     drawAreaSetWindow(0x80, 3, 0, 0, 0x100, 0xE0, 0, 0, 0x200, 0x1C0);
-    func_001D5738();
+    drawEnvSendHalfDisplayNextArea();
 }
 
+/* Window pair 512x448 / 256x224, then the area drawEnvSendWorkFrameArea. */
 void drawEnvSetHalfDrawNext(void) {
     drawAreaSetWindow(0x80, 3, 0, 0, 0x200, 0x1C0, 0, 0, 0x100, 0xE0);
-    func_001D54C8();
+    drawEnvSendWorkFrameArea();
 }
 
+/* Window pair 512x448 / 256x224, then the area drawEnvSendHalfDrawLastArea (last half draw). */
 void drawEnvSetHalfDrawLast(void) {
     drawAreaSetWindow(0x80, 3, 0, 0, 0x200, 0x1C0, 0, 0, 0x100, 0xE0);
-    func_001D5528();
+    drawEnvSendHalfDrawLastArea();
 }
 
+/* Same window pair and area drawEnvSendHalfDrawLastArea as drawEnvSetHalfDrawLast, for a repeated half draw. */
 void drawEnvSetHalfDrawRepeat(void) {
     drawAreaSetWindow(0x80, 3, 0, 0, 0x200, 0x1C0, 0, 0, 0x100, 0xE0);
-    func_001D5528();
+    drawEnvSendHalfDrawLastArea();
 }
 
 /* Draws a flat-coloured rectangle (startX,startY)-(endX,endY) on a draw page with the given alpha. */
@@ -496,7 +506,7 @@ void drawRectOnPage(s32 pageId, s32 alpha, s32 startX, s32 startY, s32 endX, s32
     s32 width;
 
     width = 0x200;
-    if (pageId == gRenderStateBlock.frameBase || pageId == gRenderStateBlock.unk14 || pageId == gRenderStateBlock.unk10) {
+    if (pageId == gRenderStateBlock.spareBase || pageId == gRenderStateBlock.unk14 || pageId == gRenderStateBlock.unk10) {
         width = 0x100;
     }
     xglPacketBufferInit(0x70000000);
@@ -525,11 +535,11 @@ void drawRectOnPage(s32 pageId, s32 alpha, s32 startX, s32 startY, s32 endX, s32
 }
 
 /* Draws the rectangle (startX,startY)-(endX,endY) on a draw page; the frame word is the page with its width. */
-void func_001D5CD0(s32 pageId, s32 startX, s32 startY, s32 endX, s32 endY) {
+void drawRectOnPageNoFba(s32 pageId, s32 startX, s32 startY, s32 endX, s32 endY) {
     s32 width;
 
     width = 0x200;
-    if (pageId == gRenderStateBlock.frameBase || pageId == gRenderStateBlock.unk14 || pageId == gRenderStateBlock.unk10) {
+    if (pageId == gRenderStateBlock.spareBase || pageId == gRenderStateBlock.unk14 || pageId == gRenderStateBlock.unk10) {
         width = 0x100;
     }
     xglPacketBufferInit(0x70000000);
@@ -547,12 +557,12 @@ void func_001D5CD0(s32 pageId, s32 startX, s32 startY, s32 endX, s32 endY) {
     xglPacketSendDirect(0, 0);
 }
 
-/* Same packet as func_001D5CD0 with the FBA register set to 1 before the rectangle and 0 after it. */
-void func_001D5E60(s32 pageId, s32 startX, s32 startY, s32 endX, s32 endY) {
+/* Same packet as drawRectOnPageNoFba with the FBA register set to 1 before the rectangle and 0 after it. */
+void drawRectOnPageFba(s32 pageId, s32 startX, s32 startY, s32 endX, s32 endY) {
     s32 width;
 
     width = 0x200;
-    if (pageId == gRenderStateBlock.frameBase || pageId == gRenderStateBlock.unk14 || pageId == gRenderStateBlock.unk10) {
+    if (pageId == gRenderStateBlock.spareBase || pageId == gRenderStateBlock.unk14 || pageId == gRenderStateBlock.unk10) {
         width = 0x100;
     }
     xglPacketBufferInit(0x70000000);
@@ -577,7 +587,7 @@ void drawRectOnPageDepth(s32 pageId, s32 depth, s32 startX, s32 startY, s32 endX
     s64 depthBits;
 
     width = 0x200;
-    if (pageId == gRenderStateBlock.frameBase || pageId == gRenderStateBlock.unk14 || pageId == gRenderStateBlock.unk10) {
+    if (pageId == gRenderStateBlock.spareBase || pageId == gRenderStateBlock.unk14 || pageId == gRenderStateBlock.unk10) {
         width = 0x100;
     }
     depthBits = (s64) depth << 32;
@@ -618,7 +628,7 @@ void drawRectOnPageColour(s32 pageId, u32 color, s32 startX, s32 startY, s32 end
     green = (color >> 8) & 0xFF;
     blue = color & 0xFF;
     width = 0x200;
-    if (pageId == gRenderStateBlock.frameBase || pageId == gRenderStateBlock.unk14 || pageId == gRenderStateBlock.unk10) {
+    if (pageId == gRenderStateBlock.spareBase || pageId == gRenderStateBlock.unk14 || pageId == gRenderStateBlock.unk10) {
         width = 0x100;
     }
     xglPacketBufferInit(0x70000000);
@@ -688,16 +698,17 @@ void xglPacketBufferInit(s32 spr_address)
     gPacketBufferBase = spr_address;
 }
 
-void xglPacketAppendEntry(s32 word0, s32 word1, s32 word2, s32 word3) {
+/* Appends one entry of four words and starts a new tag with zero quadwords. */
+void xglPacketAppendEntry(s32 firstWord, s32 secondWord, s32 thirdWord, s32 fourthWord) {
     extern void *gPacketCursor;
     extern void *gPacketLastTag;
     s32 *packetCursor;
 
     packetCursor = gPacketCursor;
-    packetCursor[0] = word0;
-    packetCursor[1] = word1;
-    packetCursor[2] = word2;
-    packetCursor[3] = word3;
+    packetCursor[0] = firstWord;
+    packetCursor[1] = secondWord;
+    packetCursor[2] = thirdWord;
+    packetCursor[3] = fourthWord;
     gPacketCursor = packetCursor + 4;
     gPacketLastTag = packetCursor;
     gTagQuadCount = 0;
@@ -705,16 +716,16 @@ void xglPacketAppendEntry(s32 word0, s32 word1, s32 word2, s32 word3) {
 }
 
 /* Appends one quadword of four integer words to the packet and counts it in the open tag. */
-void xglPacketAppendWordQuad(s32 word0, s32 word1, s32 word2, s32 word3)
+void xglPacketAppendWordQuad(s32 firstWord, s32 secondWord, s32 thirdWord, s32 fourthWord)
 {
     extern s32 *gPacketCursor;
     s32 *packetCursor;
 
     packetCursor = gPacketCursor;
-    packetCursor[0] = word0;
-    packetCursor[1] = word1;
-    packetCursor[2] = word2;
-    packetCursor[3] = word3;
+    packetCursor[0] = firstWord;
+    packetCursor[1] = secondWord;
+    packetCursor[2] = thirdWord;
+    packetCursor[3] = fourthWord;
     gPacketCursor = packetCursor + 4;
     gPacketEntryCount += 1;
     gTagQuadCount += 1;
@@ -766,6 +777,7 @@ void xglPacketAppendQuad(s64 highDoubleword, s64 lowDoubleword)
     } while (0);
 }
 
+/* ORs the quadword count of the open tag into the tag word. */
 void xglPacketFinishTag(void) {
     extern s32 *gPacketLastTag;
     *gPacketLastTag |= gTagQuadCount;
@@ -777,32 +789,37 @@ void sceVif1PkCnt(XglPacket *packet, unsigned int count);
 void sceVif1PkOpenDirectHLCode(XglPacket *packet, unsigned int count);
 XglPacket *xglPacketGetCurrent();
 
-void xglPacketSendDirect(s32 address, s32 qwordCount) {
+/* Sends the current packet through the VIF direct path (or the given address and count). */
+void xglPacketSendDirect(s32 dataAddress, s32 qwordCount) {
     XglPacket *packet;
 
     packet = xglPacketGetCurrent();
     sceVif1PkCnt(packet, 0);
     sceVif1PkOpenDirectHLCode(packet, 0);
-    sceVif1PkAddDirectDataN(packet, (address != 0) ? address : gPacketBufferBase,
+    sceVif1PkAddDirectDataN(packet, (dataAddress != 0) ? dataAddress : gPacketBufferBase,
                             (qwordCount != 0) ? qwordCount : gPacketEntryCount);
     sceVif1PkCloseDirectHLCode(packet);
 }
 
+/* Number of entries in the current packet. */
 s32 xglPacketGetEntryCount(void) {
     return gPacketEntryCount;
 }
 
+/* Number of quadwords in the open tag. */
 s32 xglPacketGetQuadCount(void) {
     return gTagQuadCount;
 }
 
-void xglPacketSetEntryWords(PacketEntry *packetEntry, s32 word0, s32 word1, s32 word2, s32 word3) {
-    packetEntry->word0 = word0;
-    packetEntry->word1 = word1;
-    packetEntry->word2 = word2;
-    packetEntry->word3 = word3;
+/* Stores four words into a packet entry. */
+void xglPacketSetEntryWords(PacketEntry *packetEntry, s32 firstWord, s32 secondWord, s32 thirdWord, s32 fourthWord) {
+    packetEntry->word0 = firstWord;
+    packetEntry->word1 = secondWord;
+    packetEntry->word2 = thirdWord;
+    packetEntry->word3 = fourthWord;
 }
 
+/* Stores a GIF A+D quadword into a packet entry, low doubleword first. */
 void xglPacketSetEntryQuad(s64 *packetEntry, s64 highDoubleword, s64 lowDoubleword) {
     packetEntry[0] = lowDoubleword;
     packetEntry[1] = highDoubleword;
@@ -861,6 +878,7 @@ void colorHsvToRgb(s32 hue, u8 saturation, u8 maxChannel, s32 *red, s32 *green, 
     }
 }
 
+/* Sends an empty packet whose entry sets GS_SCISSOR_1 to x 0..511, y 0..447. */
 void xglPacketSendFixedHeader(void)
 {
     xglPacketBufferInit(0x70000000);
@@ -892,34 +910,37 @@ void drawEnvSetCameraScissor(void) {
     xglPacketSendDirect(0, 0);
 }
 
-extern f32 D_00550FFC;
+extern f32 gXglPacketBudgetMargin;
 
-void xglSetOffsetValue(f32 offsetAmount) {
-    D_00550FFC = offsetAmount;
+/* Stores the safety margin of the packet budget in gXglPacketBudgetMargin (checked by xglFilterPacketBudgetExceeded). */
+void xglSetPacketBudgetMargin(f32 offsetAmount) {
+    gXglPacketBudgetMargin = offsetAmount;
 }
 
-f32 func_001AEE50();
-f32 func_001AEF08();
+f32 xglPacketUsedPercentBySize();
+f32 xglPacketUsedPercentByCursor();
 
-s32 xglIsOffsetWithinLimits(void) {
-    f32 x_limit;
-    f32 y_limit;
+/* Nonzero when the packet buffer is nearly full: 85 minus the stored margin is below either packet fill percentage
+ * (xglPacketUsedPercentBySize or xglPacketUsedPercentByCursor). */
+s32 xglFilterPacketBudgetExceeded(void) {
+    f32 xLimit;
+    f32 yLimit;
     f32 remaining;
-    s32 x_in_range;
-    s32 y_in_range;
+    s32 xInRange;
+    s32 yInRange;
 
-    x_limit = func_001AEE50();
-    y_limit = func_001AEF08();
-    y_in_range = 1;
-    remaining = 85.0f - D_00550FFC;
-    x_in_range = 1;
-    if (!(remaining < x_limit)) {
-        x_in_range = 0;
+    xLimit = xglPacketUsedPercentBySize();
+    yLimit = xglPacketUsedPercentByCursor();
+    yInRange = 1;
+    remaining = 85.0f - gXglPacketBudgetMargin;
+    xInRange = 1;
+    if (!(remaining < xLimit)) {
+        xInRange = 0;
     }
-    if (!(remaining < y_limit)) {
-        y_in_range = 0;
+    if (!(remaining < yLimit)) {
+        yInRange = 0;
     }
-    return x_in_range | y_in_range;
+    return xInRange | yInRange;
 }
 
 /* Head of the studio block: the flags word at +0x00 and the counter at +0x18. */
@@ -932,18 +953,20 @@ typedef struct StudioBlockHead {
 extern s64 gSbStudioBlock[];
 #define STUDIO_BLOCK_HEAD (*(StudioBlockHead *) gSbStudioBlock)
 
-/* True when the studio block says the filter passes must be skipped (flag 1 set with word 6 clear) or the offset is within limits. */
+/* True when the filter passes must be skipped: the studio block has flag 1 set with its word at +0x18 clear, or the packet
+ * buffer is nearly full (xglFilterPacketBudgetExceeded). */
 s32 xglFilterShouldSkip(void)
 {
     s32 skipFilter;
 
     skipFilter = 0;
-    if (((s32)(STUDIO_BLOCK_HEAD.studioFlags & 1) && STUDIO_BLOCK_HEAD.unmodeled_18 == 0) || xglIsOffsetWithinLimits()) {
+    if (((s32)(STUDIO_BLOCK_HEAD.studioFlags & 1) && STUDIO_BLOCK_HEAD.unmodeled_18 == 0) || xglFilterPacketBudgetExceeded()) {
         skipFilter = 1;
     }
     return skipFilter;
 }
 
+/* Like interpolateLinear, with the result in 12.4 fixed point (times 16). */
 s32 interpolateLinearFixed16(s32 mapInput, s32 mapMin, s32 mapMax, s32 scaledMin, s32 scaledMax) {
     f32 mapOffset;
     f32 scaledSpan;
@@ -955,6 +978,7 @@ s32 interpolateLinearFixed16(s32 mapInput, s32 mapMin, s32 mapMax, s32 scaledMin
     return ((mapOffset * (scaledSpan / mapSpan)) + scaledMin) * 16.0f;
 }
 
+/* Maps mapInput from [mapMin, mapMax] linearly onto [scaledMin, scaledMax]. */
 s32 interpolateLinear(s32 mapInput, s32 mapMin, s32 mapMax, s32 scaledMin, s32 scaledMax) {
     f32 mapOffset;
     f32 scaledSpan;
@@ -1026,7 +1050,7 @@ void filterBlurDraw(WindowCopy *copy) {
     if (copy->large || !fromDisplay) {
         drawEnvSetLarge();
     }
-    if (xglRenderMovieIsActive()) {
+    if (xglRenderScaledModeIsOn()) {
         if (fromDisplay) {
             textureLeft = (u32) camera->screen.window.vector.x * 1.25 * 16.0 + (insetLeft << 4);
             textureRight = (u32) camera->screen.window.vector.z * 1.25 * 16.0 - (insetRight << 4);
@@ -1054,7 +1078,7 @@ void filterBlurDraw(WindowCopy *copy) {
     if (copy->large) {
         xglPacketAppendQuad(GS_FRAME_1, (s64) gRenderStateBlock.workBase | ((s64) 8 << 16) | ((s64) 0xFF000000U << 32));
     } else {
-        xglPacketAppendQuad(GS_FRAME_1, (s64) gRenderStateBlock.displayBase | ((s64) 8 << 16) | ((s64) 0xFF000000U << 32));
+        xglPacketAppendQuad(GS_FRAME_1, (s64) gRenderStateBlock.drawBase | ((s64) 8 << 16) | ((s64) 0xFF000000U << 32));
     }
     switch (blendMode) {
     case 1:
@@ -1070,9 +1094,9 @@ void filterBlurDraw(WindowCopy *copy) {
         xglPacketAppendQuad(GS_ALPHA_1, (s64) 0x64 | ((s64) alpha << 32));
         break;
     }
-    if (xglRenderMovieIsActive()) {
+    if (xglRenderScaledModeIsOn()) {
         if (fromDisplay) {
-            xglPacketAppendQuad(GS_TEX0_1, (s64) (gRenderStateBlock.moviePage * 32) | ((s64) 10 << 14) | ((s64) 2 << 20) |
+            xglPacketAppendQuad(GS_TEX0_1, (s64) (gRenderStateBlock.displayPage * 32) | ((s64) 10 << 14) | ((s64) 2 << 20) |
                                        ((s64) 10 << 26) | ((s64) 9 << 30) | ((s64) 1 << 34));
         } else {
             xglPacketAppendQuad(GS_TEX0_1, (s64) (gRenderStateBlock.workBase * 32) | ((s64) 8 << 14) | ((s64) 0 << 20) |
@@ -1099,35 +1123,35 @@ void filterBlurDraw(WindowCopy *copy) {
         xglPacketAppendQuad(GS_TEX0_1, (s64) (gRenderStateBlock.workBase * 32) | ((s64) 8 << 14) | ((s64) 0 << 20) |
                                    ((s64) 9 << 26) | ((s64) 9 << 30) | ((s64) 1 << 34));
         xglPacketAppendQuad(GS_ALPHA_1, 0x54);
-        xglPacketAppendQuad(GS_FRAME_1, (s64) gRenderStateBlock.displayBase | ((s64) 8 << 16) | ((s64) 0xFF000000U << 32));
+        xglPacketAppendQuad(GS_FRAME_1, (s64) gRenderStateBlock.drawBase | ((s64) 8 << 16) | ((s64) 0xFF000000U << 32));
         xglPacketAppendQuad(GS_PRIM, 0x156);
         xglPacketAppendQuad(GS_UV, 0);
         xglPacketAppendQuad(GS_XYZF2, 0x71F76FF8);
         xglPacketAppendQuad(GS_UV, 0x1C002000);
         xglPacketAppendQuad(GS_XYZF2, (s64) 0x8FF8 | ((s64) 0x8DF7 << 16));
     }
-    xglPacketAppendQuad(GS_FRAME_1, (s64) gRenderStateBlock.displayBase | ((s64) 8 << 16) | ((s64) 0xFF000000U << 32));
+    xglPacketAppendQuad(GS_FRAME_1, (s64) gRenderStateBlock.drawBase | ((s64) 8 << 16) | ((s64) 0xFF000000U << 32));
     xglPacketFinishTag();
     xglPacketSendDirect(0, 0);
 }
 
-typedef struct DefocusParams {
+typedef struct MosaicParams {
     u8 unmodeled_00[4];
-    s32 frameMark;
+    s32 depth;
     s32 centerX;
     s32 centerY;
     s32 width;
     s32 height;
     s32 tagBits;
-    s32 field1C;
-    s32 field20;
-    s32 field24;
-    s32 field28;
+    s32 red;
+    s32 green;
+    s32 blue;
+    s32 alpha;
     s32 type;
-} DefocusParams;
+} MosaicParams;
 
-extern s64 D_00407DB0[];
-extern u16 movieFramebufferBasePage[];
+extern s64 gFilterQuadPacketTemplate[];
+extern u16 gRenderDisplayBufferBase[];
 void sceVif1PkAddDataN(s32 packet, s32 address, s32 qwordCount);
 
 typedef struct GsWords {
@@ -1137,53 +1161,52 @@ typedef struct GsWords {
     s32 w3;
 } GsWords;
 
-static inline void setWords(GsWords *dst, s32 w0, s32 w1, s32 w2, s32 w3) {
-    dst->w0 = w0;
-    dst->w1 = w1;
-    dst->w2 = w2;
-    dst->w3 = w3;
+/* Stores four words into a GS word block. */
+static inline void setWords(GsWords *dst, s32 firstWord, s32 secondWord, s32 thirdWord, s32 fourthWord) {
+    dst->w0 = firstWord;
+    dst->w1 = secondWord;
+    dst->w2 = thirdWord;
+    dst->w3 = fourthWord;
 }
 
-/* Defocus pass: fills the scratchpad with the screen quad packet words and sends them through VIF1. */
-/* Defocus pass: fills the scratchpad with the screen quad packet words and sends them through VIF1. */
-/* Defocus pass: fills the scratchpad with the screen quad packet words and sends them through VIF1. */
-/* Scratchpad view of the packet words written by the defocus pass. */
+/* Scratchpad view of the packet words written by the mosaic filter. */
 #define SCRATCHPAD_DOUBLEWORDS ((u64 *) XGL_SCRATCHPAD)
 #define SCRATCHPAD_WORDS ((GsWords *) 0x70000000)
 
 /* Screen filter 5, MOSAIC in the game's filter name list.
- * Defocus pass: fills the scratchpad with the screen quad packet words and sends them through VIF1. */
-void filterMosaicDraw(DefocusParams *params, s32 packet) {
-    s32 depth = params->frameMark;
+ * Draws one sprite centred on (centerX, centerY) whose texture is clamped with a region-repeat mask (tagBits), so the
+ * picture shows as square blocks; the packet is built in the scratchpad and sent through VIF1. */
+void filterMosaicDraw(MosaicParams *params, s32 packet) {
+    s32 depth = params->depth;
     s32 centerX = params->centerX;
     s32 centerY = params->centerY;
     s32 width = params->width;
     s32 height = params->height;
     s32 tagBits = params->tagBits;
-    s32 red = params->field1C;
-    s32 green = params->field20;
-    s32 blue = params->field24;
-    s32 alpha = params->field28;
+    s32 red = params->red;
+    s32 green = params->green;
+    s32 blue = params->blue;
+    s32 alpha = params->alpha;
     s32 type = params->type;
     s32 halfWidth;
     s32 halfHeight;
 
     switch (type) {
     case 1:
-        D_00407DB0[10] = 0x48;
+        gFilterQuadPacketTemplate[10] = 0x48;
         break;
     case 2:
-        D_00407DB0[10] = 0x42;
+        gFilterQuadPacketTemplate[10] = 0x42;
         break;
     default:
-        D_00407DB0[10] = 0x44;
+        gFilterQuadPacketTemplate[10] = 0x44;
         break;
     }
     if (xglFilterShouldSkip() != 0) {
         return;
     }
-    D_00407DB0[8] = (s64) (movieFramebufferBasePage[0] << 5) | 0x24020000 | ((s64) 0x9000 << 18);
-    D_00407DB0[12] = ((s64) (tagBits ^ 0x3FF) << 4) | ((s64) (tagBits ^ 0x3FF) << 24) | 0xF;
+    gFilterQuadPacketTemplate[8] = (s64) (gRenderDisplayBufferBase[0] << 5) | 0x24020000 | ((s64) 0x9000 << 18);
+    gFilterQuadPacketTemplate[12] = ((s64) (tagBits ^ 0x3FF) << 4) | ((s64) (tagBits ^ 0x3FF) << 24) | 0xF;
     halfWidth = width >> 1;
     halfHeight = height >> 1;
     setWords(SCRATCHPAD_WORDS + 0, 0, 0, 0, 0x51000006);
@@ -1196,21 +1219,21 @@ void filterMosaicDraw(DefocusParams *params, s32 packet) {
     setWords(SCRATCHPAD_WORDS + 6, ((centerX + halfWidth) << 4) + 0x6FF8, ((centerY + halfHeight) << 4) + 0x71F7, depth,
              0);
     sceVif1PkCnt(packet, 0);
-    sceVif1PkAddDataN(packet, (s32) D_00407DB0, 0x1C);
+    sceVif1PkAddDataN(packet, (s32) gFilterQuadPacketTemplate, 0x1C);
     sceVif1PkAddDataN(packet, SCRATCHPAD_WORDS, 0x1C);
 }
 
 /* Screen quad of the filter passes: the rectangle and its colour, read from the caller's record. */
 typedef struct ScreenQuad {
     u8 unmodeled_00[4];
-    s32 hiWord;
+    s32 depth;
     s32 centerX;
     s32 centerY;
     s32 width;
     s32 height;
-    s32 gsWordA;
-    s32 gsWordB;
-    s32 gsWordC;
+    s32 red;
+    s32 green;
+    s32 blue;
     u8 unmodeled_24[0x2C];
     u32 flags;
 } ScreenQuad;
@@ -1248,12 +1271,12 @@ void filterNegaposiDraw(ScreenQuad *quad) {
 
     x = quad->centerX;
     y = quad->centerY;
-    depth = quad->hiWord;
+    depth = quad->depth;
     width = quad->width;
     height = quad->height;
-    red = quad->gsWordA;
-    green = quad->gsWordB;
-    blue = quad->gsWordC;
+    red = quad->red;
+    green = quad->green;
+    blue = quad->blue;
     if (xglFilterShouldSkip() != 0) {
         return;
     }
@@ -1261,7 +1284,7 @@ void filterNegaposiDraw(ScreenQuad *quad) {
     xglPacketAppendEntry(0x8000, 0x10000000, 14, 0);
     xglPacketAppendQuad(76, ((quad->flags >> 2) & 1)
                                 ? ((s64) gRenderStateBlock.workBase | 0xFF00000000080000ULL)
-                                : ((s64) gRenderStateBlock.displayBase | 0xFF00000000080000ULL));
+                                : ((s64) gRenderStateBlock.drawBase | 0xFF00000000080000ULL));
     xglPacketAppendQuad(66, 0x80000000A4ULL);
     setColor(red, green, blue);
     xglPacketAppendQuad(0, 70);
@@ -1294,9 +1317,9 @@ typedef struct ScreenFilter {
 /* One word of the packet being built in the scratchpad. */
 #define SCRATCHPAD_WORD(index) (((u32 *) XGL_SCRATCHPAD)[index])
 
-extern s32 D_005166D0[];
-extern u8 D_005166D4[];
-extern u8 D_00000000[];
+extern s32 gFilterHsvPacketQwc[];
+extern u8 gFilterHsvPacketData[];
+extern u8 gFilterVuMicrocodeStart[];
 extern u8 D_40[];
 void sceVif1PkRef(XglPacket *packet, void *data, s32 qwordCount, s32 opt1, s32 opt2, s32 irq);
 void sceVif1PkOpenUpkCode(XglPacket *packet, s32 vuAddress, s32 unpackCommand, s32 cycleLength, s32 writeLength);
@@ -1305,9 +1328,9 @@ void sceVif1PkCloseUpkCode(XglPacket *packet);
 void sceVif1PkAddCode(XglPacket *packet, s32 code);
 
 /* Queues one frame copy drawRecord: the work and frame pages, the blend, and the source and destination
- * rectangles of the copy in blocks of blockWidth x blockHeight. */
+ * rectangles of the copy in blocks of textureBlockWidth x frameBlockWidth. */
 static inline void xglFilterQueueCopy(s32 workBase, s32 frameBase, s32 blendFix, s32 blendMode,
-                                      s32 blockWidth, s32 blockHeight, s32 sourceX0, s32 sourceY0, s32 sourceY1,
+                                      s32 textureBlockWidth, s32 frameBlockWidth, s32 sourceX0, s32 sourceY0, s32 sourceY1,
                                       s32 destinationX0, s32 destinationY0, s32 destinationX1, s32 destinationY1)
 {
     DrawEnvRecord *drawRecord;
@@ -1315,10 +1338,10 @@ static inline void xglFilterQueueCopy(s32 workBase, s32 frameBase, s32 blendFix,
     drawRecord = drawEnvGetRecord();
     drawRecord->workBase = workBase;
     drawRecord->frameBase = frameBase;
-    drawRecord->blockWidth = blockWidth;
-    drawRecord->blockHeight = blockHeight;
-    drawRecord->unk44 = 0;
-    drawRecord->unk48 = 0;
+    drawRecord->textureBlockWidth = textureBlockWidth;
+    drawRecord->frameBlockWidth = frameBlockWidth;
+    drawRecord->texturePsm = 0;
+    drawRecord->framePsm = 0;
     drawRecord->blendFix = blendFix;
     drawRecord->blendMode = blendMode;
     drawRecord->sourceRect[0] = sourceX0;
@@ -1350,13 +1373,13 @@ static inline void xglFilterDrawSprite(ScreenFilter *filter, s32 top, s32 bottom
     xglPacketBufferInit(XGL_SCRATCHPAD);
     xglPacketAppendEntry(GIF_TAG_EOP, 0x10000000, GIF_AD, 0);
     xglPacketAppendQuad(GS_SCISSOR_1, GS_SET_SCISSOR(scissorLeft, scissorRight - 1, scissorTop, scissorBottom - 1));
-    xglPacketAppendQuad(GS_TEX0_1, GS_SET_TEX0(gRenderStateBlock.frameBase * 32, 8, 0, 9, 9, 1, 0, 0, 0, 0, 0, 0));
+    xglPacketAppendQuad(GS_TEX0_1, GS_SET_TEX0(gRenderStateBlock.spareBase * 32, 8, 0, 9, 9, 1, 0, 0, 0, 0, 0, 0));
     if (filter->additiveBlend) {
         xglPacketAppendQuad(GS_ALPHA_1, GS_SET_ALPHA(0, 1, 1, 1, 0));
     } else {
         xglPacketAppendQuad(GS_ALPHA_1, GS_SET_ALPHA(0, 2, 2, 2, 0x80));
     }
-    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.displayBase, 8, 0, 0xFF000000));
+    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.drawBase, 8, 0, 0xFF000000));
     xglPacketAppendQuad(GS_PRIM, 0x156);
     xglPacketAppendQuad(GS_UV, 0);
     xglPacketAppendQuad(GS_XYZF2, GS_SET_XYZ(0x6FF8, top, 0));
@@ -1389,7 +1412,7 @@ void filterMonotoneDraw(ScreenFilter *filter, XglPacket *vifPacket) {
     }
     colorHsvToRgb(hue, saturation, brightness, &red, &green, &blue);
     drawEnvSetLarge();
-    sceVif1PkRef(vifPacket, D_005166D4, D_005166D0[0], 0, 0, 0);
+    sceVif1PkRef(vifPacket, gFilterHsvPacketData, gFilterHsvPacketQwc[0], 0, 0, 0);
     sceVif1PkCnt(vifPacket, 0);
 
     sceVif1PkOpenUpkCode(vifPacket, 0x40, 0x6C, 1, 1);
@@ -1411,7 +1434,7 @@ void filterMonotoneDraw(ScreenFilter *filter, XglPacket *vifPacket) {
     sceVif1PkOpenUpkCode(vifPacket, 0x60, 0x6C, 1, 1);
     xglPacketBufferInit(XGL_SCRATCHPAD);
     xglPacketAppendEntry(4, 0x10000000, GIF_AD, 0);
-    xglPacketAppendQuad(GS_BITBLTBUF, GS_SET_BITBLTBUF(0, 0, 0, gRenderStateBlock.frameBase * 32, 4, 0));
+    xglPacketAppendQuad(GS_BITBLTBUF, GS_SET_BITBLTBUF(0, 0, 0, gRenderStateBlock.spareBase * 32, 4, 0));
     xglPacketAppendQuad(GS_TRXPOS, 0);
     xglPacketAppendQuad(GS_TRXREG, GS_SET_TRXREG(16, 16));
     xglPacketAppendQuad(GS_TRXDIR, 0);
@@ -1441,11 +1464,11 @@ void filterMonotoneDraw(ScreenFilter *filter, XglPacket *vifPacket) {
     }
     xglPacketAppendEntry(GIF_TAG_EOP | 2, 0x10000000, GIF_AD, 0);
     xglPacketAppendQuad(GS_TEXFLUSH, 0);
-    xglPacketAppendQuad(GS_TEX0_1, GS_SET_TEX0(gRenderStateBlock.displayBase * 32, 8, 0x1B, 9, 9, 1, 1,
-                                               gRenderStateBlock.frameBase * 32, 0, 0, 0, 1));
+    xglPacketAppendQuad(GS_TEX0_1, GS_SET_TEX0(gRenderStateBlock.drawBase * 32, 8, 0x1B, 9, 9, 1, 1,
+                                               gRenderStateBlock.spareBase * 32, 0, 0, 0, 1));
     sceVif1PkAddUpkData128N(vifPacket, XGL_SCRATCHPAD, xglPacketGetEntryCount());
     sceVif1PkCloseUpkCode(vifPacket);
-    sceVif1PkAddCode(vifPacket, XGL_VIF_MSCAL(D_00000000));
+    sceVif1PkAddCode(vifPacket, XGL_VIF_MSCAL(gFilterVuMicrocodeStart));
     sceVif1PkAddCode(vifPacket, XGL_VIF_FLUSHA);
 
     /* Pass 1: the frame through the CLUT into the work page. */
@@ -1457,7 +1480,7 @@ void filterMonotoneDraw(ScreenFilter *filter, XglPacket *vifPacket) {
     xglPacketAppendQuad(GS_ZBUF_1, GS_SET_ZBUF(gRenderStateBlock.depthBase, GS_PSMZ24, 1));
     xglPacketAppendQuad(GS_TEST_1, GS_SET_TEST(1, 0, 0, 1, 0, 0, 1, 1));
     xglPacketAppendQuad(GS_CLAMP_1, 0);
-    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.frameBase, 8, 0, 0));
+    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.spareBase, 8, 0, 0));
     xglPacketAppendQuad(GS_ALPHA_1, GS_SET_ALPHA(0, 2, 2, 2, 0x80));
     xglPacketAppendQuad(GS_TEX0_1, GS_SET_TEX0(gRenderStateBlock.workBase * 32, 8, 0, 9, 10, 1, 1, 0, 0, 0, 0, 0));
     xglPacketAppendQuad(GS_TEX1_1, 0);
@@ -1468,7 +1491,7 @@ void filterMonotoneDraw(ScreenFilter *filter, XglPacket *vifPacket) {
     xglPacketAppendQuad(GS_XYZF2, 0x71F76FF8);
     xglPacketAppendQuad(GS_UV, 0);
     xglPacketAppendQuad(GS_XYZF2, 0x71F76FF8);
-    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.frameBase, 8, 2, 0));
+    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.spareBase, 8, 2, 0));
     xglPacketAppendQuad(GS_TEX0_1, GS_SET_TEX0(gRenderStateBlock.workBase * 32, 8, 2, 9, 10, 1, 1, 0, 0, 0, 0, 0));
     xglPacketAppendEntry(GIF_TAG_EOP | 1, 0x408B4000, 0x5353, 0);
     xglPacketAppendFloatQuad(0.0f, 0.0f, 0.0f, 0.0f);
@@ -1482,7 +1505,7 @@ void filterMonotoneDraw(ScreenFilter *filter, XglPacket *vifPacket) {
     sceVif1PkOpenUpkCode(vifPacket, 0xE0, 0x6C, 1, 1);
     xglPacketBufferInit(XGL_SCRATCHPAD);
     xglPacketAppendEntry(GIF_TAG_EOP | 9, 0x10000000, GIF_AD, 0);
-    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.frameBase, 8, 0, 0xFF00FFFF));
+    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.spareBase, 8, 0, 0xFF00FFFF));
     xglPacketAppendQuad(GS_TEX0_1, GS_SET_TEX0(gRenderStateBlock.workBase * 32, 8, 0, 9, 9, 1, 0, 0, 0, 0, 0, 0));
     xglPacketAppendQuad(GS_ALPHA_1, GS_SET_ALPHA(1, 2, 2, 0, 0x26));
     xglPacketAppendQuad(GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x0F, 0x80, XGL_FLOAT_ONE_BITS));
@@ -1498,9 +1521,9 @@ void filterMonotoneDraw(ScreenFilter *filter, XglPacket *vifPacket) {
     xglPacketBufferInit(XGL_SCRATCHPAD);
     xglPacketAppendEntry(GIF_TAG_EOP | 0xA, 0x10000000, GIF_AD, 0);
     xglPacketAppendQuad(GS_TEXFLUSH, 0);
-    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.frameBase, 8, 0, 0xFF00FFFF));
+    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.spareBase, 8, 0, 0xFF00FFFF));
     xglPacketAppendQuad(GS_TEX0_1,
-                        GS_SET_TEX0(gRenderStateBlock.frameBase * 32, 8, 0x1B, 9, 9, 1, 1, 0, 0, 0, 0, 0));
+                        GS_SET_TEX0(gRenderStateBlock.spareBase * 32, 8, 0x1B, 9, 9, 1, 1, 0, 0, 0, 0, 0));
     xglPacketAppendQuad(GS_ALPHA_1, GS_SET_ALPHA(0, 2, 2, 1, 0x4B));
     xglPacketAppendQuad(GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, XGL_FLOAT_ONE_BITS));
     xglPacketAppendQuad(GS_PRIM, 0x156);
@@ -1515,9 +1538,9 @@ void filterMonotoneDraw(ScreenFilter *filter, XglPacket *vifPacket) {
     sceVif1PkOpenUpkCode(vifPacket, 0x100, 0x6C, 1, 1);
     xglPacketBufferInit(XGL_SCRATCHPAD);
     xglPacketAppendEntry(GIF_TAG_EOP | 3, 0x10000000, GIF_AD, 0);
-    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.frameBase, 8, 0, 0xFF000000));
+    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.spareBase, 8, 0, 0xFF000000));
     xglPacketAppendQuad(GS_TEX0_1,
-                        GS_SET_TEX0(gRenderStateBlock.frameBase * 32, 16, 0x13, 10, 10, 1, 0, 0, 0, 0, 0, 0));
+                        GS_SET_TEX0(gRenderStateBlock.spareBase * 32, 16, 0x13, 10, 10, 1, 0, 0, 0, 0, 0, 0));
     xglPacketAppendQuad(GS_RGBAQ, GS_SET_RGBAQ(red, green, blue, 0x80, XGL_FLOAT_ONE_BITS));
     xglPacketAppendEntry(GIF_TAG_EOP | 1, 0x10000000, GIF_AD, 0);
     xglPacketAppendQuad(GS_CLAMP_1, 0);
@@ -1552,7 +1575,7 @@ void filterMonotoneDraw(ScreenFilter *filter, XglPacket *vifPacket) {
     sceVif1PkCloseUpkCode(vifPacket);
     sceVif1PkAddCode(vifPacket, XGL_VIF_MSCAL(D_40));
     sceVif1PkAddCode(vifPacket, XGL_VIF_FLUSHA);
-    xglFilterQueueCopy(gRenderStateBlock.workBase, gRenderStateBlock.frameBase, blendFix, blendMode, 8, 8, 0, 0, 0xE0, 0,
+    xglFilterQueueCopy(gRenderStateBlock.workBase, gRenderStateBlock.spareBase, blendFix, blendMode, 8, 8, 0, 0, 0xE0, 0,
                        0, 0x200, 0xE0);
     xglFilterDrawSprite(filter, 0x71F7, 0x7FF7);
 
@@ -1571,16 +1594,16 @@ void filterMonotoneDraw(ScreenFilter *filter, XglPacket *vifPacket) {
     sceVif1PkCloseUpkCode(vifPacket);
     sceVif1PkAddCode(vifPacket, XGL_VIF_MSCAL(D_40));
     sceVif1PkAddCode(vifPacket, XGL_VIF_FLUSHA);
-    xglFilterQueueCopy(gRenderStateBlock.workBase, gRenderStateBlock.frameBase, blendFix, blendMode, 8, 8, 0, 0xE0,
+    xglFilterQueueCopy(gRenderStateBlock.workBase, gRenderStateBlock.spareBase, blendFix, blendMode, 8, 8, 0, 0xE0,
                        0x1C0, 0, 0, 0x200, 0xE0);
     xglFilterDrawSprite(filter, 0x7FF7, 0x8DF7);
 }
 
 struct DrawEnvRecord *drawEnvGetRecord(void);
 
-/* One timed wipe pass of the screen filter: the window alpha ramps from 128 down to 0 over `duration` frames,
- * then the window layout chosen by `kind` is set up. unmodeled_XX fields are not yet read by the code. */
-typedef struct WipePass {
+/* Parameters of CROSS FADE (filter 10): the old picture is captured (state 0) and then drawn fading out over `duration`
+ * frames (state 1) with the window layout chosen by `kind`. unmodeled_XX fields are not yet read by the code. */
+typedef struct CrossFadeParams {
     u8 unk00;
     u8 state;
     u8 unk02;
@@ -1596,7 +1619,7 @@ typedef struct WipePass {
     u32 unk50_2 : 2;
     u32 paused : 1;
     u32 unk50_6 : 27;
-} WipePass;
+} CrossFadeParams;
 
 
 /* Sets the blend and the source and destination rectangles of the draw environment record. */
@@ -1617,18 +1640,18 @@ static inline void setWin(s32 blendFix, s32 blendMode, s32 sourceX, s32 sourceY,
 }
 
 /* Sets the work and frame pages, the block size, the blend and the rectangles of the draw environment record. */
-static inline void setWindowPages(s32 workBase, s32 frameBase, s32 blockWidth, s32 blockHeight, s32 drawFlags44,
-                                  s32 drawFlags48, s32 blendFix, s32 blendMode, s32 sourceX, s32 sourceY,
+static inline void setWindowPages(s32 workBase, s32 frameBase, s32 textureBlockWidth, s32 frameBlockWidth, s32 texturePsm,
+                                  s32 framePsm, s32 blendFix, s32 blendMode, s32 sourceX, s32 sourceY,
                                   s32 sourceW, s32 sourceH, s32 destinationX, s32 destinationY,
                                   s32 destinationW, s32 destinationH) {
     DrawEnvRecord *record = drawEnvGetRecord();
 
     record->workBase = workBase;
-    record->blockWidth = blockWidth;
-    record->unk44 = drawFlags44;
+    record->textureBlockWidth = textureBlockWidth;
+    record->texturePsm = texturePsm;
     record->frameBase = frameBase;
-    record->blockHeight = blockHeight;
-    record->unk48 = drawFlags48;
+    record->frameBlockWidth = frameBlockWidth;
+    record->framePsm = framePsm;
     record->blendFix = blendFix;
     record->blendMode = blendMode;
     record->sourceRect[0] = sourceX;
@@ -1642,7 +1665,7 @@ static inline void setWindowPages(s32 workBase, s32 frameBase, s32 blockWidth, s
 }
 
 /* Screen filter 10, CROSS FADE in the game's filter name list. */
-void filterCrossFadeDraw(WipePass *pass) {
+void filterCrossFadeDraw(CrossFadeParams *crossFade) {
     s32 elapsed;
     u32 duration;
     u32 kind;
@@ -1651,16 +1674,16 @@ void filterCrossFadeDraw(WipePass *pass) {
     s32 paused;
     s32 *elapsedPtr;
     s32 *nextPtr;
-    nextPtr = &pass->nextPass;
-    elapsedPtr = &pass->elapsed;
+    nextPtr = &crossFade->nextPass;
+    elapsedPtr = &crossFade->elapsed;
 again:
     elapsed = *elapsedPtr;
-    duration = pass->duration;
-    kind = pass->kind;
+    duration = crossFade->duration;
+    kind = crossFade->kind;
     alpha = 128.0f - (f32) elapsed / (f32) duration * 128.0f;
     done = elapsed == duration;
-    paused = pass->paused;
-    switch (pass->state) {
+    paused = crossFade->paused;
+    switch (crossFade->state) {
     case 0:
         xglPacketSendFixedHeader();
         switch (kind) {
@@ -1672,14 +1695,14 @@ again:
             drawEnvSetHalfDraw();
             break;
         case 2:
-            setWindowPages(gRenderStateBlock.displayBase, gRenderStateBlock.unk10, 8, 8, 0, 2, 128, 3, 0, 0, 0x200, 0x1C0,
+            setWindowPages(gRenderStateBlock.drawBase, gRenderStateBlock.unk10, 8, 8, 0, 2, 128, 3, 0, 0, 0x200, 0x1C0,
                            0, 0, 0x200, 0xE0);
             drawEnvGetRecord()->flags.all |= (u64) 1 << 32;
             drawEnvGetRecord()->flags.all |= (u64) 1 << 33;
             drawEnvSendRecordPacket();
             break;
         case 3:
-            setWindowPages(gRenderStateBlock.displayBase, gRenderStateBlock.unk10, 8, 4, 0, 2, 128, 3, 0, 0, 0x200, 0x1C0,
+            setWindowPages(gRenderStateBlock.drawBase, gRenderStateBlock.unk10, 8, 4, 0, 2, 128, 3, 0, 0, 0x200, 0x1C0,
                            0, 0, 0x100, 0x1C0);
             drawEnvGetRecord()->flags.all |= (u64) 1 << 34;
             drawEnvGetRecord()->flags.all |= (u64) 1 << 35;
@@ -1690,7 +1713,7 @@ again:
     case 1:
         if (done) {
             if (*nextPtr == 0) {
-                pass->done = 1;
+                crossFade->done = 1;
             }
             break;
         }
@@ -1704,21 +1727,21 @@ again:
         case 0:
         default:
             setWin(alpha, 0, 0, 0, 0x200, 0x1C0, 0, 0, 0x200, 0x1C0);
-            func_001D55E8();
+            drawEnvSendWorkDisplayArea();
             break;
         case 1:
             setWin(alpha, 0, 0, 0, 0x100, 0xE0, 0, 0, 0x200, 0x1C0);
-            func_001D56D8();
+            drawEnvSendHalfDisplayArea();
             break;
         case 2:
-            setWindowPages(gRenderStateBlock.unk10, gRenderStateBlock.displayBase, 8, 8, 2, 0, alpha, 0, 0, 0, 0x200, 0xE0, 0,
+            setWindowPages(gRenderStateBlock.unk10, gRenderStateBlock.drawBase, 8, 8, 2, 0, alpha, 0, 0, 0, 0x200, 0xE0, 0,
                            0, 0x200, 0x1C0);
             drawEnvGetRecord()->flags.all |= (u64) 1 << 40;
             drawEnvGetRecord()->flags.all |= (u64) 1 << 41;
             drawEnvSendRecordPacket();
             break;
         case 3:
-            setWindowPages(gRenderStateBlock.unk10, gRenderStateBlock.displayBase, 4, 8, 2, 0, alpha, 0, 0, 0, 0x100, 0x1C0, 0,
+            setWindowPages(gRenderStateBlock.unk10, gRenderStateBlock.drawBase, 4, 8, 2, 0, alpha, 0, 0, 0, 0x100, 0x1C0, 0,
                            0, 0x200, 0x1C0);
             drawEnvGetRecord()->flags.all |= (u64) 1 << 42;
             drawEnvGetRecord()->flags.all |= (u64) 1 << 43;
@@ -1728,7 +1751,7 @@ again:
         break;
     }
     if (*nextPtr != 0) {
-        pass->state = 0;
+        crossFade->state = 0;
         *elapsedPtr = 0;
         *nextPtr = 0;
         goto again;
@@ -1770,22 +1793,24 @@ typedef struct WaveSprite {
 #define WAVE_ORIGIN_Y 0x71F7
 #define WAVE_PIXEL_FIXED(pixels) ((pixels) << 4)
 
-static inline u32 waveClamp(u32 value, u32 low, u32 high) {
+/* Clamps value into [low, high]. */
+static inline u32 waveClamp(u32 coord, u32 lowBound, u32 highBound) {
     u32 result;
 
-    if (value < low) {
-        result = low;
+    if (coord < lowBound) {
+        result = lowBound;
     } else {
-        result = (high < value) ? high : value;
+        result = (highBound < coord) ? highBound : coord;
     }
     return result;
 }
 
-static inline void waveSetTag(PacketEntry *tag, s32 word0, s32 word1, s32 word2, s32 word3) {
-    tag->word0 = word0;
-    tag->word1 = word1;
-    tag->word2 = word2;
-    tag->word3 = word3;
+/* Writes the four words of a wave packet tag. */
+static inline void waveSetTag(PacketEntry *tag, s32 firstWord, s32 secondWord, s32 thirdWord, s32 fourthWord) {
+    tag->word0 = firstWord;
+    tag->word1 = secondWord;
+    tag->word2 = thirdWord;
+    tag->word3 = fourthWord;
 }
 
 float xglSin(float angle);
@@ -1853,7 +1878,7 @@ void filterSwell2Draw(WaveFilter *filter, s32 packet) {
         break;
     }
     xglPacketAppendQuad(GS_TEX0_1, (gRenderStateBlock.workBase << 5) | 0x24020000 | ((s64) 0xC800 << 19));
-    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.displayBase, 8, 0, 0xFF000000));
+    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.drawBase, 8, 0, 0xFF000000));
     xglPacketFinishTag();
     xglPacketSendDirect(0, 0);
 
@@ -1908,7 +1933,7 @@ void filterSwell2Draw(WaveFilter *filter, s32 packet) {
 
 u32 xglSRand(void);
 
-typedef struct ScreenWarpParams {
+typedef struct WavyBlurParams {
     u8 unmodeled_00[4];
     s32 alpha;       /* +0x04: copied into every tile */
     s32 originX;     /* +0x08 */
@@ -1916,8 +1941,8 @@ typedef struct ScreenWarpParams {
     s32 step;        /* +0x10: tile spacing, at least 4 */
     s32 enabled;     /* +0x14: zero skips the warp */
     s32 mode;        /* +0x18: selects the GS alpha word of the header */
-    s32 movieActive; /* +0x1C: nonzero when the movie draw environments are used */
-} ScreenWarpParams;
+    s32 useFieldAreas; /* +0x1C: nonzero when the field draw areas are used (display-sized in the scaled mode), else the large areas */
+} WavyBlurParams;
 
 static f32 gXglWarpRandomScales[512];
 extern s32 gXglWarpGifTag[];
@@ -1950,17 +1975,17 @@ typedef struct WarpVertex {
 #define WARP_SCREEN_HEIGHT 0x1C0
 
 /* Screen filter 12, WAVY BLUR in the game's filter name list.
- * Screen warp: four GS draw passes over the 512x448 screen, then a warp strip
- * of one centre vertex and one vertex per step along the screen edges, sent as
+ * Radial zoom blur: four GS draw passes over the 512x448 screen, then a triangle fan from the zoom centre with one
+ * vertex per step along the screen edges (each edge texel pulled towards the centre by a random scale), sent as
  * one VIF direct packet. */
-void filterWavyBlurDraw(ScreenWarpParams *params, s32 packet) {
+void filterWavyBlurDraw(WavyBlurParams *params, s32 packet) {
     s32 alpha;
     s32 originX;
     s32 originY;
     s32 step;
     s32 enabled;
     s32 mode;
-    s32 movieActive;
+    s32 useFieldAreas;
     XglCamera *camera;
     s32 windowLeft;
     s32 windowTop;
@@ -1987,7 +2012,7 @@ void filterWavyBlurDraw(ScreenWarpParams *params, s32 packet) {
     originY = params->originY;
     enabled = params->enabled;
     mode = params->mode;
-    movieActive = params->movieActive;
+    useFieldAreas = params->useFieldAreas;
     camera = xglStudioSelectGetActiveCamera(0);
     windowLeft = camera->screen.window.vector.x;
     windowTop = camera->screen.window.vector.y;
@@ -2045,16 +2070,16 @@ void filterWavyBlurDraw(ScreenWarpParams *params, s32 packet) {
     }
 
     xglPacketSendFixedHeader();
-    if (movieActive != 0) {
-        if (xglRenderMovieIsActive() != 0) {
+    if (useFieldAreas != 0) {
+        if (xglRenderScaledModeIsOn() != 0) {
             DRAW_ENV_SET_BLOCK(record, 0, 0, 0x100, 0xE0, 0x100, 0xE0);
-            func_001D5738();
+            drawEnvSendHalfDisplayNextArea();
             DRAW_ENV_SET_BLOCK(record, 0x100, 0, 0x200, 0xE0, 0x100, 0xE0);
-            func_001D5738();
+            drawEnvSendHalfDisplayNextArea();
             DRAW_ENV_SET_BLOCK(record, 0, 0xE0, 0x100, 0x1C0, 0x100, 0xE0);
-            func_001D5738();
+            drawEnvSendHalfDisplayNextArea();
             DRAW_ENV_SET_BLOCK(record, 0x100, 0xE0, 0x200, 0x1C0, 0x100, 0xE0);
-            func_001D5738();
+            drawEnvSendHalfDisplayNextArea();
         } else {
             DRAW_ENV_SET_BLOCK(record, 0, 0, 0x100, 0xE0, 0x200, 0x1C0);
             drawEnvSetFieldArea();
@@ -2067,19 +2092,19 @@ void filterWavyBlurDraw(ScreenWarpParams *params, s32 packet) {
         }
     } else {
         DRAW_ENV_SET_BLOCK(record, 0, 0, 0x100, 0xE0, 0x200, 0x1C0);
-        func_001D5398();
+        drawEnvSendLargeArea();
         DRAW_ENV_SET_BLOCK(record, 0x100, 0, 0x200, 0xE0, 0x200, 0x1C0);
-        func_001D5398();
+        drawEnvSendLargeArea();
         DRAW_ENV_SET_BLOCK(record, 0, 0xE0, 0x100, 0x1C0, 0x200, 0x1C0);
-        func_001D5398();
+        drawEnvSendLargeArea();
         DRAW_ENV_SET_BLOCK(record, 0x100, 0xE0, 0x200, 0x1C0, 0x200, 0x1C0);
-        func_001D5398();
+        drawEnvSendLargeArea();
     }
 
     xglPacketBufferInit(XGL_SCRATCHPAD);
     xglPacketAppendEntry(GIF_TAG_EOP, 0x10000000, GIF_AD, 0);
     xglPacketAppendQuad(GS_SCISSOR_1, GS_SET_SCISSOR(windowLeft, windowRight - 1, windowTop, windowBottom - 1));
-    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.displayBase, 8, 0, 0xFF000000));
+    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.drawBase, 8, 0, 0xFF000000));
     xglPacketAppendQuad(GS_CLAMP_1, 0);
     xglPacketAppendQuad(GS_ZBUF_1, GS_SET_ZBUF(gRenderStateBlock.depthBase, GS_PSMZ24, 1));
     switch (mode) {
@@ -2249,9 +2274,10 @@ typedef unsigned int PacketQuadword __attribute__((mode(TI)));
 
 float xglCos(float angle);
 
+/* Sets the draw record of a radial blur copy: the given source rectangle and the destination (256,0)-(512,256). */
 static inline void radialBlurCopySet(s32 blendFix, s32 blendMode, s32 left, s32 top, s32 right,
                                      s32 bottom) {
-    DrawEnvRecord *record = ((DrawEnvRecord * (*) (void) ) drawEnvGetRecord)();
+    DrawEnvRecord *record = drawEnvGetRecord();
 
     record->blendFix = blendFix;
     record->blendMode = blendMode;
@@ -2322,22 +2348,22 @@ void filterWavyBlur2Draw(RadialBlur *blur) {
     }
     xglPacketSendFixedHeader();
     if (field) {
-        if (xglRenderMovieIsActive()) {
+        if (xglRenderScaledModeIsOn()) {
             radialBlurCopySet(0x80, 3, windowLeft / 2, windowTop / 2, windowRight / 2, windowBottom / 2);
-            func_001D5738();
+            drawEnvSendHalfDisplayNextArea();
         } else {
             radialBlurCopySet(0x80, 3, windowLeft, windowTop, windowRight, windowBottom);
             drawEnvSetFieldArea();
         }
     } else {
         radialBlurCopySet(0x80, 3, windowLeft, windowTop, windowRight, windowBottom);
-        func_001D5398();
+        drawEnvSendLargeArea();
     }
 
     xglPacketBufferInit(XGL_SCRATCHPAD);
     xglPacketAppendEntry(GIF_TAG_EOP, 0x10000000, GIF_AD, 0);
     xglPacketAppendQuad(GS_SCISSOR_1, GS_SET_SCISSOR(windowLeft, windowRight - 1, windowTop, windowBottom - 1));
-    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.displayBase, 8, 0, 0xFF000000));
+    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.drawBase, 8, 0, 0xFF000000));
     xglPacketAppendQuad(GS_CLAMP_1, GS_SET_CLAMP(2, 2, 0x101, 0x1FF, 0x101, 0x1FF));
     xglPacketAppendQuad(GS_ZBUF_1, GS_SET_ZBUF(gRenderStateBlock.depthBase, GS_PSMZ24, 1));
     switch (blendMode) {
@@ -2444,10 +2470,10 @@ void filterWavyBlur2Draw(RadialBlur *blur) {
 #define SLOT_SIZE 0x54
 
 typedef struct SlotControlBlock {
-    u8 hookIndex; /* +0x00: index of the release hook in gSlotReleaseHooks */
+    u8 filterNumber; /* +0x00: filter number, the index into gSlotHandlers and gSlotReleaseHooks */
     u8 unk01;
     u8 allocIndex; /* +0x02 */
-    u8 slotId;     /* +0x03: key compared by func_001E7890, 0 when the record is free */
+    u8 slotId;     /* +0x03: key compared by slotFindById, 0 when the record is free */
     s32 issuedCount;
     u8 unmodeled_08[0x40 - 0x08];
     s32 doneCount;
@@ -2488,11 +2514,13 @@ typedef struct {
 void drawEnvSetHalfDisplayNext(void);
 void drawEnvSetField(void);
 
+/* Starts an empty packet in the scratchpad with a GIF tag entry. */
 static inline void xglPacketBeginGif(void) {
     xglPacketBufferInit(0x70000000);
     xglPacketAppendEntry(0x8000, 0x10000000, 14, 0);
 }
 
+/* Closes the open tag and sends the packet. */
 static inline void xglPacketFinishAndSend(void) {
     xglPacketFinishTag();
     xglPacketSendDirect(0, 0);
@@ -2529,7 +2557,7 @@ void filterDirBlurDraw(ScreenQuadRecord *quad, s32 packet) {
         return;
     }
     if (((u8 *) gFixedSlots)[3 * SLOT_SIZE + 1] == 0) {
-        if (xglRenderMovieIsActive()) {
+        if (xglRenderScaledModeIsOn()) {
             if (field) {
                 drawEnvSetHalfDisplayNext();
             } else {
@@ -2552,7 +2580,7 @@ void filterDirBlurDraw(ScreenQuadRecord *quad, s32 packet) {
     offsetXY[0] = offsetX;
     offsetXY[1] = -offsetY;
     xglPacketBeginGif();
-    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.displayBase, 8, 0, 0xFF000000));
+    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.drawBase, 8, 0, 0xFF000000));
     xglPacketAppendQuad(GS_CLAMP_1, 1);
     xglPacketAppendQuad(GS_ZBUF_1, GS_SET_ZBUF(gRenderStateBlock.depthBase, GS_PSMZ24, 1));
     switch (mode) {
@@ -2653,28 +2681,31 @@ typedef struct TwistRingVertex {
 #define TWIST_RING_PI 3.1415927f
 #define TWIST_RING_TWIST(phase, twist) (xglSin(phase) * (f32) (twist) / 180.0f * TWIST_RING_PI)
 
-static inline void twistRingSetTag(PacketEntry *tag, s32 word0, s32 word1, s32 word2, s32 word3) {
-    tag->word0 = word0;
-    tag->word1 = word1;
-    tag->word2 = word2;
-    tag->word3 = word3;
+/* Writes the four words of a twist-ring packet tag. */
+static inline void twistRingSetTag(PacketEntry *tag, s32 firstWord, s32 secondWord, s32 thirdWord, s32 fourthWord) {
+    tag->word0 = firstWord;
+    tag->word1 = secondWord;
+    tag->word2 = thirdWord;
+    tag->word3 = fourthWord;
 }
 
+/* Sets the quadword count of a twist-ring tag, keeping flag bit 0x8000. */
 static inline void twistRingSetCount(PacketEntry *tag, s32 count) {
     tag->word0 &= 0x8000;
     tag->word0 |= count;
 }
 
-static inline s32 twistRingTexel(s32 value, s32 low, s32 high) {
-    s32 minimum = (low << 4) + 16;
+/* Clamps a 12.4 texel coordinate into [low, high], keeping 16 units (one texel) of margin at each end. */
+static inline s32 twistRingTexel(s32 coord, s32 lowBound, s32 highBound) {
+    s32 minimum = (lowBound << 4) + 16;
     s32 result;
 
-    if (value < minimum) {
+    if (coord < minimum) {
         result = minimum;
     } else {
-        s32 maximum = (high << 4) - 16;
+        s32 maximum = (highBound << 4) - 16;
 
-        result = value;
+        result = coord;
         if (maximum < result) {
             result = maximum;
         }
@@ -2682,17 +2713,19 @@ static inline s32 twistRingTexel(s32 value, s32 low, s32 high) {
     return result;
 }
 
-static inline s32 twistRingGsCoordinate(s32 value, s32 low, s32 high, s32 bias) {
-    if (low <= value) {
-        return (((high < value) ? high : value) << 4) + bias;
+/* Converts a pixel coordinate clamped to [low, high] to 12.4 fixed point, plus bias. */
+static inline s32 twistRingGsCoordinate(s32 coord, s32 lowBound, s32 highBound, s32 bias) {
+    if (lowBound <= coord) {
+        return (((highBound < coord) ? highBound : coord) << 4) + bias;
     }
-    return (low << 4) + bias;
+    return (lowBound << 4) + bias;
 }
 
+/* Sets the draw record of a twist-ring copy: blend fields, source and destination rectangles. */
 static inline void twistRingSetCopy(s32 blendFix, s32 blendMode, s32 sourceLeft, s32 sourceTop,
                                     s32 sourceRight, s32 sourceBottom, s32 left, s32 top, s32 right,
                                     s32 bottom) {
-    DrawEnvRecord *record = ((DrawEnvRecord * (*) (void) ) drawEnvGetRecord)();
+    DrawEnvRecord *record = drawEnvGetRecord();
 
     record->blendFix = blendFix;
     record->blendMode = blendMode;
@@ -2760,7 +2793,7 @@ void filterTorusDraw(TwistRingFilter *filter, s32 vifPacket) {
         return;
     }
     xglPacketSendFixedHeader();
-    if (xglRenderMovieIsActive()) {
+    if (xglRenderScaledModeIsOn()) {
         if (halfHeight != 0) {
             drawEnvSetHalfDisplayNext();
         } else {
@@ -2776,12 +2809,12 @@ void filterTorusDraw(TwistRingFilter *filter, s32 vifPacket) {
 
     for (blurPass = 0; blurPass < 3; blurPass++) {
         twistRingSetCopy(0x81, 3, 0, 0, 0x200, 0x1C0, 0, 0, 0x100, 0xE0);
-        func_001D54C8();
-        gDrawArea.unk58 = GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 2);
+        drawEnvSendWorkFrameArea();
+        gDrawArea.test = GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 2);
         gDrawArea.flags.pageOffset = depth;
         twistRingSetCopy(0x80, 3, 0, 0, 0x100, 0xE0, 0, 0, 0x200, 0x1C0);
-        func_001D57E0();
-        gDrawArea.unk58 = GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 1);
+        drawEnvSendFrameWorkInsetArea();
+        gDrawArea.test = GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 1);
     }
 
     {
@@ -2793,7 +2826,7 @@ void filterTorusDraw(TwistRingFilter *filter, s32 vifPacket) {
 
         xglPacketBufferInit(XGL_SCRATCHPAD);
         xglPacketAppendEntry(GIF_TAG_EOP, 0x10000000, GIF_AD, 0);
-        xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.displayBase, 8, 0, 0xFF000000));
+        xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.drawBase, 8, 0, 0xFF000000));
         switch (blendMode) {
         case 1:
             xglPacketAppendQuad(GS_ALPHA_1, GS_SET_ALPHA(0, 2, 0, 1, 0));
@@ -2937,38 +2970,43 @@ typedef struct RingRecord {
 #define RING_HALF_PI 1.5707964f
 #define RING_FAR 1024.0f
 
-static inline void ringSetTag(RingRecord *tag, s32 word0, s32 word1, s32 word2, s32 word3) {
-    tag->texelX = word0;
-    tag->texelY = word1;
-    tag->color0 = word2;
-    tag->color1 = word3;
+/* Writes the four words of a ring record: texel X and Y, then the two colour words. */
+static inline void ringSetTag(RingRecord *tag, s32 firstWord, s32 secondWord, s32 thirdWord, s32 fourthWord) {
+    tag->texelX = firstWord;
+    tag->texelY = secondWord;
+    tag->color0 = thirdWord;
+    tag->color1 = fourthWord;
 }
 
+/* Sets the count of a ring record, keeping flag bit 0x8000 of texelX. */
 static inline void ringSetCount(RingRecord *tag, s32 count) {
     tag->texelX = (tag->texelX & 0x8000) | count;
 }
 
-static inline s32 ringClamp(s32 value, s32 low, s32 high) {
+/* Clamps value into [low, high]. */
+static inline s32 ringClamp(s32 coord, s32 lowBound, s32 highBound) {
     s32 result;
 
-    if (value < low) {
-        result = low;
+    if (coord < lowBound) {
+        result = lowBound;
     } else {
-        result = value;
-        if (high < result) {
-            result = high;
+        result = coord;
+        if (highBound < result) {
+            result = highBound;
         }
     }
     return result;
 }
 
-static inline s32 ringGsCoordinate(s32 value, s32 low, s32 high, s32 bias) {
-    if (low <= value) {
-        return (((high < value) ? high : value) << 4) + bias;
+/* Converts a pixel coordinate clamped to [low, high] to 12.4 fixed point, plus bias. */
+static inline s32 ringGsCoordinate(s32 coord, s32 lowBound, s32 highBound, s32 bias) {
+    if (lowBound <= coord) {
+        return (((highBound < coord) ? highBound : coord) << 4) + bias;
     }
-    return (low << 4) + bias;
+    return (lowBound << 4) + bias;
 }
 
+/* Draws the ripple of an XglObject: a ring mesh of RING_SLICES radial slices whose vertices are displaced by damped sines of the x and y phases (modeId 1 along the radius, 2 along both axes), then sent through vifPacket. */
 void xglObjectRippleDraw(XglObject *object, s32 vifPacket) {
     s32 depth;
     s32 centerX;
@@ -3074,7 +3112,7 @@ void xglObjectRippleDraw(XglObject *object, s32 vifPacket) {
             return;
         }
         xglPacketSendFixedHeader();
-        if (xglRenderMovieIsActive() != 0) {
+        if (xglRenderScaledModeIsOn() != 0) {
             if (halfHeight != 0) {
                 drawEnvSetHalfDisplayNext();
             } else {
@@ -3091,7 +3129,7 @@ void xglObjectRippleDraw(XglObject *object, s32 vifPacket) {
         xglPacketBufferInit(XGL_SCRATCHPAD);
         xglPacketAppendEntry(GIF_TAG_EOP, 0x10000000, GIF_AD, 0);
         xglPacketAppendQuad(GS_SCISSOR_1, GS_SET_SCISSOR(left, right - 1, top, bottom - 1));
-        xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.displayBase, 8, 0, 0xFF000000));
+        xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.drawBase, 8, 0, 0xFF000000));
         xglPacketAppendQuad(GS_CLAMP_1, 0);
         switch (blendMode) {
         case 1:
@@ -3272,28 +3310,30 @@ typedef struct WaveVertex {
     s32 w;
 } WaveVertex;
 
-static inline s32 waveWrap(s32 value, s32 low, s32 high) {
+/* Converts value to 12.4 fixed point and folds it into [low, high]: reflects below low, wraps above high. */
+static inline s32 waveWrap(s32 coord, s32 lowBound, s32 highBound) {
     s32 scaled;
 
-    if (value < low) {
-        scaled = ((low - value) + low) * 16;
+    if (coord < lowBound) {
+        scaled = ((lowBound - coord) + lowBound) * 16;
     } else {
-        scaled = value * 16;
-        if (high < value) {
-            scaled = (high - value % high) * 16;
+        scaled = coord * 16;
+        if (highBound < coord) {
+            scaled = (highBound - coord % highBound) * 16;
         }
     }
     return scaled;
 }
 
-static inline s32 waveWrapNext(s32 value, s32 low, s32 high) {
-    if (value + 8 < low) {
-        return ((low - (value + 8)) + low) * 16;
+/* As waveWrap, for the next cell (value + 8). */
+static inline s32 waveWrapNext(s32 coord, s32 lowBound, s32 highBound) {
+    if (coord + 8 < lowBound) {
+        return ((lowBound - (coord + 8)) + lowBound) * 16;
     }
-    if (value + 8 <= high) {
-        return (value + 8) * 16;
+    if (coord + 8 <= highBound) {
+        return (coord + 8) * 16;
     }
-    return (high - (value + 8) % high) * 16;
+    return (highBound - (coord + 8) % highBound) * 16;
 }
 
 /* Screen filter 19, DISTORT in the game's filter name list.
@@ -3351,7 +3391,7 @@ void filterDistortDraw(ScrollWaveFilter *filter, s32 packet) {
     if (xglFilterShouldSkip()) {
         return;
     }
-    if (xglRenderMovieIsActive()) {
+    if (xglRenderScaledModeIsOn()) {
         if (field) {
             drawEnvSetHalfDisplayNext();
         } else {
@@ -3366,7 +3406,7 @@ void filterDistortDraw(ScrollWaveFilter *filter, s32 packet) {
     }
     xglPacketBufferInit(XGL_SCRATCHPAD);
     xglPacketAppendEntry(GIF_TAG_EOP, 0x10000000, GIF_AD, 0);
-    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.displayBase, 8, 0, 0xFF000000));
+    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.drawBase, 8, 0, 0xFF000000));
     switch (blendMode) {
     case 1:
         xglPacketAppendQuad(GS_ALPHA_1, GS_SET_ALPHA(0, 2, 2, 1, alpha));
@@ -3451,6 +3491,7 @@ typedef struct GlobalScrollWaveFilter {
 
 #define WAVE_PACKET ((GsWords *) XGL_SCRATCHPAD)
 
+/* Stores four words into a GS word block. */
 static inline void packetWordsSet(GsWords *words, s32 w0, s32 w1, s32 w2, s32 w3) {
     words->w0 = w0;
     words->w1 = w1;
@@ -3518,7 +3559,7 @@ void filterSwellDraw(GlobalScrollWaveFilter *filter, s32 packet) {
     if (xglFilterShouldSkip()) {
         return;
     }
-    if (xglRenderMovieIsActive()) {
+    if (xglRenderScaledModeIsOn()) {
         if (field) {
             drawEnvSetHalfDisplayNext();
         } else {
@@ -3534,7 +3575,7 @@ void filterSwellDraw(GlobalScrollWaveFilter *filter, s32 packet) {
 
     xglPacketBufferInit(XGL_SCRATCHPAD);
     xglPacketAppendEntry(GIF_TAG_EOP, 0x10000000, GIF_AD, 0);
-    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.displayBase, 8, 0, 0xFF000000));
+    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.drawBase, 8, 0, 0xFF000000));
     switch (blendMode) {
     case 1:
         xglPacketAppendQuad(GS_ALPHA_1, GS_SET_ALPHA(0, 2, 2, 1, alpha));
@@ -3597,12 +3638,13 @@ void filterSwellDraw(GlobalScrollWaveFilter *filter, s32 packet) {
 
 typedef struct FrameDrawParams {
     u8 unk00[4];
-    s32 frameBase;
+    s32 focusDepth;
     s32 count;
-    s32 blendMode;
+    s32 alpha;
     s32 enabled;
 } FrameDrawParams;
 
+/* Fills a draw record for a copy: blend fields, source (0,0)-(srcW,srcH) and destination (0,0)-(dstW,dstH). */
 static inline void drawRecordFill(DrawEnvRecord *record, s32 blendFix, s32 blendMode, s32 srcW, s32 srcH,
                                   s32 dstW, s32 dstH) {
     record->blendFix = blendFix;
@@ -3627,14 +3669,14 @@ void filterDofDraw(FrameDrawParams *frameParams) {
     DrawEnvRecord *expandRecord;
     DrawEnvRecord *fullSizeRecord;
     s32 enabled;
-    s32 frameBase;
+    s32 focusDepth;
     s32 count;
-    s32 blendMode;
+    s32 alpha;
     s32 i;
 
-    frameBase = frameParams->frameBase;
+    focusDepth = frameParams->focusDepth;
     count = frameParams->count;
-    blendMode = frameParams->blendMode;
+    alpha = frameParams->alpha;
     enabled = frameParams->enabled;
     if (xglFilterShouldSkip()) {
         return;
@@ -3646,29 +3688,29 @@ void filterDofDraw(FrameDrawParams *frameParams) {
     xglPacketSendFixedHeader();
     drawEnvSetLarge();
     if (enabled != 0) {
-        func_001D5CD0(gRenderStateBlock.workBase, 0, 0, 0x200, 0x1C0);
-        drawRectOnPageDepth(gRenderStateBlock.workBase, frameBase, 0, 0, 0x200, 0x1C0);
+        drawRectOnPageNoFba(gRenderStateBlock.workBase, 0, 0, 0x200, 0x1C0);
+        drawRectOnPageDepth(gRenderStateBlock.workBase, focusDepth, 0, 0, 0x200, 0x1C0);
         for (i = 0; i < count; i++) {
             enabledShrinkRecord = drawEnvGetRecord();
             drawRecordFill(enabledShrinkRecord, 0x80, 3, 0x200, 0x1C0, 0x100, 0xE0);
-            func_001D54C8();
-            gDrawArea.unk58 = 0x34000;
+            drawEnvSendWorkFrameArea();
+            gDrawArea.test = 0x34000;
             enabledExpandRecord = drawEnvGetRecord();
-            drawRecordFill(enabledExpandRecord, blendMode, 0, 0x100, 0xE0, 0x200, 0x1C0);
-            func_001D57E0();
-            gDrawArea.unk58 = 0x30000;
+            drawRecordFill(enabledExpandRecord, alpha, 0, 0x100, 0xE0, 0x200, 0x1C0);
+            drawEnvSendFrameWorkInsetArea();
+            gDrawArea.test = 0x30000;
         }
     } else if (count > 0) {
         for (i = count; i != 0; i--) {
             shrinkRecord = drawEnvGetRecord();
             drawRecordFill(shrinkRecord, 0x81, 3, 0x200, 0x1C0, 0x100, 0xE0);
-            func_001D54C8();
-            gDrawArea.unk58 = 0x50000;
-            gDrawArea.flags.pageOffset = frameBase;
+            drawEnvSendWorkFrameArea();
+            gDrawArea.test = 0x50000;
+            gDrawArea.flags.pageOffset = focusDepth;
             expandRecord = drawEnvGetRecord();
-            drawRecordFill(expandRecord, blendMode, 0, 0x100, 0xE0, 0x200, 0x1C0);
-            func_001D57E0();
-            gDrawArea.unk58 = 0x30000;
+            drawRecordFill(expandRecord, alpha, 0, 0x100, 0xE0, 0x200, 0x1C0);
+            drawEnvSendFrameWorkInsetArea();
+            gDrawArea.test = 0x30000;
         }
     }
     drawEnvSetCameraScissor();
@@ -3676,7 +3718,7 @@ void filterDofDraw(FrameDrawParams *frameParams) {
     drawRecordFill(fullSizeRecord, 0x80, 3, 0x200, 0x1C0, 0x200, 0x1C0);
     /* kept: the do/while(0) around the last call decides the emitted order */
     do {
-        func_001D55E8();
+        drawEnvSendWorkDisplayArea();
     } while (0);
 }
 
@@ -3710,6 +3752,7 @@ typedef struct NoiseFilter {
     xglPacketAppendQuad(GS_UV, secondUv);                                                                 \
     xglPacketAppendQuad(GS_XYZF2, NOISE_POINT(NOISE_CELL_HIGH(column), NOISE_CELL_HIGH(row)))
 
+/* Random value in [0, limit) from xglSRand. */
 static inline s32 noiseRandomBelow(s32 limit) {
     u32 value;
 
@@ -3718,27 +3761,31 @@ static inline s32 noiseRandomBelow(s32 limit) {
     return (u16) value;
 }
 
-static inline void noiseSetEntry(PacketEntry *entry, s32 word0, s32 word1, s32 word2, s32 word3) {
-    entry->word0 = word0;
-    entry->word1 = word1;
-    entry->word2 = word2;
-    entry->word3 = word3;
+/* Writes the four words of a noise packet entry. */
+static inline void noiseSetEntry(PacketEntry *entry, s32 firstWord, s32 secondWord, s32 thirdWord, s32 fourthWord) {
+    entry->word0 = firstWord;
+    entry->word1 = secondWord;
+    entry->word2 = thirdWord;
+    entry->word3 = fourthWord;
 }
 
+/* Starts a noise packet in the scratchpad with an end-of-packet GIF tag. */
 static inline void noisePacketBegin(void) {
     xglPacketBufferInit(XGL_SCRATCHPAD);
     xglPacketAppendEntry(GIF_TAG_EOP, 0x10000000, GIF_AD, 0);
 }
 
+/* Closes the noise packet and sends it. */
 static inline void noisePacketEnd(void) {
     xglPacketFinishTag();
     xglPacketSendDirect(0, 0);
 }
 
+/* Sets the draw record of a noise copy: blend fields, source and destination rectangles. */
 static inline void noiseQueueCopy(s32 blendAmount, s32 blendMode, s32 sourceLeft, s32 sourceTop,
                                   s32 sourceRight, s32 sourceBottom, s32 left, s32 top, s32 right,
                                   s32 bottom) {
-    DrawEnvRecord *drawRecord = ((DrawEnvRecord * (*) (void) ) drawEnvGetRecord)();
+    DrawEnvRecord *drawRecord = drawEnvGetRecord();
 
     drawRecord->blendFix = blendAmount;
     drawRecord->blendMode = blendMode;
@@ -3812,14 +3859,14 @@ void filterNoiseDraw(NoiseFilter *filter, s32 packet) {
     noisePacketBegin();
     xglPacketAppendQuad(GS_SCISSOR_1, NOISE_SCISSOR(0, 511, 0, 447));
     noisePacketEnd();
-    drawRectOnPageColour(gRenderStateBlock.frameBase, 0, 0, 0, 0x100,
+    drawRectOnPageColour(gRenderStateBlock.spareBase, 0, 0, 0, 0x100,
                                                                          0x100);
-    func_001D5CD0(gRenderStateBlock.frameBase, 0, 0, 0x100, 0x100);
+    drawRectOnPageNoFba(gRenderStateBlock.spareBase, 0, 0, 0x100, 0x100);
     noisePacketBegin();
     xglPacketAppendQuad(GS_FBA_1, 0);
     xglPacketAppendQuad(GS_ZBUF_1, (s64) gRenderStateBlock.depthBase | ((s64) GS_PSMZ24 << 24) | ((s64) 1 << 32));
     xglPacketAppendQuad(GS_TEST_1, GS_TEST_ZTE_ALWAYS);
-    xglPacketAppendQuad(GS_FRAME_1, (s64) gRenderStateBlock.frameBase | ((s64) 4 << 16));
+    xglPacketAppendQuad(GS_FRAME_1, (s64) gRenderStateBlock.spareBase | ((s64) 4 << 16));
     xglPacketAppendQuad(GS_CLAMP_1, 0);
     noisePacketEnd();
 
@@ -3873,7 +3920,7 @@ void filterNoiseDraw(NoiseFilter *filter, s32 packet) {
     xglPacketAppendQuad(GS_TEST_1, GS_TEST_ZTE_ALWAYS);
     xglPacketAppendQuad(GS_FRAME_1, (s64) gRenderStateBlock.workBase | ((s64) 8 << 16));
     xglPacketAppendQuad(GS_ALPHA_1, 0xA8 | ((s64) 0x80 << 32));
-    xglPacketAppendQuad(GS_TEX0_1, (s64) (gRenderStateBlock.frameBase * 32) | ((s64) 4 << 14) | ((s64) 8 << 26) |
+    xglPacketAppendQuad(GS_TEX0_1, (s64) (gRenderStateBlock.spareBase * 32) | ((s64) 4 << 14) | ((s64) 8 << 26) |
                                        ((s64) 8 << 30) | ((s64) 1 << 34));
     xglPacketAppendQuad(GS_TEX1_1, 0x60);
     xglPacketAppendQuad(GS_RGBAQ, 0x3F80000080808080LL);
@@ -3900,11 +3947,11 @@ void filterNoiseDraw(NoiseFilter *filter, s32 packet) {
 
     switch (shape) {
     case 0:
-        gDrawArea.unk58 = 0x5000D;
+        gDrawArea.test = 0x5000D;
         gDrawArea.flags.pageOffset = drawFlags;
         noiseQueueCopy(blendAmount, blendMode, 0, 0, 512, 448, 0, 0, 512, 448);
-        func_001D55E8();
-        gDrawArea.unk58 = GS_TEST_ZTE_ALWAYS;
+        drawEnvSendWorkDisplayArea();
+        gDrawArea.test = GS_TEST_ZTE_ALWAYS;
         break;
     case 1: {
         s32 left = centerX - radiusX;
@@ -3924,13 +3971,13 @@ void filterNoiseDraw(NoiseFilter *filter, s32 packet) {
         if (bottom > 448) {
             bottom = 448;
         }
-        func_001D5E60(gRenderStateBlock.displayBase, 0, 0, 512, 448);
-        func_001D5CD0(gRenderStateBlock.displayBase, left, top, right, bottom);
-        gDrawArea.unk58 = 0x5400D;
+        drawRectOnPageFba(gRenderStateBlock.drawBase, 0, 0, 512, 448);
+        drawRectOnPageNoFba(gRenderStateBlock.drawBase, left, top, right, bottom);
+        gDrawArea.test = 0x5400D;
         gDrawArea.flags.pageOffset = drawFlags;
         noiseQueueCopy(blendAmount, blendMode, 0, 0, 512, 448, 0, 0, 512, 448);
-        func_001D55E8();
-        gDrawArea.unk58 = GS_TEST_ZTE_ALWAYS;
+        drawEnvSendWorkDisplayArea();
+        gDrawArea.test = GS_TEST_ZTE_ALWAYS;
         break;
     }
     case 2: {
@@ -3938,12 +3985,12 @@ void filterNoiseDraw(NoiseFilter *filter, s32 packet) {
         f32 sine;
         f32 cosine;
 
-        func_001D5E60(gRenderStateBlock.displayBase, 0, 0, 512, 448);
+        drawRectOnPageFba(gRenderStateBlock.drawBase, 0, 0, 512, 448);
         noisePacketBegin();
         xglPacketAppendQuad(GS_FBA_1, 0);
         xglPacketAppendQuad(GS_TEST_1, GS_TEST_ZTE_ALWAYS);
         xglPacketAppendQuad(GS_FRAME_1,
-                            (s64) gRenderStateBlock.displayBase | ((s64) 8 << 16) | ((s64) 0xFFFFFF << 32));
+                            (s64) gRenderStateBlock.drawBase | ((s64) 8 << 16) | ((s64) 0xFFFFFF << 32));
         switch (blendMode) {
         case 1:
             xglPacketAppendQuad(GS_ALPHA_1, ((s64) blendAmount << 32) | 0x68);
@@ -3969,11 +4016,11 @@ void filterNoiseDraw(NoiseFilter *filter, s32 packet) {
             xglPacketAppendQuad(GS_XYZF2, NOISE_POINT(x, y));
         }
         noisePacketEnd();
-        gDrawArea.unk58 = 0x5400D;
+        gDrawArea.test = 0x5400D;
         gDrawArea.flags.pageOffset = drawFlags;
         noiseQueueCopy(blendAmount, blendMode, 0, 0, 512, 448, 0, 0, 512, 448);
-        func_001D55E8();
-        gDrawArea.unk58 = GS_TEST_ZTE_ALWAYS;
+        drawEnvSendWorkDisplayArea();
+        gDrawArea.test = GS_TEST_ZTE_ALWAYS;
         break;
     }
     }
@@ -4024,13 +4071,15 @@ typedef struct LineJitterVertex {
         sceVif1PkCloseDirectHLCode(packet);                                                                            \
     } while (0)
 
-static inline void lineJitterSetTag(PacketEntry *tag, s32 word0, s32 word1, s32 word2, s32 word3) {
-    tag->word0 = word0;
-    tag->word1 = word1;
-    tag->word2 = word2;
-    tag->word3 = word3;
+/* Writes the four words of a line jitter tag. */
+static inline void lineJitterSetTag(PacketEntry *tag, s32 firstWord, s32 secondWord, s32 thirdWord, s32 fourthWord) {
+    tag->word0 = firstWord;
+    tag->word1 = secondWord;
+    tag->word2 = thirdWord;
+    tag->word3 = fourthWord;
 }
 
+/* Sets the count of a line jitter tag, keeping flag bit 0x8000. */
 static inline void lineJitterSetCount(PacketEntry *tag, s32 count) {
     tag->word0 &= 0x8000;
     tag->word0 |= count;
@@ -4056,7 +4105,7 @@ void filterNoise2Draw(LineJitterFilter *filter, s32 vifPacket) {
     if (shiftRange <= 0) {
         return;
     }
-    if (xglRenderMovieIsActive()) {
+    if (xglRenderScaledModeIsOn()) {
         if (halfHeight) {
             drawEnvSetHalfDisplayNext();
         } else {
@@ -4076,7 +4125,7 @@ void filterNoise2Draw(LineJitterFilter *filter, s32 vifPacket) {
 
         xglPacketBufferInit(XGL_SCRATCHPAD);
         xglPacketAppendEntry(GIF_TAG_EOP, 0x10000000, GIF_AD, 0);
-        xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.displayBase, 8, 0, 0xFF000000));
+        xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.drawBase, 8, 0, 0xFF000000));
         xglPacketAppendQuad(GS_CLAMP_1, 0);
         xglPacketAppendQuad(GS_ZBUF_1, GS_SET_ZBUF(gRenderStateBlock.depthBase, 0x31, 1));
         xglPacketAppendQuad(GS_TEST_1, GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 2));
@@ -4236,8 +4285,8 @@ typedef struct BlitRecord {
     s32 destHeight;
 } BlitRecord;
 
-/* Request block read by filterSpeculerDraw (display-copy pass). */
-typedef struct DisplayCopyRequest {
+/* Parameters of SPECULER (filter 24), read by filterSpeculerDraw. */
+typedef struct SpecularParams {
     s32 unk00;
     s32 pageRow;
     s32 blitCount;
@@ -4253,10 +4302,11 @@ typedef struct DisplayCopyRequest {
     u32 unk50Bit1 : 1;
     u32 composite : 1;
     u32 unk50High : 29;
-} DisplayCopyRequest;
+} SpecularParams;
 
+/* Fills the blit record of the draw record: the two blit words, source and destination rectangles. */
 static inline void SetBlitRecord(s32 blitA, s32 blitB, s32 sourceX, s32 sourceY, s32 sourceWidth, s32 sourceHeight, s32 destX, s32 destY, s32 destWidth, s32 destHeight) {
-    BlitRecord *record = (BlitRecord *) ((DrawEnvRecord * (*) (void) ) drawEnvGetRecord)();
+    BlitRecord *record = (BlitRecord *) drawEnvGetRecord();
     record->blitA = blitA;
     record->blitB = blitB;
     record->sourceX = sourceX;
@@ -4270,16 +4320,16 @@ static inline void SetBlitRecord(s32 blitA, s32 blitB, s32 sourceX, s32 sourceY,
 }
 
 /* Screen filter 24, SPECULER in the game's filter name list.
- * Display-copy pass: blits the frame, optionally copies the page buffers, and sends the
-   composite packet when request->composite is set. */
-void filterSpeculerDraw(DisplayCopyRequest *request) {
-    s32 pageRow = request->pageRow;
-    s32 blitCount = request->blitCount;
-    s32 copyPages = request->copyPages;
-    s32 argA = request->argA;
-    s32 argB = request->argB;
-    s32 halfField = request->halfField;
-    s32 invertedColour = ((255 - request->red) << 16) | ((255 - request->green) << 8) | (255 - request->blue);
+ * Colour pass of repeated blits: fills and copies the pages to keep and spread the bright parts of the picture, and
+   sends the composite packet when specular->composite is set. */
+void filterSpeculerDraw(SpecularParams *specular) {
+    s32 pageRow = specular->pageRow;
+    s32 blitCount = specular->blitCount;
+    s32 copyPages = specular->copyPages;
+    s32 argA = specular->argA;
+    s32 argB = specular->argB;
+    s32 halfField = specular->halfField;
+    s32 invertedColour = ((255 - specular->red) << 16) | ((255 - specular->green) << 8) | (255 - specular->blue);
     s32 i;
     s32 page;
     if (xglFilterShouldSkip()) {
@@ -4292,7 +4342,7 @@ void filterSpeculerDraw(DisplayCopyRequest *request) {
         blitCount = 10;
     }
     xglPacketSendFixedHeader();
-    if (xglRenderMovieIsActive()) {
+    if (xglRenderScaledModeIsOn()) {
         if (halfField) {
             drawEnvSetHalfDisplayNext();
         } else {
@@ -4305,59 +4355,59 @@ void filterSpeculerDraw(DisplayCopyRequest *request) {
             drawEnvSetLarge();
         }
     }
-    drawRectOnPageColour(gRenderStateBlock.frameBase, invertedColour, 0, 0, 0x100, 0xE0);
+    drawRectOnPageColour(gRenderStateBlock.spareBase, invertedColour, 0, 0, 0x100, 0xE0);
     SetBlitRecord(0x80, 2, 0, 0, 0x100, 0xE0, 0, 0, 0x200, 0x1C0);
-    func_001D57E0();
+    drawEnvSendFrameWorkInsetArea();
     SetBlitRecord(0x80, 3, 0, 0, 0x200, 0x1C0, 0, 0, 0x100, 0xE0);
-    func_001D54C8();
-    if (request->composite) {
+    drawEnvSendWorkFrameArea();
+    if (specular->composite) {
         drawEnvSetLarge();
     }
     if (copyPages) {
-        if (request->composite) {
+        if (specular->composite) {
             page = gRenderStateBlock.workBase;
         } else {
-            page = gRenderStateBlock.displayBase;
+            page = gRenderStateBlock.drawBase;
         }
-        func_001D5CD0(page, 0, 0, 0x200, 0x1C0);
-        if (request->composite) {
+        drawRectOnPageNoFba(page, 0, 0, 0x200, 0x1C0);
+        if (specular->composite) {
             page = gRenderStateBlock.workBase;
         } else {
-            page = gRenderStateBlock.displayBase;
+            page = gRenderStateBlock.drawBase;
         }
         drawRectOnPageDepth(page, pageRow, 0, 0, 0x200, 0x1C0);
         drawEnvSetCameraScissor();
-        gDrawArea.unk58 = 0x34000;
+        gDrawArea.test = 0x34000;
         for (i = 0; i < blitCount; i++) {
             SetBlitRecord(argA, argB, 0, 0, 0x100, 0xE0, 0, 0, 0x200, 0x1C0);
-            if (request->composite) {
-                func_001D57E0();
+            if (specular->composite) {
+                drawEnvSendFrameWorkInsetArea();
             } else {
-                func_001D5840();
+                drawEnvSendFrameDisplayInsetArea();
             }
         }
-        gDrawArea.unk58 = 0x30000;
+        gDrawArea.test = 0x30000;
     } else {
         drawEnvSetCameraScissor();
-        gDrawArea.unk58 = 0x50000;
+        gDrawArea.test = 0x50000;
         gDrawArea.flags.pageOffset = pageRow;
         for (i = 0; i < blitCount; i++) {
             SetBlitRecord(argA, argB, 0, 0, 0x100, 0xE0, 0, 0, 0x200, 0x1C0);
-            if (request->composite) {
-                func_001D57E0();
+            if (specular->composite) {
+                drawEnvSendFrameWorkInsetArea();
             } else {
-                func_001D5840();
+                drawEnvSendFrameDisplayInsetArea();
             }
         }
-        gDrawArea.unk58 = 0x30000;
+        gDrawArea.test = 0x30000;
     }
-    if (request->composite) {
+    if (specular->composite) {
         xglPacketBeginGif();
         xglPacketAppendQuad(0x3F, 0);
         xglPacketAppendQuad(0x47, 0x30000);
         xglPacketAppendQuad(6, (gRenderStateBlock.workBase * 32) | 0x24020000 | ((s64) 0xC800 << 19));
         xglPacketAppendQuad(0x42, 0x54);
-        xglPacketAppendQuad(0x4C, gRenderStateBlock.displayBase | 0xFF00000000080000ULL);
+        xglPacketAppendQuad(0x4C, gRenderStateBlock.drawBase | 0xFF00000000080000ULL);
         xglPacketAppendQuad(0, 0x156);
         xglPacketAppendQuad(3, 0);
         xglPacketAppendQuad(4, 0x71F76FF8);
@@ -4386,23 +4436,23 @@ s32 xglEffectSlotAlloc(void) {
 
 #define EFFECT_SLOT_BYTES 0x1800
 
-typedef struct SlotPool {
+typedef struct EffectSlotOwner {
     u8 unk00[0x40];
-    s32 slotId; /* +0x40: 1..8 while the pool holds a slot, 0 when empty */
-} SlotPool;
+    s32 slotId; /* +0x40: 1..8 while the owner holds a slot, 0 when empty */
+} EffectSlotOwner;
 
 static u8 gXglEffectSlots[16400];
 void *memset(void *destination, int value, unsigned int size);
 
-/* Releases the effect slot held by pool: clears its particle block and its bit in gXglEffectSlotMask. */
-void xglEffectSlotRelease(SlotPool *pool) {
+/* Releases the effect slot held by owner: clears its particle block and its bit in gXglEffectSlotMask. */
+void xglEffectSlotRelease(EffectSlotOwner *owner) {
     s32 *slotIdPtr;
     s32 slotId;
     s32 bit;
     u8 flags;
     u8 *slot;
 
-    slotIdPtr = &pool->slotId;
+    slotIdPtr = &owner->slotId;
     slotId = *slotIdPtr;
     if (slotId != 0) {
         slot = gXglEffectSlots + slotId * EFFECT_SLOT_BYTES - EFFECT_SLOT_BYTES;
@@ -4447,7 +4497,7 @@ typedef struct EffectSlot {
 
 typedef struct EmitterMotion {
     unsigned char unk00[0x58];
-    s32 motion[6]; /* +0x58..+0x6C: arguments of func_002018E8 */
+    s32 motion[6]; /* +0x58..+0x6C: arguments of sefFillRequestKeyBlock */
 } EmitterMotion;
 
 typedef struct ParticleEmitter {
@@ -4475,50 +4525,53 @@ typedef struct ParticleEmitter {
 } ParticleEmitter;
 
 f32 sefNoiseNext(void);
-void func_002018E8(s32, s32, s32, s32, s32, s32);
+void sefFillRequestKeyBlock(s32, s32, s32, s32, s32, s32);
 void sdvProjectEffectPoint(s32 *origin, EffectParticle *particle, s32 segments, s32 z, f32 *scale, s32 style, s32 zero);
 
-static inline s32 ClampInsetWindow(s32 value, s32 low, s32 high) {
+/* Clamps a 12.4 window-inset coordinate into [low, high], keeping one texel of margin at each end. */
+static inline s32 ClampInsetWindow(s32 coord, s32 lowBound, s32 highBound) {
     s32 result;
 
-    if (value < (low << 4) + 16) {
-        result = (low << 4) + 16;
+    if (coord < (lowBound << 4) + 16) {
+        result = (lowBound << 4) + 16;
     } else {
-        result = value;
-        if ((high << 4) - 16 < result) {
-            result = (high << 4) - 16;
+        result = coord;
+        if ((highBound << 4) - 16 < result) {
+            result = (highBound << 4) - 16;
         }
     }
     return result;
 }
 
-static inline s32 ClampInsetPixel(s32 value, s32 low, s32 high) {
+/* Converts a pixel coordinate clamped into [low+1, high-1] to 12.4 fixed point; the low end is one texel in. */
+static inline s32 ClampInsetPixel(s32 coord, s32 lowBound, s32 highBound) {
     s32 result;
 
-    if (value < low + 1) {
-        result = (low << 4) + 16;
+    if (coord < lowBound + 1) {
+        result = (lowBound << 4) + 16;
     } else {
-        s32 clamped = high - 1 < value ? high - 1 : value;
+        s32 clamped = highBound - 1 < coord ? highBound - 1 : coord;
 
         result = clamped << 4;
     }
     return result;
 }
 
-static inline s32 ClampGsCoord(s32 value, s32 low, s32 high, s32 offset) {
+/* Clamps value into [low, high] and converts it to 12.4 fixed point, plus offset. */
+static inline s32 ClampGsCoord(s32 coord, s32 lowBound, s32 highBound, s32 offset) {
     s32 result;
 
-    if (value >= low) {
+    if (coord >= lowBound) {
         s32 clamped;
 
-        if (high < value) {
-            clamped = high;
+        if (highBound < coord) {
+            clamped = highBound;
         } else {
-            clamped = value;
+            clamped = coord;
         }
         result = (clamped << 4) + offset;
     } else {
-        result = (low << 4) + offset;
+        result = (lowBound << 4) + offset;
     }
     return result;
 }
@@ -4579,7 +4632,7 @@ void filterShimmerDraw(ParticleEmitter *emitter) {
             drawEnvSetLarge();
             xglPacketBufferInit(XGL_SCRATCHPAD);
             xglPacketAppendEntry(0x8000, 0x10000000, 0xE, 0);
-            xglPacketAppendQuad(0x4C, gRenderStateBlock.displayBase | ((((u64) 0xFF000000 << 0x10) | 8) << 0x10));
+            xglPacketAppendQuad(0x4C, gRenderStateBlock.drawBase | ((((u64) 0xFF000000 << 0x10) | 8) << 0x10));
             switch (shape) {
             case 1:
                 xglPacketAppendQuad(0x42, 0x48);
@@ -4599,7 +4652,7 @@ void filterShimmerDraw(ParticleEmitter *emitter) {
             xglPacketSendDirect(0, 0);
         }
         if (motion != 0) {
-            func_002018E8(motion->motion[0], motion->motion[1], motion->motion[2], motion->motion[3],
+            sefFillRequestKeyBlock(motion->motion[0], motion->motion[1], motion->motion[2], motion->motion[3],
                           motion->motion[4], motion->motion[5]);
         }
         origin[0] = originX;
@@ -4608,8 +4661,8 @@ void filterShimmerDraw(ParticleEmitter *emitter) {
         origin[3] = 0;
 
         for (particleIndex = 0; particleIndex < count; particleIndex++) {
-            s32 dx;
-            s32 dy;
+            s32 deltaX;
+            s32 deltaY;
             s32 x;
             s32 y;
             s32 z;
@@ -4716,18 +4769,18 @@ void filterShimmerDraw(ParticleEmitter *emitter) {
             x = origin[0];
             y = origin[1];
             cosAngle = xglCos((f32) particle->angleX * EFFECT_DEGREE);
-            dx = (s32) (scale[1] * cosAngle);
-            dy = (s32) (scale[1] * xglCos((f32) particle->angleY * EFFECT_DEGREE));
+            deltaX = (s32) (scale[1] * cosAngle);
+            deltaY = (s32) (scale[1] * xglCos((f32) particle->angleY * EFFECT_DEGREE));
 
             xglPacketBufferInit(XGL_SCRATCHPAD);
             xglPacketAppendEntry(2, 0x10000000, 0xE, 0);
             xglPacketAppendQuad(0x4C, gRenderStateBlock.workBase | ((((u64) 0xFF000000 << 0x10) | 8) << 0x10));
-            xglPacketAppendQuad(6, 0x24020000 | (gRenderStateBlock.displayBase << 5) | ((u64) 0x9000 << 0x12));
+            xglPacketAppendQuad(6, 0x24020000 | (gRenderStateBlock.drawBase << 5) | ((u64) 0x9000 << 0x12));
             xglPacketAppendEntry(0x8000, 0x308EC000, 1329, 0);
             xglPacketAppendWordQuad(colourR, colourG, colourB, (u32) ((f32) colourA * spin));
 
-            xglPacketAppendWordQuad(ClampInsetWindow((x << 4) + dx, clipLeft, clipRight),
-                                    ClampInsetWindow((y << 4) + dy, clipTop, clipBottom), 0, 0);
+            xglPacketAppendWordQuad(ClampInsetWindow((x << 4) + deltaX, clipLeft, clipRight),
+                                    ClampInsetWindow((y << 4) + deltaY, clipTop, clipBottom), 0, 0);
             xglPacketAppendWordQuad(ClampGsCoord(x, clipLeft, clipRight, 0x6FF8),
                                     ClampGsCoord(y, clipTop, clipBottom, 0x71F7), origin[2], 0);
 
@@ -4747,7 +4800,7 @@ void filterShimmerDraw(ParticleEmitter *emitter) {
             SCRATCHPAD_WORD(12) |= 0xA;
             xglPacketSendDirect(0, 0);
             SCRATCHPAD_WORD(13) = 0x30AEC000;
-            SCRATCHPAD_DOUBLEWORDS[2] = gRenderStateBlock.displayBase | ((((u64) 0xFF000000 << 0x10) | 8) << 0x10);
+            SCRATCHPAD_DOUBLEWORDS[2] = gRenderStateBlock.drawBase | ((((u64) 0xFF000000 << 0x10) | 8) << 0x10);
             SCRATCHPAD_DOUBLEWORDS[4] = 0x24020000 | (gRenderStateBlock.workBase << 5) | ((u64) 0x9000 << 0x12);
             xglPacketSendDirect(0, 0);
         }
@@ -4838,10 +4891,12 @@ typedef struct MistEmitter {
 #define MIST_FLAG_DRAWN 0x20
 #define MIST_PI 3.1415927f
 
+/* Adds the XYZ parts of two vectors (Vu0SefAddVectorXYZ). */
 static inline void MistAddVector(Vector4 *destination, Vector4 *first, Vector4 *second) {
     Vu0SefAddVectorXYZ(destination, first, second);
 }
 
+/* Scales the XYZ part of a vector by scale (Vu0SefScaleVectorXYZNI). */
 static inline void MistScaleVector(Vector4 *destination, Vector4 *vector, f32 scale) {
     Vu0SefScaleVectorXYZNI(destination, vector, scale);
 }
@@ -4865,37 +4920,40 @@ static inline s32 MistClampTexel(s32 value, s32 low, s32 high) {
     return result;
 }
 
-static inline s32 MistClampPixel(s32 value, s32 low, s32 high) {
+/* Same as ClampInsetPixel: pixel coordinate clamped into [low+1, high-1], in 12.4 fixed point. */
+static inline s32 MistClampPixel(s32 coord, s32 lowBound, s32 highBound) {
     s32 result;
 
-    if (value < low + 1) {
-        result = (low << 4) + 16;
+    if (coord < lowBound + 1) {
+        result = (lowBound << 4) + 16;
     } else {
-        s32 clamped = high - 1 < value ? high - 1 : value;
+        s32 clamped = highBound - 1 < coord ? highBound - 1 : coord;
 
         result = clamped << 4;
     }
     return result;
 }
 
-static inline s32 MistClampGsCoord(s32 value, s32 low, s32 high, s32 offset) {
+/* Same as ClampGsCoord: value clamped into [low, high], in 12.4 fixed point, plus offset. */
+static inline s32 MistClampGsCoord(s32 coord, s32 lowBound, s32 highBound, s32 offset) {
     s32 result;
 
-    if (value >= low) {
+    if (coord >= lowBound) {
         s32 clamped;
 
-        if (high < value) {
-            clamped = high;
+        if (highBound < coord) {
+            clamped = highBound;
         } else {
-            clamped = value;
+            clamped = coord;
         }
         result = (clamped << 4) + offset;
     } else {
-        result = (low << 4) + offset;
+        result = (lowBound << 4) + offset;
     }
     return result;
 }
 
+/* Draws a mist emitter: its particles are integrated (MistAddVector, MistScaleVector) and emitted as sprite quads, clamped to the studio window with the Mist clamps. */
 void xglMistEmitterDraw(MistEmitter *emitter) {
     s32 originX = emitter->originX;
     s32 originY = emitter->originY;
@@ -4965,7 +5023,7 @@ void xglMistEmitterDraw(MistEmitter *emitter) {
         drawEnvSetLarge();
         xglPacketBufferInit(XGL_SCRATCHPAD);
         xglPacketAppendEntry(0x8000, 0x10000000, 14, 0);
-        xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.displayBase, 8, 0, 0xFF000000));
+        xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.drawBase, 8, 0, 0xFF000000));
         xglPacketAppendQuad(GS_ALPHA_1, GS_SET_ALPHA(0, 1, 0, 1, 0));
         xglPacketAppendQuad(GS_TEX1_1, GS_SET_TEX1(0, 0, 1, 1, 0, 0, 0));
         xglPacketAppendQuad(GS_TEX0_1,
@@ -4977,7 +5035,7 @@ void xglMistEmitterDraw(MistEmitter *emitter) {
     }
 
     if (motion != 0) {
-        func_002018E8(motion->motion[0], motion->motion[1], motion->motion[2], motion->motion[3],
+        sefFillRequestKeyBlock(motion->motion[0], motion->motion[1], motion->motion[2], motion->motion[3],
                       motion->motion[4], motion->motion[5]);
         sefGetSourceMatrix(&matrix, shape);
         offset.vector = matrix.row[3];
@@ -5111,7 +5169,7 @@ void xglMistEmitterDraw(MistEmitter *emitter) {
         xglPacketAppendEntry(2, 0x10000000, 14, 0);
         xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.workBase, 8, 0, 0xFF000000));
         xglPacketAppendQuad(GS_TEX0_1,
-                            GS_SET_TEX0(gRenderStateBlock.displayBase * 32, 8, 0, 9, 9, 0, 0, 0, 0, 0, 0, 0));
+                            GS_SET_TEX0(gRenderStateBlock.drawBase * 32, 8, 0, 9, 9, 0, 0, 0, 0, 0, 0, 0));
         xglPacketAppendEntry(0x8000, 0x308EC000, 0x531, 0);
         xglPacketAppendWordQuad(0x80, 0x80, 0x80, (u32) ((f32) alpha * fade));
         xglPacketAppendWordQuad(MistClampTexel((x << 4) + texelOffsetX, clipLeft, clipRight),
@@ -5135,7 +5193,7 @@ void xglMistEmitterDraw(MistEmitter *emitter) {
         SCRATCHPAD_WORD(12) |= 0xA;
         xglPacketSendDirect(0, 0);
         SCRATCHPAD_WORD(13) = 0x30AEC000;
-        SCRATCHPAD_DOUBLEWORDS[2] = GS_SET_FRAME(gRenderStateBlock.displayBase, 8, 0, 0xFF000000);
+        SCRATCHPAD_DOUBLEWORDS[2] = GS_SET_FRAME(gRenderStateBlock.drawBase, 8, 0, 0xFF000000);
         SCRATCHPAD_DOUBLEWORDS[4] = GS_SET_TEX0(gRenderStateBlock.workBase * 32, 8, 0, 9, 9, 0, 0, 0, 0, 0, 0, 0);
         xglPacketSendDirect(0, 0);
     }
@@ -5144,26 +5202,27 @@ void xglMistEmitterDraw(MistEmitter *emitter) {
     }
 }
 
-typedef struct RingFadeParams {
+typedef struct RefractParams {
     s32 header;    /* +0x00: not read by this function */
-    s32 tag;       /* +0x04: copied into each vertex record */
+    s32 depth;       /* +0x04: copied into each vertex record */
     s32 offsetX;   /* +0x08 */
     s32 offsetY;   /* +0x0C */
     s32 ratioX;    /* +0x10 */
     s32 ratioY;    /* +0x14 */
     s32 phase;     /* +0x18: angle multiplier of the fade */
-    s32 fadeHigh;  /* +0x1C: high word of the blend quad */
+    s32 alphaFix;  /* +0x1C: high word of the blend quad */
     s32 blendMode; /* +0x20: 1 -> 0x68, 2 -> 0x62, else 0x64 */
     s32 useField;  /* +0x24 */
-} RingFadeParams;
+} RefractParams;
 
-static inline s32 ringCoord(s32 value, s32 low, s32 high, s32 bias) {
+/* Converts a pixel coordinate clamped to [low, high] to 12.4 fixed point, plus bias. */
+static inline s32 ringCoord(s32 coord, s32 lowBound, s32 highBound, s32 bias) {
     s32 result;
 
-    if (value >= low) {
-        result = ((value > high) ? high : value) * 16 + bias;
+    if (coord >= lowBound) {
+        result = ((coord > highBound) ? highBound : coord) * 16 + bias;
     } else {
-        result = low * 16 + bias;
+        result = lowBound * 16 + bias;
     }
     return result;
 }
@@ -5172,16 +5231,16 @@ static inline s32 ringCoord(s32 value, s32 low, s32 high, s32 bias) {
 #define SCRATCH ((s32 *)XGL_SCRATCHPAD)
 
 /* Screen filter 26, REFRACT in the game's filter name list.
- * Draws the fade ring: a GS state packet, then 36 angle steps of vertex strips over the camera window, one VIF direct
- * transfer per step. */
-void filterRefractDraw(RingFadeParams *params, s32 packet) {
-    s32 tag = params->tag;
+ * Lens bulge: a GS state packet, then 36 angle steps of vertex strips over the camera window, with each texel pushed
+ * outwards by a pulsing amount that grows to the rim; one VIF direct transfer per step. */
+void filterRefractDraw(RefractParams *params, s32 packet) {
+    s32 depth = params->depth;
     s32 offsetX = params->offsetX;
     s32 offsetY = params->offsetY;
     s32 ratioX = params->ratioX;
     s32 ratioY = params->ratioY;
     s32 phase = params->phase;
-    s32 fadeHigh = params->fadeHigh;
+    s32 alphaFix = params->alphaFix;
     s32 blendMode = params->blendMode;
     s32 useField = params->useField;
     f32 scaleX;
@@ -5225,7 +5284,7 @@ void filterRefractDraw(RingFadeParams *params, s32 packet) {
     camBottom = camera->screen.window.vector.w;
 
     if (xglFilterShouldSkip() == 0) {
-        if (xglRenderMovieIsActive() != 0) {
+        if (xglRenderScaledModeIsOn() != 0) {
             if (useField != 0) {
                 drawEnvSetHalfDisplayNext();
             } else {
@@ -5239,16 +5298,16 @@ void filterRefractDraw(RingFadeParams *params, s32 packet) {
 
         xglPacketBufferInit(XGL_SCRATCHPAD);
         xglPacketAppendEntry(GIF_TAG_EOP, 0x10000000, GIF_AD, 0);
-        xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.displayBase, 8, 0, 0xFF000000));
+        xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.drawBase, 8, 0, 0xFF000000));
         switch (blendMode) {
         case 1:
-            xglPacketAppendQuad(GS_ALPHA_1, GS_SET_ALPHA(0, 2, 2, 1, fadeHigh));
+            xglPacketAppendQuad(GS_ALPHA_1, GS_SET_ALPHA(0, 2, 2, 1, alphaFix));
             break;
         case 2:
-            xglPacketAppendQuad(GS_ALPHA_1, GS_SET_ALPHA(2, 0, 2, 1, fadeHigh));
+            xglPacketAppendQuad(GS_ALPHA_1, GS_SET_ALPHA(2, 0, 2, 1, alphaFix));
             break;
         default:
-            xglPacketAppendQuad(GS_ALPHA_1, GS_SET_ALPHA(0, 1, 2, 1, fadeHigh));
+            xglPacketAppendQuad(GS_ALPHA_1, GS_SET_ALPHA(0, 1, 2, 1, alphaFix));
             break;
         }
         xglPacketAppendQuad(GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, XGL_FLOAT_ONE_BITS));
@@ -5314,7 +5373,7 @@ void filterRefractDraw(RingFadeParams *params, s32 packet) {
                         vertex[3] = 0;
                         vertex[4] = ringCoord(ringAX, camLeft, camRight, 0x6FF8);
                         vertex[5] = ringCoord(ringAY, camTop, camBottom, 0x71F7);
-                        vertex[6] = tag;
+                        vertex[6] = depth;
                         vertex[7] = 0;
                         vertex += 8;
                         vertexCount++;
@@ -5324,7 +5383,7 @@ void filterRefractDraw(RingFadeParams *params, s32 packet) {
                         vertex[3] = 0;
                         vertex[4] = ringCoord(ringBX, camLeft, camRight, 0x6FF8);
                         vertex[5] = ringCoord(ringBY, camTop, camBottom, 0x71F7);
-                        vertex[6] = tag;
+                        vertex[6] = depth;
                         vertex[7] = 0;
                         vertex += 8;
                         vertexCount++;
@@ -5349,26 +5408,27 @@ typedef struct FilterRing {
     s32 radiusY;
 } FilterRing;
 
-static inline void queueFilterDraw(s32 blendFix, s32 blendMode, s32 sourceX0, s32 sourceY0, s32 sourceX1,
-                                   s32 sourceY1, s32 destinationX0, s32 destinationY0, s32 destinationX1,
-                                   s32 destinationY1) {
+/* Sets the draw record of a filter pass: blend fields, source and destination rectangles. */
+static inline void queueFilterDraw(s32 blendFix, s32 blendMode, s32 sourceLeft, s32 sourceTop, s32 sourceRight,
+                                   s32 sourceBottom, s32 destinationLeft, s32 destinationTop, s32 destinationRight,
+                                   s32 destinationBottom) {
     DrawEnvRecord *drawRecord;
 
-    drawRecord = ((DrawEnvRecord * (*) (void) ) drawEnvGetRecord)();
+    drawRecord = drawEnvGetRecord();
     drawRecord->blendFix = blendFix;
     drawRecord->blendMode = blendMode;
-    drawRecord->sourceRect[0] = sourceX0;
-    drawRecord->sourceRect[1] = sourceY0;
-    drawRecord->sourceRect[2] = sourceX1;
-    drawRecord->sourceRect[3] = sourceY1;
-    drawRecord->destinationRect[0] = destinationX0;
-    drawRecord->destinationRect[1] = destinationY0;
-    drawRecord->destinationRect[2] = destinationX1;
-    drawRecord->destinationRect[3] = destinationY1;
+    drawRecord->sourceRect[0] = sourceLeft;
+    drawRecord->sourceRect[1] = sourceTop;
+    drawRecord->sourceRect[2] = sourceRight;
+    drawRecord->sourceRect[3] = sourceBottom;
+    drawRecord->destinationRect[0] = destinationLeft;
+    drawRecord->destinationRect[1] = destinationTop;
+    drawRecord->destinationRect[2] = destinationRight;
+    drawRecord->destinationRect[3] = destinationBottom;
 }
 
 /* Draws the filter ring: a 37-point circle packet over the work page, then count passes of two queued draws. */
-void func_001E0E10(FilterRing *ring) {
+void filterRingDraw(FilterRing *ring) {
     s32 frameTag;
     s32 count;
     s32 radiusX;
@@ -5427,17 +5487,17 @@ void func_001E0E10(FilterRing *ring) {
         do {
             remaining--;
             queueFilterDraw(0x81, 3, 0, 0, 512, 448, 0, 0, 256, 224);
-            func_001D54C8();
-            gDrawArea.unk58 = 0x50000;
+            drawEnvSendWorkFrameArea();
+            gDrawArea.test = 0x50000;
             gDrawArea.flags.pageOffset = frameTag;
             queueFilterDraw(0x80, 3, 0, 0, 256, 224, 0, 0, 512, 448);
-            func_001D57E0();
-            gDrawArea.unk58 = 0x30000;
+            drawEnvSendFrameWorkInsetArea();
+            gDrawArea.test = 0x30000;
         } while (remaining != 0);
     }
     queueFilterDraw(0x80, 3, 0, 0, 512, 448, 0, 0, 512, 448);
     do {
-        func_001D55E8();
+        drawEnvSendWorkDisplayArea();
     } while (0);
 }
 
@@ -5463,10 +5523,10 @@ static inline void xglFilterQueueColumnCopy(s32 workBase, s32 frameBase, s32 lef
     drawRecord = drawEnvGetRecord();
     drawRecord->workBase = workBase;
     drawRecord->frameBase = frameBase;
-    drawRecord->blockWidth = 8;
-    drawRecord->unk44 = 0;
-    drawRecord->blockHeight = 8;
-    drawRecord->unk48 = 0;
+    drawRecord->textureBlockWidth = 8;
+    drawRecord->texturePsm = 0;
+    drawRecord->frameBlockWidth = 8;
+    drawRecord->framePsm = 0;
     drawRecord->blendFix = 0x80;
     drawRecord->blendMode = 3;
     drawRecord->sourceRect[0] = left;
@@ -5565,10 +5625,10 @@ static inline void xglFilterEnd(void)
                                                                                                             \
         for (half = 0, top = 0; half < 2; half++) {                                                         \
             for (x = 0, bottom = top + 0xE0; x < 0x200; x += 0x40) {                                        \
-                xglFilterQueueColumnCopy(sourcePage, gRenderStateBlock.frameBase, x, top, x + 0x40, bottom);       \
+                xglFilterQueueColumnCopy(sourcePage, gRenderStateBlock.spareBase, x, top, x + 0x40, bottom);       \
             }                                                                                               \
-            XGL_FILTER_THRESHOLD(gRenderStateBlock.frameBase, 0x71F7, 0x7FF7);                                     \
-            XGL_FILTER_ADD_SCALED(gRenderStateBlock.workBase, gRenderStateBlock.frameBase, contrast, top * 16 + 0x71F7,   \
+            XGL_FILTER_THRESHOLD(gRenderStateBlock.spareBase, 0x71F7, 0x7FF7);                                     \
+            XGL_FILTER_ADD_SCALED(gRenderStateBlock.workBase, gRenderStateBlock.spareBase, contrast, top * 16 + 0x71F7,   \
                                   0xE00, bottom * 16 + 0x71F7);                                             \
             top = bottom;                                                                                   \
         }                                                                                                   \
@@ -5578,7 +5638,7 @@ static inline void xglFilterEnd(void)
     {                                                                                                       \
         drawEnvSetLarge();                                                                                  \
         XGL_FILTER_THRESHOLD(gRenderStateBlock.workBase, 0x71F7, 0x8DF7);                                          \
-        XGL_FILTER_ADD_SCALED(gRenderStateBlock.displayBase, gRenderStateBlock.workBase, contrast, 0x71F7, 0x1C00, 0x8DF7); \
+        XGL_FILTER_ADD_SCALED(gRenderStateBlock.drawBase, gRenderStateBlock.workBase, contrast, 0x71F7, 0x1C00, 0x8DF7); \
     }
 
 /* Screen filter 29, CORRECT in the game's filter name list.
@@ -5624,7 +5684,7 @@ void filterCorrectDraw(ColorFilter *filter)
     xglFilterEnd();
 
     if (brightness != 0) {
-        page = filter->composite ? gRenderStateBlock.workBase : gRenderStateBlock.displayBase;
+        page = filter->composite ? gRenderStateBlock.workBase : gRenderStateBlock.drawBase;
         xglFilterBegin();
         xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(page, 8, 0, 0xFF000000));
         xglPacketAppendQuad(GS_ALPHA_1, GS_SET_ALPHA(0, 2, 2, 2, brightness + 0x80));
@@ -5636,7 +5696,7 @@ void filterCorrectDraw(ColorFilter *filter)
 
     if (contrast != 0) {
         if (filter->composite) {
-            XGL_FILTER_CONTRAST_HALVES(gRenderStateBlock.displayBase, contrast);
+            XGL_FILTER_CONTRAST_HALVES(gRenderStateBlock.drawBase, contrast);
         } else {
             XGL_FILTER_CONTRAST_DIRECT(contrast);
         }
@@ -5645,15 +5705,15 @@ void filterCorrectDraw(ColorFilter *filter)
             XGL_FILTER_CONTRAST_HALVES(gRenderStateBlock.workBase, contrast);
             XGL_FILTER_INVERT(gRenderStateBlock.workBase);
         } else {
-            XGL_FILTER_INVERT(gRenderStateBlock.displayBase);
+            XGL_FILTER_INVERT(gRenderStateBlock.drawBase);
             XGL_FILTER_CONTRAST_DIRECT(contrast);
-            XGL_FILTER_INVERT(gRenderStateBlock.displayBase);
+            XGL_FILTER_INVERT(gRenderStateBlock.drawBase);
         }
     }
 
     if (tintAlpha != 0 ? (red != 0x80 || green != 0x80 || blue != 0x80)
                        : (hue != 0 || saturation != 0 || maxChannel != 0x80)) {
-        page = filter->composite ? gRenderStateBlock.workBase : gRenderStateBlock.displayBase;
+        page = filter->composite ? gRenderStateBlock.workBase : gRenderStateBlock.drawBase;
         if (tintAlpha == 0) {
             colorHsvToRgb(hue, saturation, maxChannel, &red, &green, &blue);
         }
@@ -5671,7 +5731,7 @@ void filterCorrectDraw(ColorFilter *filter)
     if (filter->composite) {
         xglFilterBegin();
         xglPacketAppendQuad(GS_TEX0_1, GS_SET_TEX0(gRenderStateBlock.workBase * 32, 8, 0, 9, 9, 1, 0, 0, 0, 0, 0, 0));
-        xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.displayBase, 8, 0, 0xFF000000));
+        xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.drawBase, 8, 0, 0xFF000000));
         xglPacketAppendQuad(GS_ALPHA_1, GS_SET_ALPHA(0, 1, 1, 1, 0));
         xglPacketAppendQuad(GS_PRIM, 0x156);
         XGL_FILTER_TEXTURE_STRIPS(0x71F7, 0x1C00, 0x8DF7);
@@ -5684,11 +5744,11 @@ void gifStateReset(void);
 void gifStateAddReg(int gifAddress, u64 gifData);
 XglCamera *xglStudioSelectGetActiveCamera(int studio_index);
 
-/* The pages of gRenderStateBlock the blur passes use (xgl_render's depth, work, frame and display bases). */
+/* The pages of gRenderStateBlock the blur passes use (xgl_render's depth, work, spare and draw bases). */
 #define BLUR_DEPTH_PAGE gRenderStateBlock.depthBase
 #define BLUR_WORK_PAGE gRenderStateBlock.workBase
-#define BLUR_FRAME_PAGE gRenderStateBlock.frameBase
-#define BLUR_DISPLAY_PAGE gRenderStateBlock.displayBase
+#define BLUR_SPARE_PAGE gRenderStateBlock.spareBase
+#define BLUR_DRAW_PAGE gRenderStateBlock.drawBase
 /* The 512x448 frame buffer in pixels, centred on the 2048 GS origin. */
 #define BLUR_HEIGHT 448
 /* The shrunk copy: a quarter of the frame in each direction, never smaller than the minimum. */
@@ -5704,7 +5764,7 @@ XglCamera *xglStudioSelectGetActiveCamera(int studio_index);
 #define BLUR_WINDOW_RIGHT_X(camera) BLUR_X((int) (camera)->screen.window.vector.z)
 #define BLUR_WINDOW_BOTTOM_Y(camera) BLUR_Y((int) (camera)->screen.window.vector.w)
 
-/* Opens a packet that blends into page BLUR_WORK_PAGE from page BLUR_FRAME_PAGE at alpha. */
+/* Opens a packet that blends into page BLUR_WORK_PAGE from page BLUR_SPARE_PAGE at alpha. */
 void blurBeginBlendPass(XglPacket *packet, int alpha) {
     sceVif1PkCnt(packet, 0);
     sceVif1PkOpenDirectHLCode(packet, 0);
@@ -5712,9 +5772,10 @@ void blurBeginBlendPass(XglPacket *packet, int alpha) {
     gifStateAddReg(GS_TEXFLUSH, 0);
     gifStateAddReg(GS_ALPHA_1, GS_SET_ALPHA(0, 2, 2, 1, alpha));
     gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_WORK_PAGE, 8, GS_PSMCT32, 0));
-    gifStateAddReg(GS_TEX0_1, GS_SET_TEX0(BLUR_FRAME_PAGE << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
+    gifStateAddReg(GS_TEX0_1, GS_SET_TEX0(BLUR_SPARE_PAGE << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
 }
 
+/* Flushes the GIF state and closes the direct VIF packet. */
 void gifStateFlushAndCloseDirect(XglPacket *packet) {
     gifStateFlush();
     sceVif1PkCloseDirectHLCode(packet);
@@ -5765,7 +5826,7 @@ typedef struct BlurParams {
         gifStateReset(); \
         gifStateAddReg(GS_TEXFLUSH, 0); \
         gifStateAddReg(GS_ALPHA_1, GS_SET_ALPHA(0, 2, 2, 1, 0x80)); \
-        gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_FRAME_PAGE, 8, GS_PSMCT32, 0xFF000000)); \
+        gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_SPARE_PAGE, 8, GS_PSMCT32, 0xFF000000)); \
         gifStateAddReg(GS_TEX0_1, GS_SET_TEX0(BLUR_WORK_PAGE << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0)); \
         gifStateAddReg(GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, XGL_FLOAT_ONE_BITS)); \
         gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 0, 0, 1, 0, 0)); \
@@ -5779,7 +5840,7 @@ typedef struct BlurParams {
     }
 
 /* Screen filter 30, SOFTFOCUS in the game's filter name list.
- * Shrinks the camera window into the corner of page BLUR_FRAME_PAGE, darkens page BLUR_WORK_PAGE, then blends the
+ * Shrinks the camera window into the corner of page BLUR_SPARE_PAGE, darkens page BLUR_WORK_PAGE, then blends the
  * shrunk copy back passCount - 1 times with offsets of the pass number (the pattern picked by offsetPattern), shrinking it
  * again after every pass, and finally stretches the result back over the camera window. */
 void filterSoftFocusDraw(BlurParams *blurParams, XglPacket *packet) {
@@ -5815,8 +5876,8 @@ void filterSoftFocusDraw(BlurParams *blurParams, XglPacket *packet) {
     gifStateAddReg(GS_SCISSOR_1, GS_SET_SCISSOR(0, WAVE_CELL - 1, 0, BLUR_HEIGHT - 1));
     gifStateAddReg(GS_CLAMP_1, GS_SET_CLAMP(1, 1, 0, 0, 0, 0));
     gifStateAddReg(GS_ALPHA_1, GS_SET_ALPHA(0, 2, 2, 1, 0x80));
-    gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_FRAME_PAGE, 8, GS_PSMCT32, 0xFF000000));
-    gifStateAddReg(GS_TEX0_1, GS_SET_TEX0(BLUR_DISPLAY_PAGE << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
+    gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_SPARE_PAGE, 8, GS_PSMCT32, 0xFF000000));
+    gifStateAddReg(GS_TEX0_1, GS_SET_TEX0(BLUR_DRAW_PAGE << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
     gifStateAddReg(GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, XGL_FLOAT_ONE_BITS));
     gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 0, 0, 1, 0, 0));
     gifStateAddReg(GS_UV,
@@ -5834,7 +5895,7 @@ void filterSoftFocusDraw(BlurParams *blurParams, XglPacket *packet) {
     gifStateReset();
     gifStateAddReg(GS_ALPHA_1, GS_SET_ALPHA(0, 2, 2, 1, 13));
     gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_WORK_PAGE, 8, GS_PSMCT32, 0xFF000000));
-    gifStateAddReg(GS_TEX0_1, GS_SET_TEX0(BLUR_FRAME_PAGE << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
+    gifStateAddReg(GS_TEX0_1, GS_SET_TEX0(BLUR_SPARE_PAGE << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
     gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 0, 0, 0, 0, 0, 0, 0));
     gifStateAddReg(GS_RGBAQ, GS_SET_RGBAQ(0, 0, 0, 0, XGL_FLOAT_ONE_BITS));
     gifStateAddReg(GS_XYZF2, GS_SET_XYZ(BLUR_X(0), BLUR_Y(0), 0));
@@ -5905,7 +5966,7 @@ void filterSoftFocusDraw(BlurParams *blurParams, XglPacket *packet) {
                                   camera->screen.window.vector.y, camera->screen.window.vector.w));
     gifStateAddReg(GS_CLAMP_1, GS_SET_CLAMP(2, 2, 0, BLUR_SHRUNK_WIDTH, 0, BLUR_SHRUNK_HEIGHT));
     gifStateAddReg(GS_ALPHA_1, GS_SET_ALPHA(0, 2, 2, 1, 0x80));
-    gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_DISPLAY_PAGE, 8, GS_PSMCT32, 0xFF000000));
+    gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_DRAW_PAGE, 8, GS_PSMCT32, 0xFF000000));
     gifStateAddReg(GS_TEX0_1, GS_SET_TEX0(BLUR_WORK_PAGE << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
     gifStateAddReg(GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, XGL_FLOAT_ONE_BITS));
     gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 1, 0, 1, 0, 0));
@@ -5913,7 +5974,7 @@ void filterSoftFocusDraw(BlurParams *blurParams, XglPacket *packet) {
     gifStateAddReg(GS_XYZF2, GS_SET_XYZ(BLUR_WINDOW_LEFT_X(camera), BLUR_WINDOW_TOP_Y(camera), 0));
     gifStateAddReg(GS_UV, GS_SET_UV(BLUR_SHRUNK_WIDTH * 16, BLUR_SHRUNK_HEIGHT * 16));
     gifStateAddReg(GS_XYZF2, GS_SET_XYZ(BLUR_WINDOW_RIGHT_X(camera), BLUR_WINDOW_BOTTOM_Y(camera), 0));
-    gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_DISPLAY_PAGE, 8, GS_PSMCT32, 0));
+    gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_DRAW_PAGE, 8, GS_PSMCT32, 0));
     gifStateAddReg(GS_SCISSOR_1, GS_SET_SCISSOR(0, WAVE_CELL, 0, BLUR_HEIGHT));
     gifStateFlush();
     sceVif1PkCloseDirectHLCode(packet);
@@ -5930,8 +5991,8 @@ typedef struct FocusBlurParams {
 } FocusBlurParams;
 
 /* Screen filter 33, SCR BLUR in the game's filter name list.
- * Marks the pixels behind the sharp plane in the alpha channel of page BLUR_DISPLAY_PAGE, shrinks the frame into
- * page BLUR_FRAME_PAGE, blurs it there passCount + 1 times through page BLUR_WORK_PAGE, and blends the result
+ * Marks the pixels behind the sharp plane in the alpha channel of page BLUR_DRAW_PAGE, shrinks the frame into
+ * page BLUR_SPARE_PAGE, blurs it there passCount + 1 times through page BLUR_WORK_PAGE, and blends the result
  * back over the camera window where the alpha (or the depth) allows it. */
 void filterScreenBlurDraw(FocusBlurParams *blurParams, XglPacket *packet) {
     u32 depth;
@@ -5964,7 +6025,7 @@ void filterScreenBlurDraw(FocusBlurParams *blurParams, XglPacket *packet) {
         gifStateAddReg(GS_ZBUF_1, GS_SET_ZBUF(0, GS_PSMZ24, 1));
         gifStateAddReg(GS_FBA_1, 0);
         gifStateAddReg(GS_TEST_1, GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 1));
-        gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_DISPLAY_PAGE, 8, GS_PSMCT32, 0xFFFFFF));
+        gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_DRAW_PAGE, 8, GS_PSMCT32, 0xFFFFFF));
         gifStateAddReg(GS_RGBAQ, GS_SET_RGBAQ(0, 0, 0, 0, XGL_FLOAT_ONE_BITS));
         gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 0, 0, 0, 0, 0, 0, 0));
         gifStateAddReg(GS_XYZF2, GS_SET_XYZ(BLUR_WINDOW_LEFT_X(camera), BLUR_WINDOW_TOP_Y(camera), 0xFFFFFF));
@@ -5973,7 +6034,7 @@ void filterScreenBlurDraw(FocusBlurParams *blurParams, XglPacket *packet) {
         gifStateAddReg(GS_FBA_1, 1);
         gifStateAddReg(GS_TEST_1, GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 2));
         gifStateAddReg(GS_ZBUF_1, GS_SET_ZBUF(0, GS_PSMZ24, 1));
-        gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_DISPLAY_PAGE, 8, GS_PSMCT32, 0xFFFFFF));
+        gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_DRAW_PAGE, 8, GS_PSMCT32, 0xFFFFFF));
         gifStateAddReg(GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, XGL_FLOAT_ONE_BITS));
         gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 0, 0, 0, 0, 0, 0, 0));
         gifStateAddReg(GS_XYZF2, GS_SET_XYZ(BLUR_WINDOW_LEFT_X(camera), BLUR_WINDOW_TOP_Y(camera), depth));
@@ -5992,9 +6053,9 @@ void filterScreenBlurDraw(FocusBlurParams *blurParams, XglPacket *packet) {
         gifStateAddReg(GS_CLAMP_1, GS_SET_CLAMP(0, 0, 0, 0, 0, 0));
         gifStateAddReg(GS_TEST_1, GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 1));
         gifStateAddReg(GS_ZBUF_1, GS_SET_ZBUF(0, GS_PSMZ24, 1));
-        gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_FRAME_PAGE, 8, GS_PSMCT32, 0));
+        gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_SPARE_PAGE, 8, GS_PSMCT32, 0));
         gifStateAddReg(GS_TEX0_1,
-                       GS_SET_TEX0(BLUR_DISPLAY_PAGE << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
+                       GS_SET_TEX0(BLUR_DRAW_PAGE << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
         gifStateAddReg(GS_RGBAQ, GS_SET_RGBAQ(0, 0, 0, 0x80, XGL_FLOAT_ONE_BITS));
         gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 0, 0, 0, 0, 0, 0, 0));
         gifStateAddReg(GS_XYZF2, GS_SET_XYZ(BLUR_X(0), BLUR_Y(0), 0));
@@ -6019,9 +6080,9 @@ void filterScreenBlurDraw(FocusBlurParams *blurParams, XglPacket *packet) {
         gifStateAddReg(GS_CLAMP_1, GS_SET_CLAMP(0, 0, 0, 0, 0, 0));
         gifStateAddReg(GS_TEST_1, GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 1));
         gifStateAddReg(GS_ZBUF_1, GS_SET_ZBUF(0, GS_PSMZ24, 1));
-        gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_FRAME_PAGE, 8, GS_PSMCT32, 0));
+        gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_SPARE_PAGE, 8, GS_PSMCT32, 0));
         gifStateAddReg(GS_TEX0_1,
-                       GS_SET_TEX0(BLUR_DISPLAY_PAGE << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
+                       GS_SET_TEX0(BLUR_DRAW_PAGE << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
         gifStateAddReg(GS_RGBAQ, GS_SET_RGBAQ(0, 0, 0, 0x80, XGL_FLOAT_ONE_BITS));
         gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 0, 0, 0, 0, 0, 0, 0));
         gifStateAddReg(GS_XYZF2, GS_SET_XYZ(BLUR_X(0), BLUR_Y(0), 0));
@@ -6061,7 +6122,7 @@ void filterScreenBlurDraw(FocusBlurParams *blurParams, XglPacket *packet) {
             gifStateAddReg(GS_TEXFLUSH, 0);
             gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_WORK_PAGE, 8, GS_PSMCT32, 0));
             gifStateAddReg(GS_TEX0_1,
-                           GS_SET_TEX0(BLUR_FRAME_PAGE << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
+                           GS_SET_TEX0(BLUR_SPARE_PAGE << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
             gifStateAddReg(GS_RGBAQ, GS_SET_RGBAQ(0, 0, 0, 0x80, XGL_FLOAT_ONE_BITS));
             gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 0, 0, 0, 0, 0, 0, 0));
             gifStateAddReg(GS_XYZF2, GS_SET_XYZ(BLUR_X(0), BLUR_Y(0), 0));
@@ -6079,7 +6140,7 @@ void filterScreenBlurDraw(FocusBlurParams *blurParams, XglPacket *packet) {
             sceVif1PkOpenDirectHLCode(packet, 0);
             gifStateReset();
             gifStateAddReg(GS_TEXFLUSH, 0);
-            gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_FRAME_PAGE, 8, GS_PSMCT32, 0));
+            gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_SPARE_PAGE, 8, GS_PSMCT32, 0));
             gifStateAddReg(GS_TEX0_1,
                            GS_SET_TEX0(BLUR_WORK_PAGE << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
             gifStateAddReg(GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, XGL_FLOAT_ONE_BITS));
@@ -6099,7 +6160,7 @@ void filterScreenBlurDraw(FocusBlurParams *blurParams, XglPacket *packet) {
             gifStateAddReg(GS_TEXFLUSH, 0);
             gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_WORK_PAGE, 8, GS_PSMCT32, 0));
             gifStateAddReg(GS_TEX0_1,
-                           GS_SET_TEX0(BLUR_FRAME_PAGE << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
+                           GS_SET_TEX0(BLUR_SPARE_PAGE << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
             gifStateAddReg(GS_RGBAQ, GS_SET_RGBAQ(0, 0, 0, 0x80, XGL_FLOAT_ONE_BITS));
             gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 0, 0, 0, 0, 0, 0, 0));
             gifStateAddReg(GS_XYZF2, GS_SET_XYZ(BLUR_X(0), BLUR_Y(0), 0));
@@ -6117,7 +6178,7 @@ void filterScreenBlurDraw(FocusBlurParams *blurParams, XglPacket *packet) {
             sceVif1PkOpenDirectHLCode(packet, 0);
             gifStateReset();
             gifStateAddReg(GS_TEXFLUSH, 0);
-            gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_FRAME_PAGE, 8, GS_PSMCT32, 0));
+            gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_SPARE_PAGE, 8, GS_PSMCT32, 0));
             gifStateAddReg(GS_TEX0_1,
                            GS_SET_TEX0(BLUR_WORK_PAGE << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
             gifStateAddReg(GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, XGL_FLOAT_ONE_BITS));
@@ -6158,8 +6219,8 @@ void filterScreenBlurDraw(FocusBlurParams *blurParams, XglPacket *packet) {
         gifStateAddReg(GS_ALPHA_1, GS_SET_ALPHA(0, 1, alphaSourceFix, 1, alpha));
         break;
     }
-    gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_DISPLAY_PAGE, 8, GS_PSMCT32, 0xFF000000));
-    gifStateAddReg(GS_TEX0_1, GS_SET_TEX0(BLUR_FRAME_PAGE << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
+    gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_DRAW_PAGE, 8, GS_PSMCT32, 0xFF000000));
+    gifStateAddReg(GS_TEX0_1, GS_SET_TEX0(BLUR_SPARE_PAGE << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
     gifStateAddReg(GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, XGL_FLOAT_ONE_BITS));
     gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 1, 0, 1, 0, 0));
     gifStateAddReg(GS_UV, GS_SET_UV(0, 0));
@@ -6171,7 +6232,7 @@ void filterScreenBlurDraw(FocusBlurParams *blurParams, XglPacket *packet) {
     sceVif1PkCloseDirectHLCode(packet);
 }
 
-typedef struct BlurTintParams {
+typedef struct ColorTintParams {
     u8 unmodeled_00[4];
     u8 red; /* +0x04 */
     u8 unmodeled_05[3];
@@ -6182,14 +6243,14 @@ typedef struct BlurTintParams {
     u8 fix; /* +0x10: FIX of ALPHA_1 */
     u8 unmodeled_11[3];
     u8 blendMode; /* +0x14 */
-} BlurTintParams;
+} ColorTintParams;
 
 u64 __fixunssfdi(f32 value);
 
 /* Screen filter 34, COLOR in the game's filter name list.
  * Draws a copy of the camera window tinted with the red, green and blue fields of tint into the display page. The
  * blend is picked by blendMode (0, 1, 2; other values behave as 0) and uses the fix field as its alpha. */
-void filterColorDraw(BlurTintParams *tint, XglPacket *packet) {
+void filterColorDraw(ColorTintParams *tint, XglPacket *packet) {
     u8 green;
     s32 blendMode;
     u8 red;
@@ -6226,7 +6287,7 @@ void filterColorDraw(BlurTintParams *tint, XglPacket *packet) {
     gifStateAddReg(GS_CLAMP_1, 0);
     gifStateAddReg(GS_ALPHA_1, 0);
     gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(drawBuffers->workBase, 8, GS_PSMCT32, 0xFF000000));
-    gifStateAddReg(GS_TEX0_1, GS_SET_TEX0(drawBuffers->displayBase << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
+    gifStateAddReg(GS_TEX0_1, GS_SET_TEX0(drawBuffers->drawBase << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
     gifStateAddReg(GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0x80, XGL_FLOAT_ONE_BITS));
     gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 0, 0, 1, 0, 0));
     gifStateAddReg(GS_UV, GS_SET_UV((int) camera->screen.window.vector.x * 16,
@@ -6254,7 +6315,7 @@ void filterColorDraw(BlurTintParams *tint, XglPacket *packet) {
     }
 
     gifStateAddReg(GS_TEX0_1, GS_SET_TEX0(BLUR_WORK_PAGE << 5, 8, GS_PSMCT32, 9, 9, 1, 0, 0, 0, 0, 0, 0));
-    gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_DISPLAY_PAGE, 8, GS_PSMCT32, 0xFF000000));
+    gifStateAddReg(GS_FRAME_1, GS_SET_FRAME(BLUR_DRAW_PAGE, 8, GS_PSMCT32, 0xFF000000));
     gifStateAddReg(GS_TEXFLUSH, 0);
     gifStateAddReg(GS_RGBAQ, GS_SET_RGBAQ(red, green, blue, 0x80, XGL_FLOAT_ONE_BITS));
     gifStateAddReg(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 1, 0, 1, 0, 0));
@@ -6271,8 +6332,8 @@ void filterColorDraw(BlurTintParams *tint, XglPacket *packet) {
 
 #define DRAW_BUFFERS (&gRenderStateBlock)
 
-/* A wipe transition: step counts the steps taken towards phaseLimit. */
-typedef struct TrackNode {
+/* Parameters of WIPE (filter 31): step counts the steps taken towards phaseLimit. */
+typedef struct WipeParams {
     u8 unmodeled_00;
     u8 state;
     u8 unmodeled_02[2];
@@ -6284,14 +6345,15 @@ typedef struct TrackNode {
     s32 step;
     u8 unmodeled_44[12];
     u32 flags;
-} TrackNode;
+} WipeParams;
 
+/* Sets the blend fields and the source and destination rectangles of the draw record. */
 static inline void drawAreaSetWindowRect(s32 blendFix, s32 blendMode, s32 sourceX, s32 sourceY, s32 sourceW,
                                      s32 sourceH, s32 destinationX, s32 destinationY, s32 destinationW,
                                      s32 destinationH) {
     DrawEnvRecord *drawRecord;
 
-    drawRecord = ((DrawEnvRecord * (*) (void) ) drawEnvGetRecord)();
+    drawRecord = drawEnvGetRecord();
     drawRecord->blendFix = blendFix;
     drawRecord->blendMode = blendMode;
     drawRecord->sourceRect[0] = sourceX;
@@ -6304,19 +6366,20 @@ static inline void drawAreaSetWindowRect(s32 blendFix, s32 blendMode, s32 source
     drawRecord->destinationRect[3] = destinationH;
 }
 
-static inline void drawAreaQueueFrame(s32 workBase, s32 frameBase, s32 blockWidth, s32 blockHeight, s32 unk44,
-                                      s32 unk48, s32 blendFix, s32 blendMode, s32 sourceX, s32 sourceY,
+/* Sets the draw record of a frame: work and frame pages, block size, texturePsm/framePsm, blend fields and both rectangles. */
+static inline void drawAreaQueueFrame(s32 workBase, s32 frameBase, s32 textureBlockWidth, s32 frameBlockWidth, s32 texturePsm,
+                                      s32 framePsm, s32 blendFix, s32 blendMode, s32 sourceX, s32 sourceY,
                                       s32 sourceW, s32 sourceH, s32 destinationX, s32 destinationY,
                                       s32 destinationW, s32 destinationH) {
     DrawEnvRecord *drawRecord;
 
-    drawRecord = ((DrawEnvRecord * (*) (void) ) drawEnvGetRecord)();
+    drawRecord = drawEnvGetRecord();
     drawRecord->workBase = workBase;
-    drawRecord->blockWidth = blockWidth;
-    drawRecord->unk44 = unk44;
+    drawRecord->textureBlockWidth = textureBlockWidth;
+    drawRecord->texturePsm = texturePsm;
     drawRecord->frameBase = frameBase;
-    drawRecord->blockHeight = blockHeight;
-    drawRecord->unk48 = unk48;
+    drawRecord->frameBlockWidth = frameBlockWidth;
+    drawRecord->framePsm = framePsm;
     drawRecord->blendFix = blendFix;
     drawRecord->blendMode = blendMode;
     drawRecord->sourceRect[0] = sourceX;
@@ -6330,10 +6393,10 @@ static inline void drawAreaQueueFrame(s32 workBase, s32 frameBase, s32 blockWidt
 }
 
 /* Screen filter 31, WIPE in the game's filter name list.
- * One frame of a wipe transition over the display page. State 0 sets the draw mode and moves to state 1; state 1
+ * One frame of a wipe transition over the draw page. State 0 sets the draw mode and moves to state 1; state 1
  * draws the wipe rectangle of wipeKind for the current step, then advances the step. A pending restart resets the
- * node to state 0. */
-void filterWipeDraw(TrackNode *node, s32 flag) {
+ * wipe to state 0. */
+void filterWipeDraw(WipeParams *wipe, s32 flag) {
     s32 *wipeStep;
     s32 *restartRequest;
     u32 drawMode;
@@ -6341,15 +6404,15 @@ void filterWipeDraw(TrackNode *node, s32 flag) {
     f32 progress;
     s32 reachedEnd;
 
-    wipeStep = &node->step;
-    restartRequest = &node->restartRequested;
-    drawMode = node->drawMode;
-    wipeKind = node->wipeKind;
-    progress = (f32) *wipeStep / (f32) node->phaseLimit;
-    reachedEnd = *wipeStep == (s32) node->phaseLimit;
-    func_001D5CD0(DRAW_BUFFERS->displayBase, 0, 0, 512, 448);
+    wipeStep = &wipe->step;
+    restartRequest = &wipe->restartRequested;
+    drawMode = wipe->drawMode;
+    wipeKind = wipe->wipeKind;
+    progress = (f32) *wipeStep / (f32) wipe->phaseLimit;
+    reachedEnd = *wipeStep == (s32) wipe->phaseLimit;
+    drawRectOnPageNoFba(DRAW_BUFFERS->drawBase, 0, 0, 512, 448);
 
-    switch (node->state) {
+    switch (wipe->state) {
     case 0:
         switch (drawMode) {
         case 0:
@@ -6360,19 +6423,19 @@ void filterWipeDraw(TrackNode *node, s32 flag) {
             drawEnvSetHalfDraw();
             break;
         case 2:
-            drawAreaQueueFrame(DRAW_BUFFERS->displayBase, DRAW_BUFFERS->unk10, 8, 8, 0, drawMode, 128, 3, 0, 0, 512,
+            drawAreaQueueFrame(DRAW_BUFFERS->drawBase, DRAW_BUFFERS->unk10, 8, 8, 0, drawMode, 128, 3, 0, 0, 512,
                                448, 0, 0, 512, 224);
-            ((DrawEnvRecord * (*) (void) ) drawEnvGetRecord)()->flags.all |= 0x8000ULL << 17;
-            ((DrawEnvRecord * (*) (void) ) drawEnvGetRecord)()->flags.all |= 0x8000ULL << 18;
+            drawEnvGetRecord()->flags.all |= 0x8000ULL << 17;
+            drawEnvGetRecord()->flags.all |= 0x8000ULL << 18;
             drawEnvSendRecordPacket();
             break;
         }
-        node->state = 1;
+        wipe->state = 1;
         /* fall through */
     case 1:
         if (reachedEnd) {
             if (*restartRequest == 0) {
-                node->flags |= 2;
+                wipe->flags |= 2;
             }
             break;
         }
@@ -6382,82 +6445,82 @@ void filterWipeDraw(TrackNode *node, s32 flag) {
         }
         switch (wipeKind) {
         case 0:
-            func_001D5E60(DRAW_BUFFERS->displayBase, 0, 0, (s32) (progress * 512.0f), 448);
+            drawRectOnPageFba(DRAW_BUFFERS->drawBase, 0, 0, (s32) (progress * 512.0f), 448);
             break;
         case 1:
-            func_001D5E60(DRAW_BUFFERS->displayBase, (s32) ((1.0f - progress) * 512.0f), 0, 512, 448);
+            drawRectOnPageFba(DRAW_BUFFERS->drawBase, (s32) ((1.0f - progress) * 512.0f), 0, 512, 448);
             break;
         case 2:
-            func_001D5E60(DRAW_BUFFERS->displayBase, 0, 0, 512, (s32) (progress * 448.0f));
+            drawRectOnPageFba(DRAW_BUFFERS->drawBase, 0, 0, 512, (s32) (progress * 448.0f));
             break;
         case 3:
-            func_001D5E60(DRAW_BUFFERS->displayBase, 0, (s32) ((1.0f - progress) * 448.0f), 512, 448);
+            drawRectOnPageFba(DRAW_BUFFERS->drawBase, 0, (s32) ((1.0f - progress) * 448.0f), 512, 448);
             break;
         case 4:
-            func_001D5E60(DRAW_BUFFERS->displayBase, 0, 0, (s32) (progress * 512.0f), (s32) (progress * 448.0f));
+            drawRectOnPageFba(DRAW_BUFFERS->drawBase, 0, 0, (s32) (progress * 512.0f), (s32) (progress * 448.0f));
             break;
         case 5:
-            func_001D5E60(DRAW_BUFFERS->displayBase, (s32) ((1.0f - progress) * 512.0f), 0, 512,
+            drawRectOnPageFba(DRAW_BUFFERS->drawBase, (s32) ((1.0f - progress) * 512.0f), 0, 512,
                           (s32) (progress * 448.0f));
             break;
         case 6:
-            func_001D5E60(DRAW_BUFFERS->displayBase, 0, (s32) ((1.0f - progress) * 448.0f), (s32) (progress * 512.0f),
+            drawRectOnPageFba(DRAW_BUFFERS->drawBase, 0, (s32) ((1.0f - progress) * 448.0f), (s32) (progress * 512.0f),
                           448);
             break;
         case 7:
-            func_001D5E60(DRAW_BUFFERS->displayBase, (s32) ((1.0f - progress) * 512.0f),
+            drawRectOnPageFba(DRAW_BUFFERS->drawBase, (s32) ((1.0f - progress) * 512.0f),
                           (s32) ((1.0f - progress) * 448.0f), 512, 448);
             break;
         case 8:
-            func_001D5E60(DRAW_BUFFERS->displayBase, 256 - (s32) (progress * 256.0f), 224 - (s32) (progress * 224.0f),
+            drawRectOnPageFba(DRAW_BUFFERS->drawBase, 256 - (s32) (progress * 256.0f), 224 - (s32) (progress * 224.0f),
                           (s32) (progress * 256.0f) + 256, (s32) (progress * 224.0f) + 224);
             break;
         case 9:
-            func_001D5E60(DRAW_BUFFERS->displayBase, 256 - (s32) (progress * 256.0f), 0,
+            drawRectOnPageFba(DRAW_BUFFERS->drawBase, 256 - (s32) (progress * 256.0f), 0,
                           (s32) (progress * 256.0f) + 256, 448);
             break;
         case 10:
-            func_001D5E60(DRAW_BUFFERS->displayBase, 0, 224 - (s32) (progress * 224.0f), 512,
+            drawRectOnPageFba(DRAW_BUFFERS->drawBase, 0, 224 - (s32) (progress * 224.0f), 512,
                           (s32) (progress * 224.0f) + 224);
             break;
         default:
-            node->flags |= 2;
+            wipe->flags |= 2;
             return;
         }
 
-        gDrawArea.unk58 = 0x34000ULL;
+        gDrawArea.test = 0x34000ULL;
         switch (drawMode) {
         case 0:
         default:
             drawAreaSetWindowRect(128, 3, 0, 0, 512, 448, 0, 0, 512, 448);
-            func_001D55E8();
+            drawEnvSendWorkDisplayArea();
             break;
         case 1:
             drawAreaSetWindowRect(128, 3, 0, 0, 256, 224, 0, 0, 512, 448);
-            func_001D56D8();
+            drawEnvSendHalfDisplayArea();
             break;
         case 2:
-            drawAreaQueueFrame(DRAW_BUFFERS->unk10, DRAW_BUFFERS->displayBase, 8, 8, drawMode, 0, 128, 3, 0, 0, 512,
+            drawAreaQueueFrame(DRAW_BUFFERS->unk10, DRAW_BUFFERS->drawBase, 8, 8, drawMode, 0, 128, 3, 0, 0, 512,
                                224, 0, 0, 512, 448);
-            ((DrawEnvRecord * (*) (void) ) drawEnvGetRecord)()->flags.all |= 0x8000ULL << 25;
-            ((DrawEnvRecord * (*) (void) ) drawEnvGetRecord)()->flags.all |= 0x8000ULL << 26;
+            drawEnvGetRecord()->flags.all |= 0x8000ULL << 25;
+            drawEnvGetRecord()->flags.all |= 0x8000ULL << 26;
             drawEnvSendRecordPacket();
             break;
         }
-        gDrawArea.unk58 = 0x30000ULL;
+        gDrawArea.test = 0x30000ULL;
         break;
     }
 
     if (*restartRequest != 0) {
-        node->state = 0;
+        wipe->state = 0;
         *wipeStep = 0;
         *restartRequest = 0;
-        filterWipeDraw(node, flag);
+        filterWipeDraw(wipe, flag);
     }
 }
 
 
-typedef struct ScreenWipe {
+typedef struct GradationParams {
     u8 unmodeled_00[4];
     u8 red; /* +0x04 */
     u8 unmodeled_05[3];
@@ -6467,49 +6530,52 @@ typedef struct ScreenWipe {
     u8 unmodeled_0d[3];
     u8 alpha; /* +0x10 */
     u8 unmodeled_11[3];
-    unsigned int kind; /* +0x14: ScreenWipeKind */
+    unsigned int kind; /* +0x14: GradationKind */
     int position;      /* +0x18: progress in pixels, or the centre's x */
     int centerY;       /* +0x1C */
     int width;         /* +0x20 */
     int height;        /* +0x24 */
-} ScreenWipe;
+} GradationParams;
 
-typedef enum ScreenWipeKind {
-    WIPE_FROM_BOTTOM,
-    WIPE_FROM_TOP,
-    WIPE_FROM_RIGHT,
-    WIPE_FROM_LEFT,
-    WIPE_CORNER_BOTTOM_LEFT,
-    WIPE_CORNER_TOP_LEFT,
-    WIPE_CORNER_BOTTOM_RIGHT,
-    WIPE_CORNER_TOP_RIGHT,
-    WIPE_ELLIPSE,
-    WIPE_RECTANGLE,
-    WIPE_KIND_COUNT
-} ScreenWipeKind;
+typedef enum GradationKind {
+    GRADATION_FROM_BOTTOM,
+    GRADATION_FROM_TOP,
+    GRADATION_FROM_RIGHT,
+    GRADATION_FROM_LEFT,
+    GRADATION_CORNER_BOTTOM_LEFT,
+    GRADATION_CORNER_TOP_LEFT,
+    GRADATION_CORNER_BOTTOM_RIGHT,
+    GRADATION_CORNER_TOP_RIGHT,
+    GRADATION_ELLIPSE,
+    GRADATION_RECTANGLE,
+    GRADATION_KIND_COUNT
+} GradationKind;
 
-#define WIPE_PROGRESS_MAX 0x200
-#define WIPE_ELLIPSE_STEPS 41
-#define WIPE_SIDE_STEPS 10
-#define WIPE_PRIM_GOURAUD_STRIP 0x4C
+#define GRADATION_PROGRESS_MAX 0x200
+#define GRADATION_ELLIPSE_STEPS 41
+#define GRADATION_SIDE_STEPS 10
+#define GRADATION_PRIM_GOURAUD_STRIP 0x4C
 
-static inline void wipePacketBegin(void) {
+/* Starts a wipe packet in the scratchpad with an end-of-packet GIF tag. */
+static inline void gradationPacketBegin(void) {
     xglPacketBufferInit(0x70000000);
     xglPacketAppendEntry(GIF_TAG_EOP, 0x10000000, GIF_AD, 0);
 }
 
-static inline void wipePacketSend(void) {
+/* Closes the wipe packet and sends it. */
+static inline void gradationPacketSend(void) {
     xglPacketFinishTag();
     xglPacketSendDirect(0, 0);
 }
 
-#define WIPE_VERTEX(alpha, x, y) \
+#define GRADATION_VERTEX(alpha, x, y) \
     xglPacketAppendQuad(GS_RGBAQ, GS_SET_RGBAQ(red, green, blue, alpha, XGL_FLOAT_ONE_BITS)); \
     xglPacketAppendQuad(GS_XYZF2, (long long) (((x) << 4) + 0x6FF8) | ((long long) (((y) << 4) + 0x71F7) << 16))
 
 /* Screen filter 32, GRADATION in the game's filter name list.
- * Draws one screen wipe (edge, corner, ellipse or rectangle) over the studio camera's screen. */
-void filterGradationDraw(ScreenWipe *wipe) {
+ * Draws a gouraud-shaded colour gradient over the studio camera's screen: a band from an edge, a corner triangle, or
+ * the colour everywhere except an ellipse or rectangle hole. */
+void filterGradationDraw(GradationParams *gradation) {
     int red;
     int green;
     int blue;
@@ -6532,15 +6598,15 @@ void filterGradationDraw(ScreenWipe *wipe) {
     int screenRight;
     int screenBottom;
 
-    red = wipe->red;
-    green = wipe->green;
-    blue = wipe->blue;
-    alpha = wipe->alpha;
-    kind = wipe->kind;
-    position = wipe->position;
-    centerY = wipe->centerY;
-    halfWidth = wipe->width >> 1;
-    halfHeight = wipe->height >> 1;
+    red = gradation->red;
+    green = gradation->green;
+    blue = gradation->blue;
+    alpha = gradation->alpha;
+    kind = gradation->kind;
+    position = gradation->position;
+    centerY = gradation->centerY;
+    halfWidth = gradation->width >> 1;
+    halfHeight = gradation->height >> 1;
     camera = xglStudioSelectGetActiveCamera(0);
     screenLeft = camera->screen.window.component[0];
     screenTop = camera->screen.window.component[1];
@@ -6552,29 +6618,29 @@ void filterGradationDraw(ScreenWipe *wipe) {
     if (alpha == 0) {
         return;
     }
-    if (kind >= WIPE_KIND_COUNT) {
+    if (kind >= GRADATION_KIND_COUNT) {
         return;
     }
-    if ((unsigned int) position > WIPE_PROGRESS_MAX) {
+    if ((unsigned int) position > GRADATION_PROGRESS_MAX) {
         return;
     }
 
-    wipePacketBegin();
+    gradationPacketBegin();
     xglPacketAppendQuad(GS_FBA_1, 0);
     xglPacketAppendQuad(GS_TEST_1, GS_TEST_ZTE_ALWAYS);
     xglPacketAppendQuad(
         GS_ZBUF_1, GS_SET_ZBUF(gRenderStateBlock.depthBase, GS_PSMZ24, 1));
     xglPacketAppendQuad(
-        GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.displayBase, 8, 0, 0xFF000000));
+        GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.drawBase, 8, 0, 0xFF000000));
     xglPacketAppendQuad(
         GS_ALPHA_1, GS_SET_ALPHA(0, 1, 0, 1, 0));
-    wipePacketSend();
+    gradationPacketSend();
 
     switch (kind) {
-    case WIPE_FROM_BOTTOM:
-    case WIPE_FROM_TOP:
-    case WIPE_FROM_RIGHT:
-    case WIPE_FROM_LEFT: {
+    case GRADATION_FROM_BOTTOM:
+    case GRADATION_FROM_TOP:
+    case GRADATION_FROM_RIGHT:
+    case GRADATION_FROM_LEFT: {
         int left;
         int top;
         int right;
@@ -6585,7 +6651,7 @@ void filterGradationDraw(ScreenWipe *wipe) {
         int alphaBottomRight;
 
         switch (kind) {
-        case WIPE_FROM_BOTTOM:
+        case GRADATION_FROM_BOTTOM:
             left = screenLeft;
             top = screenTop + position;
             right = screenRight;
@@ -6593,7 +6659,7 @@ void filterGradationDraw(ScreenWipe *wipe) {
             alphaTopLeft = alphaTopRight = 0;
             alphaBottomLeft = alphaBottomRight = alpha;
             break;
-        case WIPE_FROM_TOP:
+        case GRADATION_FROM_TOP:
             left = screenLeft;
             top = screenTop;
             right = screenRight;
@@ -6601,7 +6667,7 @@ void filterGradationDraw(ScreenWipe *wipe) {
             alphaTopLeft = alphaTopRight = alpha;
             alphaBottomLeft = alphaBottomRight = 0;
             break;
-        case WIPE_FROM_RIGHT:
+        case GRADATION_FROM_RIGHT:
             left = screenLeft + position;
             top = screenTop;
             right = screenRight;
@@ -6609,7 +6675,7 @@ void filterGradationDraw(ScreenWipe *wipe) {
             alphaTopLeft = alphaBottomLeft = 0;
             alphaTopRight = alphaBottomRight = alpha;
             break;
-        case WIPE_FROM_LEFT:
+        case GRADATION_FROM_LEFT:
             left = screenLeft;
             top = screenTop;
             right = screenRight - position;
@@ -6622,20 +6688,20 @@ void filterGradationDraw(ScreenWipe *wipe) {
                 0;
             break;
         }
-        wipePacketBegin();
+        gradationPacketBegin();
         xglPacketAppendQuad(
-            GS_PRIM, WIPE_PRIM_GOURAUD_STRIP);
-        WIPE_VERTEX(alphaTopLeft, left, top);
-        WIPE_VERTEX(alphaTopRight, right, top);
-        WIPE_VERTEX(alphaBottomLeft, left, bottom);
-        WIPE_VERTEX(alphaBottomRight, right, bottom);
-        wipePacketSend();
+            GS_PRIM, GRADATION_PRIM_GOURAUD_STRIP);
+        GRADATION_VERTEX(alphaTopLeft, left, top);
+        GRADATION_VERTEX(alphaTopRight, right, top);
+        GRADATION_VERTEX(alphaBottomLeft, left, bottom);
+        GRADATION_VERTEX(alphaBottomRight, right, bottom);
+        gradationPacketSend();
         break;
     }
-    case WIPE_CORNER_BOTTOM_LEFT:
-    case WIPE_CORNER_TOP_LEFT:
-    case WIPE_CORNER_BOTTOM_RIGHT:
-    case WIPE_CORNER_TOP_RIGHT: {
+    case GRADATION_CORNER_BOTTOM_LEFT:
+    case GRADATION_CORNER_TOP_LEFT:
+    case GRADATION_CORNER_BOTTOM_RIGHT:
+    case GRADATION_CORNER_TOP_RIGHT: {
         int cornerX;
         int cornerY;
         int secondX;
@@ -6652,7 +6718,7 @@ void filterGradationDraw(ScreenWipe *wipe) {
         cornerAlpha = alpha;
         farAlpha = 0;
         switch (kind) {
-        case WIPE_CORNER_BOTTOM_LEFT:
+        case GRADATION_CORNER_BOTTOM_LEFT:
             cornerX = screenLeft;
             cornerY = screenBottom;
             secondX = screenLeft;
@@ -6660,7 +6726,7 @@ void filterGradationDraw(ScreenWipe *wipe) {
             thirdX = screenRight - sideWidth;
             thirdY = screenBottom;
             break;
-        case WIPE_CORNER_TOP_LEFT:
+        case GRADATION_CORNER_TOP_LEFT:
             cornerX = screenLeft;
             cornerY = screenTop;
             secondX = screenRight - sideWidth;
@@ -6668,7 +6734,7 @@ void filterGradationDraw(ScreenWipe *wipe) {
             thirdX = screenLeft;
             thirdY = screenBottom - sideHeight;
             break;
-        case WIPE_CORNER_BOTTOM_RIGHT:
+        case GRADATION_CORNER_BOTTOM_RIGHT:
             cornerX = screenRight;
             cornerY = screenBottom;
             secondX = screenLeft + sideWidth;
@@ -6676,7 +6742,7 @@ void filterGradationDraw(ScreenWipe *wipe) {
             thirdX = screenRight;
             thirdY = screenTop + sideHeight;
             break;
-        case WIPE_CORNER_TOP_RIGHT:
+        case GRADATION_CORNER_TOP_RIGHT:
             cornerX = screenRight;
             cornerY = screenTop;
             secondX = screenRight;
@@ -6688,16 +6754,16 @@ void filterGradationDraw(ScreenWipe *wipe) {
             cornerX = cornerY = secondX = secondY = thirdX = thirdY = cornerAlpha = 0;
             break;
         }
-        wipePacketBegin();
+        gradationPacketBegin();
         xglPacketAppendQuad(
-            GS_PRIM, WIPE_PRIM_GOURAUD_STRIP);
-        WIPE_VERTEX(cornerAlpha, cornerX, cornerY);
-        WIPE_VERTEX(farAlpha, secondX, secondY);
-        WIPE_VERTEX(farAlpha, thirdX, thirdY);
-        wipePacketSend();
+            GS_PRIM, GRADATION_PRIM_GOURAUD_STRIP);
+        GRADATION_VERTEX(cornerAlpha, cornerX, cornerY);
+        GRADATION_VERTEX(farAlpha, secondX, secondY);
+        GRADATION_VERTEX(farAlpha, thirdX, thirdY);
+        gradationPacketSend();
         break;
     }
-    case WIPE_ELLIPSE: {
+    case GRADATION_ELLIPSE: {
         int ellipseX;
         int ellipseY;
         int side;
@@ -6708,12 +6774,12 @@ void filterGradationDraw(ScreenWipe *wipe) {
         int screenWidth;
         int screenHeight;
 
-        wipePacketBegin();
+        gradationPacketBegin();
         xglPacketAppendQuad(
-            GS_PRIM, WIPE_PRIM_GOURAUD_STRIP);
-        sideStep = WIPE_SIDE_STEPS / 2;
+            GS_PRIM, GRADATION_PRIM_GOURAUD_STRIP);
+        sideStep = GRADATION_SIDE_STEPS / 2;
         side = 0;
-        for (step = 0; step < WIPE_ELLIPSE_STEPS; step++) {
+        for (step = 0; step < GRADATION_ELLIPSE_STEPS; step++) {
             screenWidth = screenRight - screenLeft;
             screenHeight = screenBottom - screenTop;
             angle = (float) step * 0.1570796f;
@@ -6721,7 +6787,7 @@ void filterGradationDraw(ScreenWipe *wipe) {
             cosine = xglCos(angle);
             ellipseX = (int) ((float) halfWidth * cosine) + position;
             ellipseY = (int) ((float) halfHeight * -sine) + centerY;
-            if (sideStep >= WIPE_SIDE_STEPS) {
+            if (sideStep >= GRADATION_SIDE_STEPS) {
                 sideStep = 0;
                 side++;
             }
@@ -6749,31 +6815,31 @@ void filterGradationDraw(ScreenWipe *wipe) {
                 break;
             }
             sideStep++;
-            WIPE_VERTEX(0, ellipseX, ellipseY);
-            WIPE_VERTEX(alpha, edgeX, edgeY);
+            GRADATION_VERTEX(0, ellipseX, ellipseY);
+            GRADATION_VERTEX(alpha, edgeX, edgeY);
         }
-        wipePacketSend();
+        gradationPacketSend();
         break;
     }
-    case WIPE_RECTANGLE:
+    case GRADATION_RECTANGLE:
         boxLeft = position - halfWidth;
         boxTop = centerY - halfHeight;
         boxRight = position + halfWidth;
         boxBottom = centerY + halfHeight;
-        wipePacketBegin();
+        gradationPacketBegin();
         xglPacketAppendQuad(
-            GS_PRIM, WIPE_PRIM_GOURAUD_STRIP);
-        WIPE_VERTEX(alpha, screenLeft, screenTop);
-        WIPE_VERTEX(0, boxLeft, boxTop);
-        WIPE_VERTEX(alpha, screenRight, screenTop);
-        WIPE_VERTEX(0, boxRight, boxTop);
-        WIPE_VERTEX(alpha, screenRight, screenBottom);
-        WIPE_VERTEX(0, boxRight, boxBottom);
-        WIPE_VERTEX(alpha, screenLeft, screenBottom);
-        WIPE_VERTEX(0, boxLeft, boxBottom);
-        WIPE_VERTEX(alpha, screenLeft, screenTop);
-        WIPE_VERTEX(0, boxLeft, boxTop);
-        wipePacketSend();
+            GS_PRIM, GRADATION_PRIM_GOURAUD_STRIP);
+        GRADATION_VERTEX(alpha, screenLeft, screenTop);
+        GRADATION_VERTEX(0, boxLeft, boxTop);
+        GRADATION_VERTEX(alpha, screenRight, screenTop);
+        GRADATION_VERTEX(0, boxRight, boxTop);
+        GRADATION_VERTEX(alpha, screenRight, screenBottom);
+        GRADATION_VERTEX(0, boxRight, boxBottom);
+        GRADATION_VERTEX(alpha, screenLeft, screenBottom);
+        GRADATION_VERTEX(0, boxLeft, boxBottom);
+        GRADATION_VERTEX(alpha, screenLeft, screenTop);
+        GRADATION_VERTEX(0, boxLeft, boxTop);
+        gradationPacketSend();
         break;
     }
 }
@@ -6804,7 +6870,7 @@ void filterPlaneDraw(FadeColor *color, int packet) {
     xglPacketAppendQuad(
         GS_ZBUF_1, GS_SET_ZBUF(gRenderStateBlock.depthBase, GS_PSMZ24, 1));
     xglPacketAppendQuad(
-        GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.displayBase, 8, 0, 0xFF000000));
+        GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.drawBase, 8, 0, 0xFF000000));
     xglPacketAppendQuad(
         GS_ALPHA_1, GS_SET_ALPHA(0, 1, 2, 1, alpha));
     xglPacketAppendQuad(
@@ -6923,8 +6989,8 @@ typedef struct DrawOffset {
     s32 y;
 } DrawOffset;
 
-#define DRAW_MODE_DEFAULT 0x30000
-#define DRAW_MODE_OFFSET 0x50000
+#define DRAW_TEST_ZALWAYS 0x30000
+#define DRAW_TEST_ZGEQUAL 0x50000
 
 #define SCREEN_HEIGHT 448
 #define HALF_WIDTH 256
@@ -6932,9 +6998,10 @@ typedef struct DrawOffset {
 #define BLUR_COPIES 4
 #define BLUR_STEP 3
 
+/* Sets the blend fields and the source and destination rectangles of the draw record. */
 static inline void drawEnvPush(s32 blendFix, s32 blendMode, s32 sourceX, s32 sourceY, s32 sourceW,
                                s32 sourceH, s32 destX, s32 destY, s32 destW, s32 destH) {
-    DrawEnvRecord *record = ((DrawEnvRecord * (*) (void) ) drawEnvGetRecord)();
+    DrawEnvRecord *record = drawEnvGetRecord();
 
     record->blendFix = blendFix;
     record->blendMode = blendMode;
@@ -6948,9 +7015,10 @@ static inline void drawEnvPush(s32 blendFix, s32 blendMode, s32 sourceX, s32 sou
     record->destinationRect[3] = destH;
 }
 
+/* Pushes a half-size destination window and then sends the area drawEnvSendWorkFrameArea. */
 static inline void drawEnvShrink(void) {
     drawEnvPush(128, 3, 0, 0, WAVE_CELL, SCREEN_HEIGHT, 0, 0, HALF_WIDTH, HALF_HEIGHT);
-    func_001D54C8();
+    drawEnvSendWorkFrameArea();
 }
 
 /* Screen filter 37, DOF2 in the game's filter name list.
@@ -6969,8 +7037,8 @@ void filterDof2Draw(ScreenEffectArgs *effect) {
     xglPacketSendFixedHeader();
     drawEnvSetLarge();
     if (wholeFrame) {
-        func_001D5CD0(gRenderStateBlock.displayBase, 0, 0, WAVE_CELL, SCREEN_HEIGHT);
-        drawRectOnPageDepth(gRenderStateBlock.displayBase, pageOffset, 0, 0, WAVE_CELL,
+        drawRectOnPageNoFba(gRenderStateBlock.drawBase, 0, 0, WAVE_CELL, SCREEN_HEIGHT);
+        drawRectOnPageDepth(gRenderStateBlock.drawBase, pageOffset, 0, 0, WAVE_CELL,
                       SCREEN_HEIGHT);
     }
     drawEnvShrink();
@@ -6981,20 +7049,20 @@ void filterDof2Draw(ScreenEffectArgs *effect) {
             offsetX = offsets[i].x * BLUR_STEP;
             offsetY = offsets[i].y * BLUR_STEP;
             drawEnvPush(blurAlpha, 0, 0, 0, HALF_WIDTH, HALF_HEIGHT, offsetX, offsetY, offsetX + WAVE_CELL, offsetY + SCREEN_HEIGHT);
-            func_001D57E0();
+            drawEnvSendFrameWorkInsetArea();
             drawEnvShrink();
         }
     }
     drawEnvSetCameraScissor();
     if (wholeFrame) {
-        gDrawArea.unk58 = DRAW_MODE_DEFAULT;
+        gDrawArea.test = DRAW_TEST_ZALWAYS;
     } else {
-        gDrawArea.unk58 = DRAW_MODE_OFFSET;
+        gDrawArea.test = DRAW_TEST_ZGEQUAL;
         gDrawArea.flags.pageOffset = pageOffset;
     }
     drawEnvPush(128, 3, 0, 0, WAVE_CELL, SCREEN_HEIGHT, 0, 0, WAVE_CELL, SCREEN_HEIGHT);
-    func_001D55E8();
-    gDrawArea.unk58 = DRAW_MODE_DEFAULT;
+    drawEnvSendWorkDisplayArea();
+    gDrawArea.test = DRAW_TEST_ZALWAYS;
 }
 
 typedef signed char s8;
@@ -7047,20 +7115,21 @@ typedef struct DissolveEffect {
 
 #define DISSOLVE_FLAG_FINISHED 2
 
-s32 func_0030DD10(void);
+s32 xglRandomNext(void);
 
+/* Sets the draw record for a page copy: work and frame pages with widths and formats, blend fields and rectangles. */
 static inline void drawEnvCopyPage(s32 workBase, s32 workWidth, s32 workFormat, s32 frameBase, s32 frameWidth,
                                    s32 frameFormat, s32 blendMode, s32 sourceLeft, s32 sourceTop,
                                    s32 sourceRight, s32 sourceBottom, s32 left, s32 top, s32 right,
                                    s32 bottom, s32 blendFix) {
-    DrawEnvRecord *record = ((DrawEnvRecord * (*) (void) ) drawEnvGetRecord)();
+    DrawEnvRecord *record = drawEnvGetRecord();
 
     record->workBase = workBase;
-    record->blockWidth = workWidth;
-    record->unk44 = workFormat;
+    record->textureBlockWidth = workWidth;
+    record->texturePsm = workFormat;
     record->frameBase = frameBase;
-    record->blockHeight = frameWidth;
-    record->unk48 = frameFormat;
+    record->frameBlockWidth = frameWidth;
+    record->framePsm = frameFormat;
     record->blendMode = blendMode;
     record->blendFix = blendFix;
     record->sourceRect[0] = sourceLeft;
@@ -7073,18 +7142,19 @@ static inline void drawEnvCopyPage(s32 workBase, s32 workWidth, s32 workFormat, 
     record->destinationRect[3] = bottom;
 }
 
+/* As drawEnvCopyPage, plus the colour (red, green, blue) and draw flag 48. */
 static inline void drawEnvCopyPageTinted(s32 workBase, s32 workWidth, s32 workFormat, s32 frameBase,
                                          s32 frameWidth, s32 frameFormat, s32 blendMode, s32 sourceLeft,
                                          s32 sourceTop, s32 sourceRight, s32 sourceBottom, s32 left, s32 top,
                                          s32 right, s32 bottom, s32 red, s32 green, s32 blue, s32 blendFix) {
-    DrawEnvRecord *record = ((DrawEnvRecord * (*) (void) ) drawEnvGetRecord)();
+    DrawEnvRecord *record = drawEnvGetRecord();
 
     record->workBase = workBase;
-    record->blockWidth = workWidth;
-    record->unk44 = workFormat;
+    record->textureBlockWidth = workWidth;
+    record->texturePsm = workFormat;
     record->frameBase = frameBase;
-    record->blockHeight = frameWidth;
-    record->unk48 = frameFormat;
+    record->frameBlockWidth = frameWidth;
+    record->framePsm = frameFormat;
     record->blendMode = blendMode;
     record->red = red;
     record->green = green;
@@ -7101,15 +7171,18 @@ static inline void drawEnvCopyPageTinted(s32 workBase, s32 workWidth, s32 workFo
     record->flags.all |= DRAW_ENV_FLAG(48);
 }
 
+/* Sets flag bit "bit" (DRAW_ENV_FLAG) of the draw record. */
 static inline void drawEnvSetFlag(s32 bit) {
-    ((DrawEnvRecord * (*) (void) ) drawEnvGetRecord)()->flags.all |= DRAW_ENV_FLAG(bit);
+    drawEnvGetRecord()->flags.all |= DRAW_ENV_FLAG(bit);
 }
 
+/* Starts a dissolve packet in the scratchpad with a GIF tag. */
 static inline void dissolvePacketBegin(void) {
     xglPacketBufferInit(0x70000000);
     xglPacketAppendEntry(0x8000, 0x10000000, GIF_AD, 0);
 }
 
+/* Closes the dissolve packet and sends it. */
 static inline void dissolvePacketSend(void) {
     xglPacketFinishTag();
     xglPacketSendDirect(0, 0);
@@ -7183,7 +7256,7 @@ void filterCutInDraw(DissolveEffect *effect) {
         *fadeFrames = DISSOLVE_FADE_FRAMES;
         *capturing = 1;
         effect->phase = DISSOLVE_CAPTURE;
-        drawEnvCopyPage(gRenderStateBlock.displayBase, 8, 0,
+        drawEnvCopyPage(gRenderStateBlock.drawBase, 8, 0,
                         gRenderStateBlock.unk10, 8, 2, 3, 0, 0, WAVE_CELL,
                         SCREEN_HEIGHT, 0, 0, WAVE_CELL, HALF_HEIGHT, 0x80);
         drawEnvSetFlag(32);
@@ -7207,7 +7280,7 @@ void filterCutInDraw(DissolveEffect *effect) {
     if (xglFilterShouldSkip()) {
         return;
     }
-    func_001D5E60(gRenderStateBlock.displayBase, 0, 0, WAVE_CELL, SCREEN_HEIGHT);
+    drawRectOnPageFba(gRenderStateBlock.drawBase, 0, 0, WAVE_CELL, SCREEN_HEIGHT);
     if (*capturing) {
         edge = (s32) *previousRowPos * DISSOLVE_ROW_STEP + 16;
     } else {
@@ -7230,7 +7303,7 @@ void filterCutInDraw(DissolveEffect *effect) {
             GS_SET_TEX0(gRenderStateBlock.unk10 * 32, 8, 2, 9, 9, 0, 0, 0, 0, 0, 0, 0));
         xglPacketAppendQuad(0x14, 0x60);
         xglPacketAppendQuad(
-            0x4C, GS_SET_FRAME(gRenderStateBlock.displayBase, 8, 0, 0xFFFFFF));
+            0x4C, GS_SET_FRAME(gRenderStateBlock.drawBase, 8, 0, 0xFFFFFF));
         xglPacketAppendQuad(
             0x42, GS_SET_ALPHA(0, 2, 0, 2, 0x80));
         xglPacketAppendQuad(0, 0x14C);
@@ -7264,7 +7337,7 @@ void filterCutInDraw(DissolveEffect *effect) {
     }
     shade = 128 - (DISSOLVE_FADE_FRAMES - *fadeFrames) * 10;
     drawEnvCopyPageTinted(gRenderStateBlock.unk10, 8, 2,
-                          gRenderStateBlock.displayBase, 8, 0, 4, 0, 0, WAVE_CELL,
+                          gRenderStateBlock.drawBase, 8, 0, 4, 0, 0, WAVE_CELL,
                           HALF_HEIGHT, 0, 0, WAVE_CELL, SCREEN_HEIGHT, shade, shade, shade, 0);
     drawEnvSetFlag(40);
     drawEnvSetFlag(41);
@@ -7276,11 +7349,11 @@ void filterCutInDraw(DissolveEffect *effect) {
             s32 step;
 
             gXglDissolveCells[(s32) *rowPos * DISSOLVE_COLUMNS + j].alpha = 127;
-            gXglDissolveCells[(s32) *rowPos * DISSOLVE_COLUMNS + j].speed = func_0030DD10() % 56 + 32;
+            gXglDissolveCells[(s32) *rowPos * DISSOLVE_COLUMNS + j].speed = xglRandomNext() % 56 + 32;
             for (step = 1; step < rowCount; step++) {
                 gXglDissolveCells[((s32) *previousRowPos + step) * DISSOLVE_COLUMNS + j].alpha = 95;
                 gXglDissolveCells[((s32) *previousRowPos + step) * DISSOLVE_COLUMNS + j].speed =
-                    func_0030DD10() % 56 + 32;
+                    xglRandomNext() % 56 + 32;
             }
         }
     }
@@ -7372,8 +7445,8 @@ void filterTest2Draw(void) {
 
 extern PadRecord PadData[];
 
-void func_001E8108(s32 enableFlag);
-void scratchpadSendCmd0A(s32 sendParams);
+void slotPauseCrossFade(s32 enableFlag);
+void filterCrossFadeStart(s32 sendParams);
 
 /* The packet words are copied to the scratchpad. The empty do/while is a scheduling barrier between the copies and
    the sends: without it the emitted order changes (kept: it decides the emitted order). */
@@ -7381,7 +7454,7 @@ void scratchpadSendCmd0A(s32 sendParams);
 
 /* Screen filter 44, TEST3 in the game's filter name list.
  * Copies the 14 words of sendParams to the scratchpad, then sends the stored command 0x0A pairs by pad button:
-   held 0x10 calls func_001E8108; pressed 4 sends the pair (30, 2), pressed 1 the pair (30, 3). */
+   held 0x10 calls slotPauseCrossFade (pause the cross fade); pressed 4 starts a CROSS FADE with (30, 2), pressed 1 with (30, 3). */
 void filterTest3Draw(u32 *sendParams) {
     u32 packetWord1;
     u32 packetWord2;
@@ -7430,27 +7503,27 @@ void filterTest3Draw(u32 *sendParams) {
     SCRATCHPAD_WORD(13) = packetWord14;
 
     held = PadData[0].held;
-    func_001E8108(held & 0x10);
+    slotPauseCrossFade(held & 0x10);
     pressed = PadData[0].pressed;
     if (pressed & 4) {
         s32 firstCommand[2] = { 30, 2 };
 
-        scratchpadSendCmd0A((s32) firstCommand);
+        filterCrossFadeStart((s32) firstCommand);
     }
     pressed = PadData[0].pressed;
     if (pressed & 1) {
         s32 secondCommand[2] = { 30, 3 };
 
-        scratchpadSendCmd0A((s32) secondCommand);
+        filterCrossFadeStart((s32) secondCommand);
     }
 }
 
-void scratchpadClearSendCmd29(void);
-s32 slotStateInactive(void);
+void filterCutInStart(void);
+s32 filterCutInIdle(void);
 
 /* Screen filter 45, TEST4 in the game's filter name list.
- * Copies the 9 words of sendParams to the scratchpad; pressed 0x80 clears the cmd29 state and held 0x10 makes the
-   slot inactive. */
+ * Copies the 9 words of sendParams to the scratchpad; pressed 0x80 starts CUT IN (filterCutInStart) and held 0x10 tests
+   whether CUT IN is outside its capture state (filterCutInIdle). */
 void filterTest4Draw(u32 *sendParams) {
     u32 packetWord1;
     u32 packetWord2;
@@ -7482,17 +7555,17 @@ void filterTest4Draw(u32 *sendParams) {
     SCRATCHPAD_WORD(8) = packetWord9;
 
     if (PadData[0].pressed & 0x80) {
-        scratchpadClearSendCmd29();
+        filterCutInStart();
     }
 
     if (PadData[0].held & 0x10) {
-        slotStateInactive();
+        filterCutInIdle();
     }
 }
 
 /* Screen filter 46, TEST5 in the game's filter name list.
  * Sets the draw environment to a 256x224 window at the origin with a 256x224 clip and a 512x448 draw size, then
-   calls func_001D56D8. */
+   calls drawEnvSendHalfDisplayArea. */
 void filterTest5Draw(void) {
     DrawEnvRecord *drawArea;
 
@@ -7506,7 +7579,7 @@ void filterTest5Draw(void) {
     drawArea->destinationRect[1] = 0xE0;
     drawArea->destinationRect[2] = 0x200;
     drawArea->destinationRect[3] = 0x1C0;
-    func_001D56D8();
+    drawEnvSendHalfDisplayArea();
 }
 
 /* Screen filter 47, TEST6 in the game's filter name list.
@@ -7523,7 +7596,7 @@ void filterTest6Draw(void) {
     xglPacketAppendQuad(GS_TEX1_1, GS_SET_TEX1(0, 0, 1, 1, 0, 0, 0));
     xglPacketAppendQuad(GS_ALPHA_1, GS_SET_ALPHA(0, 2, 2, 2, 0x80));
     xglPacketAppendQuad(GS_RGBAQ, GS_SET_RGBAQ(0x80, 0x80, 0x80, 0, 0x3F800000));
-    xglPacketAppendQuad(GS_TEX0_1, GS_SET_TEX0(gRenderStateBlock.displayBase << 5, 8, 0, 9, 9, 0, 0, 0, 0, 0, 0, 0));
+    xglPacketAppendQuad(GS_TEX0_1, GS_SET_TEX0(gRenderStateBlock.drawBase << 5, 8, 0, 9, 9, 0, 0, 0, 0, 0, 0, 0));
     xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.unk10, 4, 0, 0xFF000000));
     xglPacketAppendQuad(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 1, 0, 1, 0, 0));
     xglPacketAppendQuad(GS_UV, 0);
@@ -7531,7 +7604,7 @@ void filterTest6Draw(void) {
     xglPacketAppendQuad(GS_UV, GS_SET_UV(0x2000, 0x1C00));
     xglPacketAppendQuad(GS_XYZF2, GS_SET_XYZ(0x7FF8, 0x81F7, 0));
     xglPacketAppendQuad(GS_TEX0_1, GS_SET_TEX0(gRenderStateBlock.unk10 << 5, 4, 0, 8, 8, 0, 0, 0, 0, 0, 0, 0));
-    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.displayBase, 8, 0, 0xFF000000));
+    xglPacketAppendQuad(GS_FRAME_1, GS_SET_FRAME(gRenderStateBlock.drawBase, 8, 0, 0xFF000000));
     xglPacketAppendQuad(GS_PRIM, GS_SET_PRIM(6, 0, 1, 0, 1, 0, 1, 0, 0));
     xglPacketAppendQuad(GS_UV, GS_SET_UV(0x1000, 0x1000));
     xglPacketAppendQuad(GS_XYZF2, GS_SET_XYZ(0x7FF8, 0x7FF7, 0));
@@ -7550,59 +7623,59 @@ void *memset(void *destination, int value, unsigned int blockCount);
 void slotSetFixedValue(s32 fixedValue);
 void slotSendFrame(s32 packet);
 
-static SlotControlBlock D_0061BEE0[1];
-static SlotControlBlock D_0061B018[32];
-static SlotControlBlock *D_0061BF38[32];
-static SlotControlBlock *D_0061BFB8[8];
-static SlotControlBlock D_0061BA98[8];
+static SlotControlBlock gFixedRecordSlot[1];
+static SlotControlBlock gSlotDirectory[32];
+static SlotControlBlock *gSlotActiveList[32];
+static SlotControlBlock *gSlotPoolActiveList[8];
+static SlotControlBlock gSlotPoolDirectory[8];
 
 /* Clears the slot tables and the draw-area record, then installs the two callbacks of gRenderStateBlock. */
-void func_001E7268(void) {
-    D_00550FFC = 0;
-    memset(D_0061B018, 0, SLOT_SIZE * 32);
-    memset(D_0061BF38, 0, sizeof(SlotControlBlock *) * 32);
-    memset(D_0061BA98, 0, SLOT_SIZE * 8);
-    memset(D_0061BFB8, 0, sizeof(SlotControlBlock *) * 8);
+void slotSystemInit(void) {
+    gXglPacketBudgetMargin = 0;
+    memset(gSlotDirectory, 0, SLOT_SIZE * 32);
+    memset(gSlotActiveList, 0, sizeof(SlotControlBlock *) * 32);
+    memset(gSlotPoolDirectory, 0, SLOT_SIZE * 8);
+    memset(gSlotPoolActiveList, 0, sizeof(SlotControlBlock *) * 8);
     memset(gFixedSlots, 0, SLOT_SIZE * 5);
-    memset(D_0061BEE0, 0, SLOT_SIZE);
+    memset(gFixedRecordSlot, 0, SLOT_SIZE);
     memset(&gDrawArea, 0, sizeof(gDrawArea));
-    gDrawArea.unk58 = 0x30000;
-    gDrawArea.unk60 = 0;
-    gDrawArea.unk50 = ((unsigned long long) 0x9880 << 17) | gRenderStateBlock.depthBase;
-    gRenderStateBlock.sendFrame = slotSendFrame;
-    gRenderStateBlock.setFixedValue = slotSetFixedValue;
+    gDrawArea.test = 0x30000;
+    gDrawArea.clamp = 0;
+    gDrawArea.zbuf = ((unsigned long long) 0x9880 << 17) | gRenderStateBlock.depthBase;
+    gRenderStateBlock.finalPacketCallbacks[7] = slotSendFrame;
+    gRenderStateBlock.finalPacketCallbacks[18] = slotSetFixedValue;
 }
 
 typedef void (*SlotHandler)(SlotControlBlock *slotControl, s32 fixedValue);
 
 extern SlotHandler gSlotHandlers[];
 
-void func_001E7358(SlotControlBlock *slotControl, s32 fixedValue);
+void slotInvokeHandler(SlotControlBlock *slotControl, s32 fixedValue);
 
-/* Runs the handler of one slot record (hookIndex 1..48 in gSlotHandlers) and updates its control flags. */
-void func_001E7358(SlotControlBlock *slotControl, s32 fixedValue) {
+/* Runs the handler of one slot record (filterNumber 1..48 in gSlotHandlers) and updates its control flags. */
+void slotInvokeHandler(SlotControlBlock *slotControl, s32 fixedValue) {
     u32 controlFlags;
 
     if (slotControl == 0) {
         return;
     }
-    if (slotControl->hookIndex == 0) {
+    if (slotControl->filterNumber == 0) {
         return;
     }
-    if (slotControl->hookIndex >= 49) {
+    if (slotControl->filterNumber >= 49) {
         return;
     }
-    if (gSlotHandlers[slotControl->hookIndex] == 0) {
+    if (gSlotHandlers[slotControl->filterNumber] == 0) {
         return;
     }
     drawEnvSetCameraScissor();
-    gSlotHandlers[slotControl->hookIndex](slotControl, fixedValue);
+    gSlotHandlers[slotControl->filterNumber](slotControl, fixedValue);
     if (slotControl->unk01 == 0) {
         slotControl->unk01++;
     }
     controlFlags = slotControl->controlFlags & ~1;
     slotControl->controlFlags = controlFlags;
-    if ((STUDIO_BLOCK_HEAD.studioFlags & 1) != 0 && STUDIO_BLOCK_HEAD.unmodeled_18 != 0 && slotControl->hookIndex != 27) {
+    if ((STUDIO_BLOCK_HEAD.studioFlags & 1) != 0 && STUDIO_BLOCK_HEAD.unmodeled_18 != 0 && slotControl->filterNumber != 27) {
         slotControl->controlFlags = controlFlags | 1;
     }
     slotControl->controlFlags &= ~8;
@@ -7613,7 +7686,7 @@ void func_001E7358(SlotControlBlock *slotControl, s32 fixedValue) {
 /* Word 5 of the scratchpad parameter block: the sendMode of the send. */
 #define SCRATCHPAD_MODE SCRATCHPAD_PARAMS[5]
 
-/* Release hook called for a record before the record is cleared; gSlotReleaseHooks[hookIndex]. */
+/* Release hook called for a record before the record is cleared; gSlotReleaseHooks[filterNumber]. */
 typedef void (*SlotHook)(void);
 
 extern SlotHook gSlotReleaseHooks[];
@@ -7621,11 +7694,12 @@ void slotSendCommand(s32 command, s32 sendParams);
 void slotCallReleaseHookAndClear(SlotControlBlock *slotControl);
 void slotRelease(s32 slotIndex);
 
+/* Calls the release hook of a slot control block (gSlotReleaseHooks[filterNumber]) when set, then clears the block. */
 void slotCallReleaseHookAndClear(SlotControlBlock *slotControl) {
     SlotHook releaseHook;
 
     if (slotControl != 0) {
-        releaseHook = gSlotReleaseHooks[slotControl->hookIndex];
+        releaseHook = gSlotReleaseHooks[slotControl->filterNumber];
         if (releaseHook != 0) {
             releaseHook();
         }
@@ -7633,10 +7707,11 @@ void slotCallReleaseHookAndClear(SlotControlBlock *slotControl) {
     }
 }
 
+/* Stores fixedValue in fixed slot 4 (slotInvokeHandler) and releases that slot when its flag bit 1 is set. */
 void slotSetFixedValue(s32 fixedValue) {
     u32 controlFlags;
 
-    func_001E7358(&gFixedSlots[4], fixedValue);
+    slotInvokeHandler(&gFixedSlots[4], fixedValue);
     controlFlags = gFixedSlots[4].controlFlags;
     if ((controlFlags >> 1) & 1) {
         slotRelease(4);
@@ -7646,70 +7721,70 @@ void slotSetFixedValue(s32 fixedValue) {
 void slotReleaseChecked(s32 slotIndex, s32 forceRelease);
 void slotReleaseKind8Checked(s32 slotIndex);
 
-s32 stateIsReady(void);
-extern unsigned long long D_00407FC0[];
-extern unsigned long long D_00408020[];
+s32 shatterTransitionDone(void);
+extern unsigned long long gSlotScissorPacket[];
+extern unsigned long long gStudioCameraWindowPacket[];
 
 /* Builds the active studio camera window packet and sends the slot records of the frame through VIF1. */
 void slotSendFrame(s32 packet) {
     u8 *packetWords;
     const XglCamera *camera;
     unsigned long long packed;
-    s32 x0;
-    s32 y0;
-    s32 x1;
-    s32 y1;
+    s32 windowLeft;
+    s32 windowTop;
+    s32 windowRight;
+    s32 windowBottom;
     s32 i;
     s32 j;
     s32 busy;
     s32 notReady;
     SlotControlBlock *slotRecord;
 
-    packetWords = D_00407FC0;
+    packetWords = gSlotScissorPacket;
     camera = xglStudioSelectGetActiveCamera(0);
-    x0 = camera->screen.window.component[0];
-    y0 = camera->screen.window.component[1];
-    x1 = camera->screen.window.component[2];
-    y1 = camera->screen.window.component[3];
+    windowLeft = camera->screen.window.component[0];
+    windowTop = camera->screen.window.component[1];
+    windowRight = camera->screen.window.component[2];
+    windowBottom = camera->screen.window.component[3];
     packed =
-        ((unsigned long long) (long long) (x0) | ((unsigned long long) (long long) (x1 - 1) << 16) |
-         ((unsigned long long) (long long) (y0) << 32) | ((unsigned long long) (long long) (y1 - 1) << 48));
+        ((unsigned long long) (long long) (windowLeft) | ((unsigned long long) (long long) (windowRight - 1) << 16) |
+         ((unsigned long long) (long long) (windowTop) << 32) | ((unsigned long long) (long long) (windowBottom - 1) << 48));
     {
-        unsigned long long *pkt = (unsigned long long *) D_00407FC0;
+        unsigned long long *pkt = (unsigned long long *) gSlotScissorPacket;
         pkt[10] = packed;
         sceVif1PkCnt(packet, 0);
         sceVif1PkAddDataN(packet, pkt, 24);
     }
 
     for (i = 0; i < 32; i++) {
-        if (D_0061BF38[i] == 0) {
+        if (gSlotActiveList[i] == 0) {
             break;
         }
-        if (D_0061BF38[i]->hookIndex == 27 || (D_0061BF38[i]->controlFlags & 1)) {
-            func_001E7358(D_0061BF38[i], packet);
+        if (gSlotActiveList[i]->filterNumber == 27 || (gSlotActiveList[i]->controlFlags & 1)) {
+            slotInvokeHandler(gSlotActiveList[i], packet);
         }
     }
     for (i = 0; i < 8; i++) {
-        if (D_0061BFB8[i] == 0) {
+        if (gSlotPoolActiveList[i] == 0) {
             break;
         }
-        func_001E7358(D_0061BFB8[i], packet);
+        slotInvokeHandler(gSlotPoolActiveList[i], packet);
     }
     for (i = 0; i < 5; i++) {
         if (i != 4) {
-            func_001E7358(&gFixedSlots[i], packet);
+            slotInvokeHandler(&gFixedSlots[i], packet);
         }
     }
-    func_001E7358(&D_0061BEE0[0], packet);
+    slotInvokeHandler(&gFixedRecordSlot[0], packet);
 
     for (i = 0; i < 32; i++) {
-        if ((D_0061B018[i].controlFlags >> 1) & 1) {
-            slotReleaseChecked(D_0061B018[i].slotId, 0);
+        if ((gSlotDirectory[i].controlFlags >> 1) & 1) {
+            slotReleaseChecked(gSlotDirectory[i].slotId, 0);
         }
     }
     for (i = 0; i < 8; i++) {
-        if ((D_0061BA98[i].controlFlags >> 1) & 1) {
-            slotReleaseKind8Checked(D_0061BA98[i].slotId);
+        if ((gSlotPoolDirectory[i].controlFlags >> 1) & 1) {
+            slotReleaseKind8Checked(gSlotPoolDirectory[i].slotId);
         }
     }
     for (i = 0; i < 5; i++) {
@@ -7717,19 +7792,19 @@ void slotSendFrame(s32 packet) {
             slotRelease(i);
         }
     }
-    if ((D_0061BEE0[0].controlFlags >> 1) & 1) {
-        slotReleaseChecked(D_0061BEE0[0].slotId, 0);
+    if ((gFixedRecordSlot[0].controlFlags >> 1) & 1) {
+        slotReleaseChecked(gFixedRecordSlot[0].slotId, 0);
     }
 
-    if (xglRenderMovieIsActive() != 0) {
+    if (xglRenderScaledModeIsOn() != 0) {
         busy = 0;
         for (j = 0; j < 5; j++) {
-            if (gFixedSlots[j].hookIndex != 0) {
+            if (gFixedSlots[j].filterNumber != 0) {
                 busy = 1;
                 break;
             }
         }
-        busy |= stateIsReady() == 0;
+        busy |= shatterTransitionDone() == 0;
         if (!busy) {
             xglPacketSendFixedHeader();
             drawEnvSetHalfDraw();
@@ -7738,19 +7813,19 @@ void slotSendFrame(s32 packet) {
     }
 
     {
-        unsigned long long *pkt = (unsigned long long *) D_00408020;
+        unsigned long long *pkt = (unsigned long long *) gStudioCameraWindowPacket;
         pkt[8] = ((unsigned long long) 0xFF << 56) | ((unsigned long long) 0x8 << 16) |
-                 movieFramebufferBasePage[0];
+                 gRenderDisplayBufferBase[0];
         pkt[10] = ((unsigned long long) 0x1BF << 48) | ((unsigned long long) 0x1FF << 16);
         sceVif1PkCnt(packet, 0);
         sceVif1PkAddDataN(packet, pkt, 24);
     }
 }
 
-SlotControlBlock *func_001E7890(s32 slotIndex, s32 entryCount, u8 *slotTable);
+SlotControlBlock *slotFindById(s32 slotIndex, s32 entryCount, u8 *slotTable);
 
 /* Returns the record in a table of 0x54-byte blocks whose slotId equals slotIndex, or 0. */
-SlotControlBlock *func_001E7890(s32 slotIndex, s32 entryCount, u8 *slotTable) {
+SlotControlBlock *slotFindById(s32 slotIndex, s32 entryCount, u8 *slotTable) {
     SlotControlBlock *tableEntry;
     s32 i;
 
@@ -7799,9 +7874,10 @@ SlotControlBlock *slotClaimRecord(s32 slotKind, s32 blockCount, SlotControlBlock
     return 0;
 }
 
-void func_001E7990(s32 slotKind, SlotControlBlock *slotControl, SlotControlBlock **slotTable);
+void slotTableDelete(s32 slotKind, SlotControlBlock *slotControl, SlotControlBlock **slotTable);
 
-void func_001E7990(s32 slotKind, SlotControlBlock *slotControl, SlotControlBlock **slotTable) {
+/* Removes slotControl from the pointer table slotTable (up to slotKind entries), compacting the rest and zero-terminating it. */
+void slotTableDelete(s32 slotKind, SlotControlBlock *slotControl, SlotControlBlock **slotTable) {
     SlotControlBlock **tableEntry;
     s32 readIndex;
     s32 skipIndex;
@@ -7833,12 +7909,13 @@ done:
     slotTable[writeIndex] = 0;
 }
 
+/* First slot id in 1..31 that no entry of the table at gSlotDirectory uses; 0 when every id is used. */
 s32 slotFindFreeId(void) {
     SlotControlBlock *slotTable;
     s32 slotId;
     s32 entryIndex;
 
-    slotTable = D_0061B018;
+    slotTable = gSlotDirectory;
     for (slotId = 1; slotId < 32; slotId++) {
         for (entryIndex = 0; entryIndex < 32; entryIndex++) {
             if (slotTable[entryIndex].slotId == slotId) {
@@ -7858,7 +7935,7 @@ typedef struct SlotSendBlock {
 /* The 0x54-byte slot block viewed as a send record: sendBlock at +0x04 is kept apart from SlotControlBlock.issuedCount
    because the field types decide the emitted order. */
 typedef struct SlotSendRecord {
-    u8 hookIndex; /* +0x00: index of the release hook in gSlotReleaseHooks */
+    u8 filterNumber; /* +0x00: filter number, the index into gSlotHandlers and gSlotReleaseHooks */
     u8 unk01;
     u8 allocIndex;           /* +0x02 */
     u8 slotId;               /* +0x03: 0 when the record is free */
@@ -7878,7 +7955,7 @@ extern SlotGlobalFlags gSlotDelayEnabled;
 
 /* Bitfield view of a slot record (controlFlags at +0x50); the same layout as SlotSendRecord up to +0x40. */
 typedef struct SlotControlBits {
-    u8 hookIndex;
+    u8 filterNumber;
     u8 unk01;
     u8 allocIndex;
     u8 slotId;
@@ -7895,9 +7972,9 @@ typedef struct SlotControlBits {
 
 s32 slotSetupRecord(s32 id, s32 subId, SlotSendBlock *sendParams, s32 sendMode);
 
-/* Stores a send for subId in the D_0061B018 record of id (claiming one when absent); returns the slot id. */
+/* Stores a send for subId in the gSlotDirectory record of id (claiming one when absent); returns the slot id. */
 s32 slotSetupRecord(s32 id, s32 subId, SlotSendBlock *sendParams, s32 sendMode) {
-    SlotControlBits *slotControl = (SlotControlBits *) func_001E7890(id, 32, (u8 *) D_0061B018);
+    SlotControlBits *slotControl = (SlotControlBits *) slotFindById(id, 32, (u8 *) gSlotDirectory);
 
     if (subId == 0) {
         return 0;
@@ -7906,7 +7983,7 @@ s32 slotSetupRecord(s32 id, s32 subId, SlotSendBlock *sendParams, s32 sendMode) 
         if (id == 0) {
             id = slotFindFreeId();
         }
-        slotControl = (SlotControlBits *) slotClaimRecord(id, 32, D_0061B018, D_0061BF38);
+        slotControl = (SlotControlBits *) slotClaimRecord(id, 32, gSlotDirectory, gSlotActiveList);
         if (slotControl == 0) {
             return 0;
         }
@@ -7914,7 +7991,7 @@ s32 slotSetupRecord(s32 id, s32 subId, SlotSendBlock *sendParams, s32 sendMode) 
     if (sendParams == 0) {
         slotReleaseChecked(id, 0);
     }
-    slotControl->hookIndex = subId;
+    slotControl->filterNumber = subId;
     slotControl->sendMode = sendMode;
     slotControl->active = 1;
     slotControl->delayed = gSlotDelayEnabled.enabled;
@@ -7925,19 +8002,21 @@ s32 slotSetupRecord(s32 id, s32 subId, SlotSendBlock *sendParams, s32 sendMode) 
     return id;
 }
 
+/* Sets up a slot record in mode 0 (slotSetupRecord). */
 s32 slotSetupMode0(s32 slotIndex, s32 setupValue, s32 valueCount) {
     return slotSetupRecord(slotIndex, setupValue, valueCount, 0);
 }
 
+/* Sets up a slot record in mode 1 (slotSetupRecord). */
 void slotSetupMode1(s32 slotIndex, s32 setupValue, s32 valueCount) {
     slotSetupRecord(slotIndex, setupValue, valueCount, 1);
 }
 
-s32 func_001E7C50(s32 id, s32 hook, SlotSendBlock *sendParams, s32 sendMode);
+s32 slotRecordClaimUpdate(s32 id, s32 hook, SlotSendBlock *sendParams, s32 sendMode);
 
 /* Finds the record of slotRecord id (or claims a free one when id is 0 or new), stores hook, sendParams and sendMode,
    then runs its update. Returns the slotRecord id, or 0 when no record is free. */
-s32 func_001E7C50(s32 id, s32 hook, SlotSendBlock *sendParams, s32 sendMode) {
+s32 slotRecordClaimUpdate(s32 id, s32 hook, SlotSendBlock *sendParams, s32 sendMode) {
     SlotControlBits *record;
     SlotControlBits *freeRecord;
     s32 recordIndex;
@@ -7953,7 +8032,7 @@ s32 func_001E7C50(s32 id, s32 hook, SlotSendBlock *sendParams, s32 sendMode) {
             id = slotFindFreeId();
         }
         for (i = 0; i < 32; i++) {
-            record = (SlotControlBits *) &D_0061B018[i];
+            record = (SlotControlBits *) &gSlotDirectory[i];
             if (record->slotId == id) {
                 recordIndex = i;
                 break;
@@ -7969,7 +8048,7 @@ s32 func_001E7C50(s32 id, s32 hook, SlotSendBlock *sendParams, s32 sendMode) {
         if (record == 0) {
             return 0;
         }
-        record->hookIndex = hook;
+        record->filterNumber = hook;
         record->allocIndex = recordIndex;
         record->slotId = id;
         record->bit2 = sendMode;
@@ -7979,42 +8058,45 @@ s32 func_001E7C50(s32 id, s32 hook, SlotSendBlock *sendParams, s32 sendMode) {
         } else {
             memset(&record->sendBlock, 0, sizeof(SlotSendBlock));
         }
-        func_001E7358((SlotControlBlock *) record, packet);
+        slotInvokeHandler((SlotControlBlock *) record, packet);
     }
     return id;
 }
 
+/* Updates a slot record in mode 0 (slotRecordClaimUpdate). */
 void slotUpdateMode0(s32 slotIndex, s32 updateValue, s32 valueCount) {
-    func_001E7C50(slotIndex, updateValue, valueCount, 0);
+    slotRecordClaimUpdate(slotIndex, updateValue, valueCount, 0);
 }
 
+/* Updates a slot record in mode 1 (slotRecordClaimUpdate). */
 void slotUpdateMode1(s32 slotIndex, s32 updateValue, s32 valueCount) {
-    func_001E7C50(slotIndex, updateValue, valueCount, 1);
+    slotRecordClaimUpdate(slotIndex, updateValue, valueCount, 1);
 }
 
+/* Releases the record of slot slotIndex in gSlotDirectory when forced or when its flags are not the ready state 0x20 (slotTableDelete and the release hook). */
 void slotReleaseChecked(s32 slotIndex, s32 forceRelease)
 {
     SlotControlBlock **slotControlPtr;
     SlotControlBlock *slotControl;
 
     slotControlPtr = &slotControl;
-    slotControl = func_001E7890(slotIndex, 0x20, D_0061B018);
+    slotControl = slotFindById(slotIndex, 0x20, gSlotDirectory);
     if (*slotControlPtr != 0 && (forceRelease != 0 || ((*slotControlPtr)->controlFlags & 0x22) != 0x20)) {
-        func_001E7990(0x20, *slotControlPtr, D_0061BF38);
+        slotTableDelete(0x20, *slotControlPtr, gSlotActiveList);
         slotCallReleaseHookAndClear(slotControl);
     }
 }
 
-void func_001E8550(void);
+void slotReleasePoolHooks(void);
 
-/* Releases the D_0061BF38 records unless one is pinned (flag 5 set, flag 1 clear), clears both pools, then runs func_001E8550. */
+/* Releases the gSlotActiveList records unless one is pinned (flag 5 set, flag 1 clear), clears both pools, then runs slotReleasePoolHooks. */
 void slotReleaseAllPools(void) {
     s32 i;
     SlotControlBlock *slotControl;
     u32 controlFlags;
 
     for (i = 0; i < 32; i++) {
-        slotControl = D_0061BF38[i];
+        slotControl = gSlotActiveList[i];
         if (slotControl != 0) {
             controlFlags = slotControl->controlFlags;
             if (((controlFlags >> 1) & 1) == 0 && ((controlFlags >> 5) & 1) != 0) {
@@ -8023,30 +8105,30 @@ void slotReleaseAllPools(void) {
             slotCallReleaseHookAndClear(slotControl);
         }
     }
-    memset(D_0061B018, 0, SLOT_SIZE * 32);
-    memset(D_0061BF38, 0, sizeof(SlotControlBlock *) * 32);
-    func_001E8550();
+    memset(gSlotDirectory, 0, SLOT_SIZE * 32);
+    memset(gSlotActiveList, 0, sizeof(SlotControlBlock *) * 32);
+    slotReleasePoolHooks();
 }
 
 void slotSendPoolRecord(s32 id, s32 subId, SlotSendBlock *sendParams, s32 sendMode);
 
-/* Stores a send for subId in the D_0061BA98 pool record of id (claiming one when absent). */
+/* Stores a send for subId in the gSlotPoolDirectory pool record of id (claiming one when absent). */
 void slotSendPoolRecord(s32 id, s32 subId, SlotSendBlock *sendParams, s32 sendMode) {
     SlotSendRecord *slotControl;
     u32 controlFlags;
 
-    slotControl = (SlotSendRecord *) func_001E7890(id, 8, (u8 *) D_0061BA98);
+    slotControl = (SlotSendRecord *) slotFindById(id, 8, (u8 *) gSlotPoolDirectory);
     if (subId == 0) {
         return;
     }
     if (slotControl == 0) {
-        slotControl = (SlotSendRecord *) slotClaimRecord(id, 32, D_0061BA98, D_0061BFB8);
+        slotControl = (SlotSendRecord *) slotClaimRecord(id, 32, gSlotPoolDirectory, gSlotPoolActiveList);
         if (slotControl == 0) {
             return;
         }
     }
     controlFlags = slotControl->controlFlags;
-    slotControl->hookIndex = subId;
+    slotControl->filterNumber = subId;
     controlFlags &= ~2;
     controlFlags |= (sendMode & 1) << 1;
     controlFlags |= 1;
@@ -8058,34 +8140,39 @@ void slotSendPoolRecord(s32 id, s32 subId, SlotSendBlock *sendParams, s32 sendMo
     }
 }
 
-void scratchpadSendMode0(s32 id, s32 subId, s32 sendParams) {
+/* Stores a pool record that keeps running (send mode 0, slotSendPoolRecord). */
+void slotPoolSendKeep(s32 id, s32 subId, s32 sendParams) {
     slotSendPoolRecord(id, subId, sendParams, 0);
 }
 
-void scratchpadSendMode1(s32 id, s32 subId, s32 sendParams) {
+/* Stores a pool record that is released at the end of the frame (send mode 1, slotSendPoolRecord). */
+void slotPoolSendOnce(s32 id, s32 subId, s32 sendParams) {
     slotSendPoolRecord(id, subId, sendParams, 1);
 }
 
-s32 slotRecord1CountDiff(void);
+s32 slotTransitionFramesLeft(void);
 
-/* Sets or clears bit 4 of the controlFlags of gFixedSlots[1] when that slot runs hook 10 with pending counts. */
-void func_001E8108(s32 enableFlag) {
+/* Pauses (enableFlag > 0) or resumes bit 4 of the controlFlags of gFixedSlots[1] while that slot runs filter 10 (CROSS FADE) with frames left. */
+void slotPauseCrossFade(s32 enableFlag) {
     u32 bit;
 
-    if (gFixedSlots[1].hookIndex == 10 && slotRecord1CountDiff()) {
+    if (gFixedSlots[1].filterNumber == 10 && slotTransitionFramesLeft()) {
         bit = (u32) enableFlag > 0;
         gFixedSlots[1].controlFlags = (gFixedSlots[1].controlFlags & ~0x10) | (bit << 4);
     }
 }
 
-void scratchpadSendCmd0A(s32 sendParams) {
+/* Starts CROSS FADE (command 0x0A) with the given parameters. */
+void filterCrossFadeStart(s32 sendParams) {
     slotSendCommand(0xA, sendParams);
 }
 
-void scratchpadSendCmd1F(s32 sendParams) {
+/* Starts WIPE (command 0x1F) with the given parameters. */
+void filterWipeStart(s32 sendParams) {
     slotSendCommand(0x1F, sendParams);
 }
 
+/* Copies five words of sendParams into the scratchpad parameter block. */
 void scratchpadLoadParams(s32 *sendParams) {
     SCRATCHPAD_PARAMS[0] = sendParams[0];
     SCRATCHPAD_PARAMS[1] = sendParams[1];
@@ -8094,38 +8181,43 @@ void scratchpadLoadParams(s32 *sendParams) {
     SCRATCHPAD_PARAMS[4] = sendParams[4];
 }
 
-void scratchpadSendCmd23Mode0(s32 *sendParams) {
+/* Starts GLOBAL FADE (command 0x23) in mode 0: loads the parameters and sets the scratchpad mode to 0. */
+void filterGlobalFadeAwayStart(s32 *sendParams) {
     scratchpadLoadParams(sendParams);
     SCRATCHPAD_MODE = 0;
     slotSendCommand(0x23, SCRATCHPAD_BASE);
 }
 
-void scratchpadSendCmd23Mode1(s32 *sendParams) {
+/* Starts GLOBAL FADE (command 0x23) in mode 1: loads the parameters and sets the scratchpad mode to 1. */
+void filterGlobalFadeInStart(s32 *sendParams) {
     scratchpadLoadParams(sendParams);
     SCRATCHPAD_MODE = 1;
     slotSendCommand(0x23, SCRATCHPAD_BASE);
 }
 
-void scratchpadSendCmd27Mode2(s32 *sendParams) {
+/* Starts PREV FADE (command 0x27) in mode 2: loads the parameters and sets the scratchpad mode to 2. */
+void filterPrevFadeAwayStart(s32 *sendParams) {
     scratchpadLoadParams(sendParams);
     SCRATCHPAD_MODE = 2;
     slotSendCommand(0x27, SCRATCHPAD_BASE);
 }
 
-void scratchpadSendCmd27Mode3(s32 *sendParams) {
+/* Starts PREV FADE (command 0x27) in mode 3: loads the parameters and sets the scratchpad mode to 3. */
+void filterPrevFadeStayStart(s32 *sendParams) {
     scratchpadLoadParams(sendParams);
     SCRATCHPAD_MODE = 3;
     slotSendCommand(0x27, SCRATCHPAD_BASE);
 }
 
-void scratchpadSendCmd27Mode4(s32 *sendParams) {
+/* Starts PREV FADE (command 0x27) in mode 4: loads the parameters and sets the scratchpad mode to 4. */
+void filterPrevFadeInStart(s32 *sendParams) {
     scratchpadLoadParams(sendParams);
     SCRATCHPAD_MODE = 4;
     slotSendCommand(0x27, SCRATCHPAD_BASE);
 }
 
-/* Sends the parameter block as command 0x27 in mode 5. */
-void func_001E82E8(s32 *sendParams) {
+/* Starts PREV FADE (command 0x27) in mode 5 with the given parameters. */
+void filterPrevFadeOutStart(s32 *sendParams) {
     scratchpadLoadParams(sendParams);
     SCRATCHPAD_MODE = 5;
     slotSendCommand(0x27, SCRATCHPAD_BASE);
@@ -8145,7 +8237,7 @@ typedef struct SlotSend6 {
 
 
 typedef struct SlotSendView {
-    u8 hookIndex;
+    u8 filterNumber;
     u8 busy;
     u8 unmodeled_02[2];
     union {
@@ -8165,7 +8257,7 @@ typedef struct SlotSendView {
 } SlotSendView;
 
 
-/* Copies a send payload into the slot view that matches command: 0x27/0x28 the fixed slots, 0x1F/0x0A D_0061BD8C, 0x23 D_0061BDE0, 0x29 marks D_0061BE34 busy. */
+/* Copies a send payload into the slot view that matches command: 0x27/0x28 the fixed slots, 0x1F/0x0A gFixedSlots[1], 0x23 gFixedSlots[2], 0x29 marks gFixedSlots[3] busy. */
 void slotSendCommand(s32 command, s32 sendParams) {
     SlotSendView *slotRecord;
 
@@ -8181,26 +8273,26 @@ void slotSendCommand(s32 command, s32 sendParams) {
         goto tail;
     case 0x1F:
         slotRecord = (SlotSendView *) &gFixedSlots[1];
-        slotRecord->hookIndex = command;
+        slotRecord->filterNumber = command;
         slotRecord->send.withThree.three = *(SlotSend3 *) sendParams;
         slotRecord->send.withThree.wasBusy = slotRecord->busy != 0;
         break;
     case 0x0A:
         slotRecord = (SlotSendView *) &gFixedSlots[1];
-        slotRecord->hookIndex = command;
+        slotRecord->filterNumber = command;
         slotRecord->send.withTwo.two = *(SlotSend2 *) sendParams;
         slotRecord->send.withTwo.wasBusy = slotRecord->busy != 0;
         break;
     case 0x23:
         slotRecord = (SlotSendView *) &gFixedSlots[2];
     tail:
-        slotRecord->hookIndex = command;
+        slotRecord->filterNumber = command;
         slotRecord->doneCount = 0;
         slotRecord->send.six = *(SlotSend6 *) sendParams;
         break;
     case 0x29:
         slotRecord = (SlotSendView *) &gFixedSlots[3];
-        slotRecord->hookIndex = command;
+        slotRecord->filterNumber = command;
         slotRecord->busy = 1;
         break;
     default:
@@ -8208,10 +8300,12 @@ void slotSendCommand(s32 command, s32 sendParams) {
     }
 }
 
+/* Releases fixed slot 1. */
 void slotReleaseSlot1(void) {
     slotRelease(1);
 }
 
+/* Clears fixed slot slotIndex, calling its release hook first. */
 void slotRelease(s32 slotIndex) {
     SlotControlBlock *slotControl;
 
@@ -8230,6 +8324,7 @@ void slotReleaseFixedSlots(void) {
     }
 }
 
+/* Releases the 8-entry pool record of slot slotIndex when its flag bit 5 is clear or its release request bit 1 is set. */
 void slotReleaseKind8Checked(s32 slotIndex)
 {
     u32 controlFlags;
@@ -8237,24 +8332,24 @@ void slotReleaseKind8Checked(s32 slotIndex)
     SlotControlBlock *slotControl;
 
     slotControlPtr = &slotControl;
-    slotControl = func_001E7890(slotIndex, 8, D_0061BA98);
+    slotControl = slotFindById(slotIndex, 8, gSlotPoolDirectory);
     if (*slotControlPtr != 0) {
         controlFlags = (*slotControlPtr)->controlFlags;
         if ((((controlFlags >> 5) & 1) == 0) || ((controlFlags >> 1) & 1)) {
-            func_001E7990(8, *slotControlPtr, D_0061BFB8);
+            slotTableDelete(8, *slotControlPtr, gSlotPoolActiveList);
             slotCallReleaseHookAndClear(slotControl);
         }
     }
 }
 
-/* Releases the D_0061BFB8 records unless one is pinned (flag 5 set, flag 1 clear), then clears the D_0061BA98 pool. */
-void func_001E8550(void) {
+/* Releases the gSlotPoolActiveList records unless one is pinned (flag 5 set, flag 1 clear), then clears the gSlotPoolDirectory pool. */
+void slotReleasePoolHooks(void) {
     s32 i;
     SlotControlBlock *slotControl;
     u32 controlFlags;
 
     for (i = 0; i < 8; i++) {
-        slotControl = D_0061BFB8[i];
+        slotControl = gSlotPoolActiveList[i];
         if (slotControl != 0) {
             controlFlags = slotControl->controlFlags;
             if (((controlFlags >> 5) & 1) != 0 && ((controlFlags >> 1) & 1) == 0) {
@@ -8263,8 +8358,8 @@ void func_001E8550(void) {
             slotCallReleaseHookAndClear(slotControl);
         }
     }
-    memset(D_0061BA98, 0, SLOT_SIZE * 8);
-    memset(D_0061BFB8, 0, sizeof(SlotControlBlock *) * 8);
+    memset(gSlotPoolDirectory, 0, SLOT_SIZE * 8);
+    memset(gSlotPoolActiveList, 0, sizeof(SlotControlBlock *) * 8);
 }
 
 typedef union RecordWord {
@@ -8289,9 +8384,10 @@ typedef struct FixedRecord {
     s32 flags; /* +0x50 */
 } FixedRecord;
 
-/* Typed view of the fixed slotRecord record D_0061BEE0 (the slotRecord-control block of the fixed record). */
-#define gFixedRecord (*(FixedRecord *) D_0061BEE0)
+/* Typed view of the fixed slotRecord record gFixedRecordSlot (the slotRecord-control block of the fixed record). */
+#define gFixedRecord (*(FixedRecord *) gFixedRecordSlot)
 
+/* Fills the fixed record gFixedRecord: slot kind 29, flags |= 3, head copied from src, and its word 2 byte scaled by 1.412. */
 void slotFixedRecordSetHead(const RecordWords5 *src) {
     u8 byte;
 
@@ -8318,7 +8414,7 @@ typedef struct FixedRecordPayload {
     s32 flags; /* +0x50 */
 } FixedRecordPayload;
 
-#define gFixedRecordPayload (*(FixedRecordPayload *) D_0061BEE0)
+#define gFixedRecordPayload (*(FixedRecordPayload *) gFixedRecordSlot)
 
 /* Stores a 6-word payload into the fixed record and marks it with slotKind 29 and flags 3. */
 void slotFixedRecordSetPayload(const SlotPayload *src) {
@@ -8328,43 +8424,49 @@ void slotFixedRecordSetPayload(const SlotPayload *src) {
     gFixedRecordPayload.tail = 0;
 }
 
-s32 slotRecord1CountDiff(void)
+/* Frames left in the CROSS FADE or WIPE of fixed slot 1: issued minus done count. */
+s32 slotTransitionFramesLeft(void)
 {
     return gFixedSlots[1].issuedCount - gFixedSlots[1].doneCount;
 }
 
-s32 slotRecord2CountDiff(void)
+/* Frames left in the GLOBAL FADE of fixed slot 2: issued minus done count. */
+s32 slotGlobalFadeFramesLeft(void)
 {
     return gFixedSlots[2].issuedCount - gFixedSlots[2].doneCount;
 }
 
-void scratchpadClearSendCmd29(void) {
+/* Starts CUT IN (filter 41): zeroes the 0x38-byte scratchpad parameter block and sends command 0x29. */
+void filterCutInStart(void) {
     memset(SCRATCHPAD_PARAMS, 0, 0x38);
 
     slotSendCommand(0x29, SCRATCHPAD_BASE);
 }
 
-s32 slotStateActive(void) {
+/* True when the state of fixed slot 3 (CUT IN) is 1 or 2: the old picture is still being captured. */
+s32 filterCutInCapturing(void) {
     u32 stateMinusOne;
 
     stateMinusOne = (((SlotSendView *) &gFixedSlots[3])->busy + 0xFF) & 0xFF;
     return stateMinusOne < 2U;
 }
 
-s32 slotStateInactive(void) {
+/* True when the state of fixed slot 3 (CUT IN) is 0 or 3 and above: not capturing (the opposite of filterCutInCapturing). */
+s32 filterCutInIdle(void) {
     u32 stateMinusOne;
 
     stateMinusOne = (((SlotSendView *) &gFixedSlots[3])->busy + 0xFF) & 0xFF;
     return stateMinusOne >= 2U;
 }
 
-void slotSetEnableBit(s32 slotIndex, s32 isEnabled) {
+/* Pauses or resumes the directory record of slotIndex: sets or clears the pause bit 0x10 of its control flags. */
+void slotSetPaused(s32 slotIndex, s32 isEnabled) {
     s32 controlFlags;
     s32 flagBit;
     SlotControlBlock *slotControl;
 
     flagBit = isEnabled;
-    slotControl = func_001E7890(slotIndex, 0x20, D_0061B018);
+    slotControl = slotFindById(slotIndex, 0x20, gSlotDirectory);
     flagBit = flagBit != 0;
     flagBit *= 0x10;
     if (slotControl != 0) {
@@ -8373,8 +8475,8 @@ void slotSetEnableBit(s32 slotIndex, s32 isEnabled) {
     }
 }
 
-/* Sets or clears bit 4 of the controlFlags of every pool record and fixed slot from isEnabled. */
-void slotSetAllEnableBits(s32 isEnabled) {
+/* Pauses or resumes every directory record in use and every fixed slot: sets or clears bit 4 (pause) of the controlFlags from isEnabled. */
+void slotSetAllPaused(s32 isEnabled) {
     SlotControlBlock *slotRecord;
     s32 busy;
     s32 flagBits;
@@ -8385,7 +8487,7 @@ void slotSetAllEnableBits(s32 isEnabled) {
     busy = isEnabled != 0;
     flagBits = busy << 4;
     clearMask = ~0x10;
-    slotRecord = D_0061B018;
+    slotRecord = gSlotDirectory;
     for (i = 31; i >= 0; i--, slotRecord++) {
         if (slotRecord->slotId != 0) {
             slotRecord->controlFlags = (slotRecord->controlFlags & clearMask) | flagBits;
@@ -8398,12 +8500,13 @@ void slotSetAllEnableBits(s32 isEnabled) {
     }
 }
 
+/* Empty release hook. */
 void slotHookNoop(void) {
 
 }
 
 /* Initialized data of the TU (.data and .sdata), in address order. */
-s64 D_00407DB0[14] = {
+s64 gFilterQuadPacketTemplate[14] = {
     0, 0x5100000600000000LL, 0x5000000000008001LL, 0xEEEEELL, 0, 20, 0x70000LL, 71,
     0, 6, 0, 66, 0, 8,
 };
@@ -8420,7 +8523,7 @@ SlotHandler gSlotHandlers[50] = {
     0, filterRippleDraw, filterRipple2Draw, filterDistortDraw,
     filterSwellDraw, filterDofDraw, filterNoiseDraw, filterNoise2Draw,
     filterSpeculerDraw, filterShimmerDraw, filterRefractDraw, xglMistEmitterDraw,
-    func_001E0E10, filterCorrectDraw, filterSoftFocusDraw, filterWipeDraw,
+    filterRingDraw, filterCorrectDraw, filterSoftFocusDraw, filterWipeDraw,
     filterGradationDraw, filterScreenBlurDraw, filterColorDraw, filterFadeDraw,
     filterPlaneDraw, filterDof2Draw, filterWavyBlur2Draw, filterFadeDraw,
     filterFadeDraw, filterCutInDraw, filterTestDraw, filterTest2Draw,
@@ -8444,13 +8547,13 @@ SlotHook gSlotReleaseHooks[50] = {
     0, 0,
 };
 
-unsigned long long D_00407FC0[12] = {
+unsigned long long gSlotScissorPacket[12] = {
     0x0000000000000000ULL, 0x5100000500000000ULL, 0x4000000000008001ULL, 0x000000000000EEEEULL,
     0x0000000000000000ULL, 0x000000000000003FULL, 0x0000000131000000ULL, 0x000000000000004EULL,
     0x000006FC007FC005ULL, 0x0000000000000008ULL, 0x0000000000000000ULL, 0x0000000000000040ULL,
 };
 
-unsigned long long D_00408020[12] = {
+unsigned long long gStudioCameraWindowPacket[12] = {
     0x0000000000000000ULL, 0x5100000500000000ULL, 0x4000000000008001ULL, 0x000000000000EEEEULL,
     0x0000000000000000ULL, 0x000000000000003FULL, 0x0000000031000000ULL, 0x000000000000004EULL,
     0x0000000000000000ULL, 0x000000000000004CULL, 0x0000000000000000ULL, 0x0000000000000040ULL,
@@ -8464,6 +8567,6 @@ s32 gTagQuadCount = 0;
 s32 gXglWaveScrollX = 0;
 s32 gXglWaveScrollY = 0;
 
-const char D_0053E838[40] = "\x1b" "[31m\x1b" "[47m\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "[%d]=%d \x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x1b" "[0m\n";
+const char gDebugIndexedValueFormat[40] = "\x1b" "[31m\x1b" "[47m\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "[%d]=%d \x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x1b" "[0m\n";
 
-static u8 D_00620060[32752];
+static u8 sFilterScratchBuffer[32752];

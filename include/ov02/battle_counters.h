@@ -5,7 +5,7 @@
 #include "main/battle_shared.h"
 #include "shared.h"
 #include "ov02/calc_hit.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 
 void battleCountersClear(void);
 BattleCounterBlock *battleCountersGet(void);

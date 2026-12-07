@@ -4,9 +4,9 @@
 #include "vu0_macro.h"
 #include "main/xenoActor.h"
 #include "main/rg_dispmodel.h"
-extern float D_003E481C[];
+extern float gEffectScaleConstant[];
 extern const AlignedVector4 MMathUnitVector;
-void sefObjectSetStatePlay(void *effectObject);
+void sefRequestInitPlaced(void *effectObject);
 void sefSpawnEffectFromRequest(void *request);
 
 typedef int s32;
@@ -21,6 +21,7 @@ typedef struct RgEffectRequest {
     unsigned char unmodeled_70[0x80 - 0x70];
 } RgEffectRequest;
 
+/* Copies one 16-byte vector through $8 with lq/sq: the quadword copy of the matrix and slot code. */
 static inline void RgCopyQuadword(AlignedVector4 *storedVector, const AlignedVector4 *loadedVector) {
     __asm__ __volatile__("lq $8, 0(%1)\n"
                          "sq $8, 0(%0)\n"
@@ -29,6 +30,7 @@ static inline void RgCopyQuadword(AlignedVector4 *storedVector, const AlignedVec
                          : "$8");
 }
 
+/* Stores the float splatted to x, y and z (vf0 supplies w): the scalar-to-vector form used for scales. */
 static inline void RgVu0SplatScalarXyz(AlignedVector4 *splatTarget, float splatScalar) {
     __asm__ __volatile__("mfc1 $8, %1\n"
                          "qmtc2 $8, vf1\n"
@@ -40,42 +42,44 @@ static inline void RgVu0SplatScalarXyz(AlignedVector4 *splatTarget, float splatS
                          : "$8");
 }
 
-/* Starts an effect at the position (unit vector when null) with the scale constant D_003E481C[0]; returns through sefSpawnEffectFromRequest. */
-void func_001BF848(s32 effectId, AlignedVector4 *spawnPosition) {
+/* Starts an effect at the position (unit vector when null) with the scale constant gEffectScaleConstant[0]; returns through sefSpawnEffectFromRequest. */
+void mapUnitEffectSpawn(s32 effectId, AlignedVector4 *spawnPosition) {
     RgEffectRequest effectRequest;
     const AlignedVector4 *effectPosition;
 
-    sefObjectSetStatePlay(&effectRequest);
+    sefRequestInitPlaced(&effectRequest);
     effectRequest.effectId = effectId;
     effectPosition = spawnPosition;
     if (effectPosition == 0) {
         effectPosition = &MMathUnitVector;
     }
     RgCopyQuadword(&effectRequest.position, effectPosition);
-    RgVu0SplatScalarXyz(&effectRequest.scale, D_003E481C[0]);
+    RgVu0SplatScalarXyz(&effectRequest.scale, gEffectScaleConstant[0]);
     sefSpawnEffectFromRequest(&effectRequest);
 }
 
 typedef unsigned char u8;
 
 
-extern RgDispModel gRgDispModelTable[RG_DISPMODEL_SLOT_COUNT];
+extern RgDispModel gMapUnitTable[RG_DISPMODEL_SLOT_COUNT];
 
 void *memset(void *clearedVector, int value, unsigned int size);
 /* Scaffold data of rg_dispmodel, named by its splat label (no config/symbols name exists). */
-static int sefActiveCount;
+static int gMapUnitCount;
 
-/* Clears the active count and the whole resource slot table. */
-void sefResetResourceTable(void)
+/* Empties the unit table: sets the unit count gMapUnitCount to 0 and clears all 255 slots (called when the field starts and when a scene is set up or left, so units never survive a change of place). */
+void mapUnitTableClear(void)
 {
-    sefActiveCount = 0;
-    memset(gRgDispModelTable, 0, sizeof(gRgDispModelTable));
+    gMapUnitCount = 0;
+    memset(gMapUnitTable, 0, sizeof(gMapUnitTable));
 }
 
+/* Copies one vector through the scratch register $8 with lq/sq. */
 static inline void rgCopyT0(AlignedVector4 *storedVector, AlignedVector4 *loadedVector) {
     __asm__ __volatile__("lq $8,0(%1)\n sq $8,0(%0)" : : "r"(storedVector), "r"(loadedVector) : "$8", "memory");
 }
 
+/* Same copy as rgCopyT0, with the source lanes also listed as memory inputs so the sq stays ordered after the reads. */
 static inline void rgCopyWithMemInputs(AlignedVector4 *storedVector, AlignedVector4 *loadedVector) {
     __asm__ __volatile__("lq $8,0(%1)\n sq $8,0(%0)"
                          :
@@ -83,11 +87,11 @@ static inline void rgCopyWithMemInputs(AlignedVector4 *storedVector, AlignedVect
                          : "$8", "memory");
 }
 
-/* Latches the previous-frame copies of every live slot (position, rotation, scale) and clears the update bits. */
-void func_001BF8F0() {
+/* Latches the previous-frame copies of every live unit (state, position, rotation, scale) and clears the per-frame flags (updated this frame, in the examine list, chosen target, chosen talk target). */
+void RgDispModelLatchPrevious() {
     RgDispModel *model;
     s32 modelIndex;
-    model = gRgDispModelTable;
+    model = gMapUnitTable;
     for (modelIndex = 0; modelIndex < RG_DISPMODEL_SLOT_COUNT; modelIndex++, model++) {
         s32 modelFlags = model->modelFlags;
         if (modelFlags & 1) {
@@ -109,7 +113,7 @@ enum BlinkDrawFlags {
     BLINK_DRAW_FLAGS_WIDTH = 0x7fffffff /* only forces an int-wide enum */
 };
 
-/* The actor fields the blink countdown of func_001BF970 touches. */
+/* The actor fields the blink countdown of mapUnitEffectsPass touches. */
 typedef struct BlinkActorView {
     unsigned char unmodeled_00[0x90];
     enum BlinkDrawFlags drawFlags; /* +0x90 */
@@ -122,11 +126,12 @@ typedef struct RgDispLoopBlock {
 } RgDispLoopBlock;
 
 extern RgDispLoopBlock gGameLoopRuntimeStorage;
-s32 slotModelTopPointGet(AlignedVector4 *out, RgDispModel *model);
-void sefLinkedObjectSetPosition(s32 effectHandle, AlignedVector4 *offset);
+s32 mapUnitTopPointGet(AlignedVector4 *out, RgDispModel *model);
+void sefHandleSetPosition(s32 effectHandle, AlignedVector4 *offset);
 
 void RgDispModelRelease(RgDispModel *model);
 
+/* Copies one vector through $8 with lq/sq; the four lanes are listed as memory outputs. */
 static inline void RgDispCopyVector(AlignedVector4 *storedVector, AlignedVector4 *loadedVector) {
     __asm__ __volatile__("lq $8,0(%5)\n sq $8,0(%4)"
                          : "=m"(storedVector->x), "=m"(storedVector->y), "=m"(storedVector->z), "=m"(storedVector->w)
@@ -134,12 +139,14 @@ static inline void RgDispCopyVector(AlignedVector4 *storedVector, AlignedVector4
                          : "$8");
 }
 
+/* Stores the VU0 constant vf0 (zero on xyz) into the vector; the lanes are listed as memory outputs. */
 static inline void RgDispZeroVector(AlignedVector4 *clearedVector) {
     __asm__ __volatile__("sqc2 $vf0, 0(%4)"
                          : "=m"(clearedVector->x), "=m"(clearedVector->y), "=m"(clearedVector->z), "=m"(clearedVector->w)
                          : "r"(clearedVector));
 }
 
+/* Stores the float splatted to xyz with w from vf0: the scale vector of a scalar. */
 static inline void RgDispScaleVector(AlignedVector4 *scaleTarget, f32 scaleFactor) {
     __asm__ __volatile__(
         "mfc1 $8, %5\n qmtc2 $8, $vf1\n vaddx.xyz $vf2, $vf0, $vf1x\n vmove.w $vf2, $vf0\n sqc2 $vf2, 0(%4)"
@@ -148,6 +155,7 @@ static inline void RgDispScaleVector(AlignedVector4 *scaleTarget, f32 scaleFacto
         : "$8");
 }
 
+/* Stores firstTerm + secondTerm on xyz with VU0 (w is kept from the first term). */
 static inline void RgDispAddVector(AlignedVector4 *sumVector, AlignedVector4 *firstTerm, AlignedVector4 *secondTerm) {
     __asm__ __volatile__("lqc2 $vf1,0(%1)\n lqc2 $vf2,0(%2)\n vadd.xyz $vf1,$vf1,$vf2\n sqc2 $vf1,0(%0)"
                          :
@@ -155,21 +163,22 @@ static inline void RgDispAddVector(AlignedVector4 *sumVector, AlignedVector4 *fi
                          : "memory");
 }
 
-void func_001BF970(void) {
+/* Effects pass of the frame, over the live units: frees the released ones (RgDispModelRelease), spawns or releases the marker effect (0x1006401E chosen target, 0x1006401F in reach) when the examine bits change, moves it to the top of the unit, and runs the blink of flag 0x200 on the actor alpha. */
+void mapUnitEffectsPass(void) {
     s32 modelIndex;
     RgDispModel *model;
     AlignedVector4 effectPosition;
-    RgEffectRequest spawn;
+    RgEffectRequest spawnRequest;
     s32 effectMode;
     BlinkActorView *actor;
-    model = gRgDispModelTable;
+    model = gMapUnitTable;
     for (modelIndex = 0; modelIndex < RG_DISPMODEL_SLOT_COUNT; modelIndex++, model++) {
         if (!(model->modelFlags & 1)) {
             continue;
         }
         if (model->modelFlags & 4) {
             RgDispModelRelease(model);
-            sefActiveCount--;
+            gMapUnitCount--;
             continue;
         }
         effectMode = model->modelFlags & 0x03000000;
@@ -179,18 +188,18 @@ void func_001BF970(void) {
                 model->effectHandle = 0;
             }
             if (effectMode != 0) {
-                sefObjectSetStatePlay(&spawn);
-                spawn.effectId = (effectMode & 0x02000000) ? 0x1006401E : 0x1006401F;
-                RgDispCopyVector(&spawn.position, &model->position);
-                RgDispZeroVector(&spawn.zeroVector);
-                RgDispScaleVector(&spawn.scale, gGameLoopRuntimeStorage.scale16C);
-                model->effectHandle = ((s32 (*)(RgEffectRequest *spawn)) sefSpawnEffectFromRequest)(&spawn);
+                sefRequestInitPlaced(&spawnRequest);
+                spawnRequest.effectId = (effectMode & 0x02000000) ? 0x1006401E : 0x1006401F;
+                RgDispCopyVector(&spawnRequest.position, &model->position);
+                RgDispZeroVector(&spawnRequest.zeroVector);
+                RgDispScaleVector(&spawnRequest.scale, gGameLoopRuntimeStorage.scale16C);
+                model->effectHandle = ((s32 (*)(RgEffectRequest *spawn)) sefSpawnEffectFromRequest)(&spawnRequest);
             }
         }
         if (model->effectHandle != 0) {
-            slotModelTopPointGet(&effectPosition, model);
+            mapUnitTopPointGet(&effectPosition, model);
             RgDispAddVector(&effectPosition, &effectPosition, &model->effectOffset);
-            sefLinkedObjectSetPosition(model->effectHandle, &effectPosition);
+            sefHandleSetPosition(model->effectHandle, &effectPosition);
         }
         if ((model->modelFlags & 0x200) && (actor = (BlinkActorView *) model->actor) != 0) {
             if (--model->effectFramesLeft <= 0) {
@@ -208,9 +217,9 @@ void func_001BF970(void) {
 }
 
 void XenoActorRelease(XenoActor *actor);
-void func_0027AC90(s32 modelId);
+void slotReleaseBinding(s32 modelId);
 
-/* Runs the release callback and frees the effects, model id and actor owned by the slot. */
+/* Frees a released unit: calls the release handler of its kind, clears the live bit, frees its effects, its binding and its actor. */
 void RgDispModelRelease(RgDispModel *model) {
     void (*callback)(void);
     s32 effectHandle;
@@ -233,7 +242,7 @@ void RgDispModelRelease(RgDispModel *model) {
     }
     modelId = model->modelId;
     if (modelId != -1) {
-        func_0027AC90(modelId);
+        slotReleaseBinding(modelId);
     }
     actor = model->actor;
     if (actor != 0) {
@@ -251,7 +260,7 @@ typedef struct RgCamera {
 
 typedef struct GameLoopRuntimeStorage {
     unsigned char unk_00[0x4];
-    s32 labelFlags; /* +0x04, bits 0x10000 and 0x20000 tested by func_001BFC50 */
+    s32 labelFlags; /* +0x04, bits 0x10000 and 0x20000 tested by RgDispModelDrawDebugLabels */
     unsigned char unk_08[0x28 - 0x08];
     RgCamera *camera; /* +0x28 */
     unsigned char unk_2C[0x30 - 0x2C];
@@ -265,12 +274,12 @@ void MMathCalcDirVector(AlignedVector4 *clearedVector, void *source, AlignedVect
 float MMathVectorDotProduct(AlignedVector4 *left, AlignedVector4 *right);
 s32 MMathRotTransPersClip(s32 *screen, RgCamera *camera, void *left, void *right);
 void sprintf(void *clearedVector, void *source, s32 actorId);
-extern const char D_00531520[];
-extern const char D_00531528[];
+extern const char gRgDispLabelKeyFormatText[];
+extern const char gRgDispLabelStateFormatText[];
 void xglFontDebugPrintf(s32 x, s32 y, void *text, ...);
 
-/* Debug labels: draws the slot lookup key and state bits at its projected screen position when the camera sees it. */
-void func_001BFC50(RgDispModel *model) {
+/* Debug label of a unit: draws its key and state bits at its projected screen position when the camera sees it. */
+void RgDispModelDrawDebugLabels(RgDispModel *model) {
     AlignedVector4 direction;
     s32 projected[4];
     char labelText[16];
@@ -295,11 +304,11 @@ void func_001BFC50(RgDispModel *model) {
     labelX = cellX - 902;
     labelY = cellY - 916;
     if ((loopRuntime->labelFlags & 0x10000) != 0) {
-        sprintf(labelText, D_00531520, model->lookupKey);
+        sprintf(labelText, gRgDispLabelKeyFormatText, model->lookupKey);
         xglFontDebugPrintf(labelX, labelY, labelText);
     }
     if ((loopRuntime->labelFlags & 0x20000) != 0) {
-        sprintf(labelText, D_00531528, model->stateBits);
+        sprintf(labelText, gRgDispLabelStateFormatText, model->stateBits);
         xglFontDebugPrintf(cellX - 912, cellY - 911, labelText);
     }
 }
@@ -308,12 +317,12 @@ void RgDispModelUpdate(RgDispModel *model);
 
 #define RG_DISPMODEL_SLOT_SIZE 0x230
 
-/* Updates every slot of the table once. */
-void RgDispModelReleaseAll(void)
+/* Calls RgDispModelUpdate on every slot of the unit table. */
+void mapUnitUpdateAll(void)
 {
   s32 modelSlotIndex;
   RgDispModel *modelSlot;
-  modelSlot = gRgDispModelTable;
+  modelSlot = gMapUnitTable;
   for (modelSlotIndex = 0; modelSlotIndex < RG_DISPMODEL_SLOT_COUNT; modelSlotIndex++)
   {
     RgDispModelUpdate(modelSlot);
@@ -328,11 +337,11 @@ void MMathScaleMatrix(void *dst, void *src, void *scale);
 void MMathTranslateMatrix(void *dst, void *src, void *offset);
 void XenoActorWrapRotation(XenoActor *actor);
 
-void func_001C0040(RgDispModel *self);
-void SpawnSlotSetPosition(RgDispModel *model, void *transformed);
-void slotLightSetBuild(RgDispModel *model);
+void RgDispModelAdvanceMoves(RgDispModel *self);
+void mapUnitSetPosition(RgDispModel *model, void *transformed);
+void mapUnitLightBuild(RgDispModel *model);
 
-/* Per-frame update of one live slot: copies the actor pose, runs the update callback and rebuilds the matrices. */
+/* Updates one unit (map-units.md Updating one unit): skips dead or already updated units, hides released ones, stops dormant ones, updates the parent first, runs the update handler of its kind and the timed moves, copies the actor pose back, builds the light of the unit and places it relative to its parent. */
 void RgDispModelUpdate(RgDispModel *model) {
     Matrix4 rotation;
     AlignedVector4 transformed;
@@ -387,18 +396,18 @@ void RgDispModelUpdate(RgDispModel *model) {
     if (update != 0) {
         update(model);
     }
-    func_001C0040(model);
+    RgDispModelAdvanceMoves(model);
     if (actor != 0) {
         RgCopyQuadword(&model->position, (AlignedVector4 *) &actor->position);
         RgCopyQuadword(&model->rotation, (AlignedVector4 *) &actor->rotation);
         RgCopyQuadword(&model->scale, (AlignedVector4 *) &actor->scale);
-        slotLightSetBuild(model);
+        mapUnitLightBuild(model);
     }
     if (model->ownerModel != 0) {
         MMathRotateMatrixYXZ(rotation, 0, &model->ownerModel->rotation);
         Vu0MMathSetTranslation(rotation, &model->ownerModel->position);
         MMathApplyMatrix(&transformed, rotation, &model->linkedOffset);
-        SpawnSlotSetPosition(model, &transformed);
+        mapUnitSetPosition(model, &transformed);
     }
     switch (model->spawnKind) {
     case 0x10:
@@ -418,13 +427,13 @@ void RgDispModelUpdate(RgDispModel *model) {
     }
 }
 
-void SpawnSlotSetRotation(RgDispModel *model, Vector4 *vector);
-void SpawnSlotSetScale(RgDispModel *model, Vector4 *vector);
+void mapUnitSetRotation(RgDispModel *model, Vector4 *vector);
+void mapUnitSetScale(RgDispModel *model, Vector4 *vector);
 void stagePartAlphaSet(s32 handle);
-void linkedObjectSetFloat(void *linkedObject, float value);
+void sefHandleSetAlpha(void *linkedObject, float value);
 
-/* Advances the timed position, rotation, scale and alpha moves of a slot by one frame each. */
-void func_001C0040(RgDispModel *self) {
+/* Advances the timed moves (position, rotation, scale, alpha) of a unit by one frame each. */
+void RgDispModelAdvanceMoves(RgDispModel *self) {
     RgDispModelState *moveState;
     s32 framesLeft;
     XenoActor *actor;
@@ -437,7 +446,7 @@ void func_001C0040(RgDispModel *self) {
     actor = self->actor;
     if (moveState->moveFlags & 0x1) {
         Vu0SefAddVectorXYZ(&movedPosition, actor ? &actor->position : &self->position, &moveState->offsetPosition);
-        SpawnSlotSetPosition(self, &movedPosition);
+        mapUnitSetPosition(self, &movedPosition);
         framesLeft = moveState->framesLeft[0] - 1;
         moveState->framesLeft[0] = framesLeft;
         if ((s16) framesLeft <= 0) {
@@ -446,7 +455,7 @@ void func_001C0040(RgDispModel *self) {
     }
     if (moveState->moveFlags & 0x4) {
         Vu0SefAddVectorXYZ(&movedPosition, actor ? &actor->rotation : &self->rotation, &moveState->offsetRotation);
-        SpawnSlotSetRotation(self, &movedPosition);
+        mapUnitSetRotation(self, &movedPosition);
         framesLeft = moveState->framesLeft[1] - 1;
         moveState->framesLeft[1] = framesLeft;
         if ((s16) framesLeft <= 0) {
@@ -455,7 +464,7 @@ void func_001C0040(RgDispModel *self) {
     }
     if (moveState->moveFlags & 0x10) {
         Vu0SefAddVectorXYZ(&movedPosition, actor ? &actor->scale : &self->scale, &moveState->offsetScale);
-        SpawnSlotSetScale(self, &movedPosition);
+        mapUnitSetScale(self, &movedPosition);
         framesLeft = moveState->framesLeft[2] - 1;
         moveState->framesLeft[2] = framesLeft;
         if ((s16) framesLeft <= 0) {
@@ -477,7 +486,7 @@ void func_001C0040(RgDispModel *self) {
         switch (self->spawnKind) {
         case 0x4000:
             if (self->playback.playbackObject != 0) {
-                linkedObjectSetFloat(self->playback.playbackObject, alphaNow);
+                sefHandleSetAlpha(self->playback.playbackObject, alphaNow);
             }
             break;
         case 0x10:
@@ -506,8 +515,8 @@ void func_001C0040(RgDispModel *self) {
 
 extern s32 rgDispModelIdCounter;
 
-/* Next 16-bit model id counter value, tagged with 0x10000. */
-s32 RgDispModelNextId(void) {
+/* Returns the next unit key for traps and other engine-made units: the counter plus 1 masked to 16 bits, tagged with 0x10000 (never collides with the keys of scripts). */
+s32 mapUnitNextKey(void) {
     s32 nextModelId;
 
     nextModelId = (rgDispModelIdCounter + 1) & 0xFFFF;
@@ -517,7 +526,7 @@ s32 RgDispModelNextId(void) {
 
 void RgDispModelReset(RgDispModel *model);
 
-/* Claims the first free slot probing from key % 255 in steps of 2; returns 0 when the table is full. */
+/* Allocates a unit by key: starts at key % 255 and steps two slots (modulo 255) until a free slot (bit 0x1 of the flags clear) is found; resets it and stores the key; returns 0 when the table is full. */
 RgDispModel *RgDispModelAlloc(s32 key) {
     RgDispModel *freeModel;
     s32 modelIndex;
@@ -529,9 +538,9 @@ RgDispModel *RgDispModelAlloc(s32 key) {
     slotsLeft = 255;
     modelIndex = key % 255;
     while (slotsLeft--) {
-        freeModel = &(gRgDispModelTable)[modelIndex];
+        freeModel = &(gMapUnitTable)[modelIndex];
         if ((freeModel->modelFlags & 1) == 0) {
-            sefActiveCount++;
+            gMapUnitCount++;
             RgDispModelReset(freeModel);
             freeModel->lookupKey = key;
             return freeModel;
@@ -543,10 +552,12 @@ RgDispModel *RgDispModelAlloc(s32 key) {
 
 float *stateBlockGet(RgDispModel *model);
 
+/* Clears the vector by storing vf0. */
 static inline void RgVu0ClearVector(AlignedVector4 *clearedVector) {
     __asm__ __volatile__("sqc2 $vf0, 0(%0)\n" : : "r"(clearedVector));
 }
 
+/* Stores the all-ones vector: vf0 lanes maxed against vf0.w (1.0). */
 static inline void RgVu0SetOnesVector(AlignedVector4 *clearedVector) {
     __asm__ __volatile__("vmaxw.xyzw vf1, vf0, vf0w\n"
                          "sqc2 $vf1, 0(%0)\n"
@@ -554,7 +565,7 @@ static inline void RgVu0SetOnesVector(AlignedVector4 *clearedVector) {
                          : "r"(clearedVector));
 }
 
-/* Resets a slot: zeroes it, sets the ids to -1, unit scale vectors and the spawner scale constants. */
+/* Prepares a slot for a new unit: clears it, sets the flags to live, the ground mesh id and the binding id to -1, scale and alpha to 1.0, the range, height band and bounce damping from the stage state, and the sector mask to 0x11111111. */
 void RgDispModelReset(RgDispModel *model) {
     float *gameStateFloats;
     s32 unsetId;
@@ -582,19 +593,19 @@ void RgDispModelReset(RgDispModel *model) {
     model->halfScale1 = gameStateFloats[528] * gGameLoopRuntimeStorage.scale16C;
 }
 
-void func_001C04D0(RgDispModel *model);
+void mapUnitReleaseLinked(RgDispModel *model);
 
-/* Releases a slot and everything linked to it; a null model is ignored. */
-void RgDispModelSetLocal(RgDispModel *model) {
+/* First step of releasing a unit: marks the unit released through mapUnitReleaseLinked; the effects pass frees it at the end of the frame. A null unit is ignored. */
+void mapUnitRelease(RgDispModel *model) {
     if (model != 0) {
-        func_001C04D0(model);
+        mapUnitReleaseLinked(model);
     }
 }
 
 void RgDispModelLink(RgDispModel *model, RgDispModel *partner);
 
-/* Marks the slot released, unlinks its partner and releases every slot owned by it. */
-void func_001C04D0(RgDispModel *model) {
+/* Marks the unit released (bit 4), unlinks its partner and releases it too, then releases every unit owned by it (a door releases both leaves, a parent its children). */
+void mapUnitReleaseLinked(RgDispModel *model) {
     RgDispModel *childModel;
     s32 modelIndex;
 
@@ -604,19 +615,19 @@ void func_001C04D0(RgDispModel *model) {
     if (model->partnerModel != 0) {
         childModel = model->partnerModel;
         RgDispModelLink(model, 0);
-        RgDispModelSetLocal(childModel);
+        mapUnitRelease(childModel);
     }
-    childModel = gRgDispModelTable;
+    childModel = gMapUnitTable;
     for (modelIndex = 0; modelIndex < RG_DISPMODEL_SLOT_COUNT; modelIndex++, childModel++) {
         if ((childModel->modelFlags & 1) && childModel->ownerModel == model) {
-            func_001C04D0(childModel);
+            mapUnitReleaseLinked(childModel);
         }
     }
 }
 
-extern RgDispModel *D_003E47B0[];
+extern RgDispModel *gMapUnitPlayerPointers[];
 
-/* Finds the live, unreleased slot with this lookup key (key 0 returns the table default D_003E47B0[0]). */
+/* Finds the live, unreleased unit with this key, probing like RgDispModelAlloc (key 0 returns the player unit at +0x100 of the game loop block, gMapUnitPlayerPointers[0]). */
 RgDispModel *RgDispModelFindByKey(s32 key) {
     RgDispModel *foundModel;
     s32 modelIndex;
@@ -625,10 +636,10 @@ RgDispModel *RgDispModelFindByKey(s32 key) {
     slotsLeft = 255;
     modelIndex = key % 255;
     if (key == 0) {
-        return D_003E47B0[0];
+        return gMapUnitPlayerPointers[0];
     }
     while (slotsLeft--) {
-        foundModel = &(gRgDispModelTable)[modelIndex];
+        foundModel = &(gMapUnitTable)[modelIndex];
         if ((foundModel->modelFlags & 1) != 0 && foundModel->lookupKey == key) {
             return ((foundModel->modelFlags & 4) == 0) ? foundModel : 0;
         }
@@ -637,7 +648,7 @@ RgDispModel *RgDispModelFindByKey(s32 key) {
     return 0;
 }
 
-/* Finds the live, unreleased slot that owns this actor. */
+/* Finds the live unit whose actor is the given actor, by a linear search. */
 RgDispModel *RgDispModelFindByActor(XenoActor *actor) {
     RgDispModel *modelSlot;
     s32 modelIndex;
@@ -646,7 +657,7 @@ RgDispModel *RgDispModelFindByActor(XenoActor *actor) {
     if (actor == 0) {
         return 0;
     }
-    modelSlot = gRgDispModelTable;
+    modelSlot = gMapUnitTable;
     for (modelIndex = 0; modelIndex < RG_DISPMODEL_SLOT_COUNT; modelIndex++) {
         liveFlags = modelSlot->modelFlags;
         if ((liveFlags & 1) != 0 && modelSlot->actor == actor) {
@@ -657,16 +668,16 @@ RgDispModel *RgDispModelFindByActor(XenoActor *actor) {
     return 0;
 }
 
-extern unsigned char D_00581390[]; /* one past the end of gRgDispModelTable */
+extern unsigned char gLightSetBuffer[]; /* one past the end of gMapUnitTable */
 
-/* Next live, unreleased slot after previousModel (or from the table start) whose kind has a bit of kindMask. */
+/* Next live, unreleased unit after previousModel (or from the table start) whose kind shares a bit with kindMask: the "for all units of kind X" loop. */
 RgDispModel *RgDispModelNextByKind(s32 kindMask, RgDispModel *previousModel) {
     RgDispModel *modelSlot;
     RgDispModel *modelsEnd;
     s32 liveFlags;
 
-    modelSlot = previousModel ? previousModel + 1 : gRgDispModelTable;
-    modelsEnd = (RgDispModel *) D_00581390;
+    modelSlot = previousModel ? previousModel + 1 : gMapUnitTable;
+    modelsEnd = (RgDispModel *) gLightSetBuffer;
     while (modelSlot != modelsEnd) {
         liveFlags = modelSlot->modelFlags;
         if ((liveFlags & 1) != 0 && (modelSlot->spawnKind & kindMask) != 0) {
@@ -685,15 +696,15 @@ static inline void RgLinkedVectorSubtractTo(AlignedVector4 *difference, AlignedV
     Vu0SubVectorXYZ12(difference, minuend, subtrahend);
 }
 
-/* Links this slot to its owner model and stores the offset of its position from the owner position. */
-void func_001C06F0(RgDispModel *model, RgDispModel *owner) {
+/* Links this unit to its parent and stores the offset of its position from the parent position. */
+void RgDispModelSetOwner(RgDispModel *model, RgDispModel *owner) {
     model->ownerModel = owner;
     if (owner != 0) {
         RgLinkedVectorSubtractTo(&model->linkedOffset, &model->position, &owner->position);
     }
 }
 
-/* Pairs two slots as partners (or unpairs when partner is null). */
+/* Pairs two units as partners (the two leaves of a door), or unpairs when partner is null. */
 void RgDispModelLink(RgDispModel *model, RgDispModel *partner) {
     RgDispModel *oldPartner;
 
@@ -713,12 +724,12 @@ void RgDispModelLink(RgDispModel *model, RgDispModel *partner) {
 }
 
 /* Read-only strings of the debug label text (the 8-byte packet heads are followed by a printf format). */
-const char D_00531520[8] = "\x12\x08\x08%03d";
-const char D_00531528[8] = "\x12\x08\x08%08X";
+const char gRgDispLabelKeyFormatText[8] = "\x12\x08\x08%03d";
+const char gRgDispLabelStateFormatText[8] = "\x12\x08\x08%08X";
 
 /* Slot table and its end sentinel, the model pointers of RgDispModelFindByKey, the counters. */
-RgDispModel gRgDispModelTable[RG_DISPMODEL_SLOT_COUNT];
-unsigned char D_00581390[384];
-RgDispModel *D_003E47B0[27] = { 0 };
-float D_003E481C[] = { 0.0f };
+RgDispModel gMapUnitTable[RG_DISPMODEL_SLOT_COUNT];
+unsigned char gLightSetBuffer[384];
+RgDispModel *gMapUnitPlayerPointers[27] = { 0 };
+float gEffectScaleConstant[] = { 0.0f };
 s32 rgDispModelIdCounter = 0;

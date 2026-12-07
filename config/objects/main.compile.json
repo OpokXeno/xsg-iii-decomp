@@ -123,7 +123,7 @@
   "xgl_debug_file_004": {
    "id": "main/tu004",
    "ordinal": 4,
-   "path": "src/main/xgl_debug_file_004.c",
+   "path": "src/main/xglDebugFile.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -258,7 +258,7 @@
   "tu009": {
    "id": "main/tu009",
    "ordinal": 9,
-   "path": "src/main/tu009.c",
+   "path": "src/main/padTests.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -283,7 +283,7 @@
   "tu010": {
    "id": "main/tu010",
    "ordinal": 10,
-   "path": "src/main/tu010.c",
+   "path": "src/main/padAnalog.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -308,7 +308,7 @@
   "tu011": {
    "id": "main/tu011",
    "ordinal": 11,
-   "path": "src/main/tu011.c",
+   "path": "src/main/vibration.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -473,32 +473,6 @@
     "-g"
    ]
   },
-  "tu019": {
-   "id": "main/tu019",
-   "ordinal": 19,
-   "path": "src/main/tu019.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".rodata": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/6",
-   "assembler_options": [
-    "-g"
-   ]
-  },
   "zlib_libpng": {
    "id": "main/tu024",
    "ordinal": 24,
@@ -526,7 +500,7 @@
   "tu025": {
    "id": "main/tu025",
    "ordinal": 25,
-   "path": "src/main/tu025.c",
+   "path": "src/main/ioRpc.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -600,62 +574,6 @@
    "evidence": "reports/x3-compiler-calibration.md",
    "all_functions_accepted": false,
    "accepted_functions": "0/92",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "xgl_light_030": {
-   "id": "main/tu030",
-   "ordinal": 30,
-   "path": "src/main/xgl_light_030.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".rodata": "asm",
-    ".lit4": "asm",
-    ".sdata": "asm",
-    ".bss": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/24",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "xgl_light_031": {
-   "id": "main/tu031",
-   "ordinal": 31,
-   "path": "src/main/xgl_light_031.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".rodata": "asm",
-    ".lit4": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/9",
    "assembler_options": [
     "-g"
    ]
@@ -751,7 +669,7 @@
   "pxy_profile_037": {
    "id": "main/tu037",
    "ordinal": 37,
-   "path": "src/main/pxy_profile_037.c",
+   "path": "src/main/pxyProfile.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -779,7 +697,7 @@
   "tu038": {
    "id": "main/tu038",
    "ordinal": 38,
-   "path": "src/main/tu038.c",
+   "path": "src/main/debugDraw.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -806,7 +724,7 @@
   "tu039": {
    "id": "main/tu039",
    "ordinal": 39,
-   "path": "src/main/tu039.c",
+   "path": "src/main/pxyFrameFill.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -882,56 +800,6 @@
     "-g"
    ]
   },
-  "model_calc_clip": {
-   "id": "main/tu048",
-   "ordinal": 48,
-   "path": "src/main/model_calc_clip.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/4",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "pxy_profile_049": {
-   "id": "main/tu049",
-   "ordinal": 49,
-   "path": "src/main/pxy_profile_049.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/3",
-   "assembler_options": [
-    "-g"
-   ]
-  },
   "heap_test": {
    "id": "main/tu050",
    "ordinal": 50,
@@ -964,7 +832,7 @@
   "tu051": {
    "id": "main/tu051",
    "ordinal": 51,
-   "path": "src/main/tu051.c",
+   "path": "src/main/screenMonitor.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1021,7 +889,7 @@
   "game_over_059": {
    "id": "main/tu053",
    "ordinal": 53,
-   "path": "src/main/game_over_059.c",
+   "path": "src/main/characterResourceTable.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1050,7 +918,7 @@
   "tu054": {
    "id": "main/tu054",
    "ordinal": 54,
-   "path": "src/main/tu054.c",
+   "path": "src/main/xglCdReadQueue.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1077,7 +945,7 @@
   "tu055": {
    "id": "main/tu055",
    "ordinal": 55,
-   "path": "src/main/tu055.c",
+   "path": "src/main/poolBlock.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1132,7 +1000,7 @@
   "tu057": {
    "id": "main/tu057",
    "ordinal": 57,
-   "path": "src/main/tu057.c",
+   "path": "src/main/soundCommand.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1157,62 +1025,10 @@
     "-g"
    ]
   },
-  "tu058": {
-   "id": "main/tu058",
-   "ordinal": 58,
-   "path": "src/main/tu058.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".rodata": "asm",
-    ".sdata": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/10",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "tu059": {
-   "id": "main/tu059",
-   "ordinal": 59,
-   "path": "src/main/tu059.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/7",
-   "assembler_options": [
-    "-g"
-   ]
-  },
   "tu062": {
    "id": "main/tu062",
    "ordinal": 62,
-   "path": "src/main/tu062.c",
+   "path": "src/main/debugMessagePrint.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1239,7 +1055,7 @@
   "tu063": {
    "id": "main/tu063",
    "ordinal": 63,
-   "path": "src/main/tu063.c",
+   "path": "src/main/debugMenus.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1263,65 +1079,10 @@
     "-g"
    ]
   },
-  "tu064": {
-   "id": "main/tu064",
-   "ordinal": 64,
-   "path": "src/main/tu064.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".data": "asm",
-    ".rodata": "asm",
-    ".sdata": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/14",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "tu065": {
-   "id": "main/tu065",
-   "ordinal": 65,
-   "path": "src/main/tu065.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".data": "asm",
-    ".rodata": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/16",
-   "assembler_options": [
-    "-g"
-   ]
-  },
   "tu066": {
    "id": "main/tu066",
    "ordinal": 66,
-   "path": "src/main/tu066.c",
+   "path": "src/main/gameScene.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1350,7 +1111,7 @@
   "tu067": {
    "id": "main/tu067",
    "ordinal": 67,
-   "path": "src/main/tu067.c",
+   "path": "src/main/stageState.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1406,61 +1167,10 @@
     "-g"
    ]
   },
-  "tu069": {
-   "id": "main/tu069",
-   "ordinal": 69,
-   "path": "src/main/tu069.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".lit4": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/1",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "tu070": {
-   "id": "main/tu070",
-   "ordinal": 70,
-   "path": "src/main/tu070.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/5",
-   "assembler_options": [
-    "-g"
-   ]
-  },
   "tu071": {
    "id": "main/tu071",
    "ordinal": 71,
-   "path": "src/main/tu071.c",
+   "path": "src/main/spawnSlotSetters.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1485,7 +1195,7 @@
   "tu072": {
    "id": "main/tu072",
    "ordinal": 72,
-   "path": "src/main/tu072.c",
+   "path": "src/main/stepMove.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1510,7 +1220,7 @@
   "tu073": {
    "id": "main/tu073",
    "ordinal": 73,
-   "path": "src/main/tu073.c",
+   "path": "src/main/mapUnitHelpers.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1537,7 +1247,7 @@
   "tu074": {
    "id": "main/tu074",
    "ordinal": 74,
-   "path": "src/main/tu074.c",
+   "path": "src/main/pickupCreate.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1564,7 +1274,7 @@
   "tu075": {
    "id": "main/tu075",
    "ordinal": 75,
-   "path": "src/main/tu075.c",
+   "path": "src/main/pickupHandlers.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1590,7 +1300,7 @@
   "tu076": {
    "id": "main/tu076",
    "ordinal": 76,
-   "path": "src/main/tu076.c",
+   "path": "src/main/breakablePart.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1613,62 +1323,10 @@
     "-g"
    ]
   },
-  "tu077": {
-   "id": "main/tu077",
-   "ordinal": 77,
-   "path": "src/main/tu077.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".data": "asm",
-    ".lit4": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/12",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "tu078": {
-   "id": "main/tu078",
-   "ordinal": 78,
-   "path": "src/main/tu078.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/4",
-   "assembler_options": [
-    "-g"
-   ]
-  },
   "tu081": {
    "id": "main/tu081",
    "ordinal": 81,
-   "path": "src/main/tu081.c",
+   "path": "src/main/terminalObject.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1695,7 +1353,7 @@
   "tu082": {
    "id": "main/tu082",
    "ordinal": 82,
-   "path": "src/main/tu082.c",
+   "path": "src/main/treasureBoxSpawn.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1723,7 +1381,7 @@
   "tu083": {
    "id": "main/tu083",
    "ordinal": 83,
-   "path": "src/main/tu083.c",
+   "path": "src/main/treasureBoxHandlers.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1749,7 +1407,7 @@
   "tu088": {
    "id": "main/tu088",
    "ordinal": 88,
-   "path": "src/main/tu088.c",
+   "path": "src/main/slotObjectNatives.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1776,7 +1434,7 @@
   "tu094": {
    "id": "main/tu094",
    "ordinal": 94,
-   "path": "src/main/tu094.c",
+   "path": "src/main/scriptStoredValue.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1802,7 +1460,7 @@
   "tu098": {
    "id": "main/tu098",
    "ordinal": 98,
-   "path": "src/main/tu098.c",
+   "path": "src/main/gameRoutineStack.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1829,7 +1487,7 @@
   "tu099": {
    "id": "main/tu099",
    "ordinal": 99,
-   "path": "src/main/tu099.c",
+   "path": "src/main/sbNativeOwners.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1858,7 +1516,7 @@
   "tu100": {
    "id": "main/tu100",
    "ordinal": 100,
-   "path": "src/main/tu100.c",
+   "path": "src/main/soundCue.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1888,7 +1546,7 @@
   "tu101": {
    "id": "main/tu101",
    "ordinal": 101,
-   "path": "src/main/tu101.c",
+   "path": "src/main/nameMap.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1914,7 +1572,7 @@
   "tu102": {
    "id": "main/tu102",
    "ordinal": 102,
-   "path": "src/main/tu102.c",
+   "path": "src/main/mapUnitTables.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1941,7 +1599,7 @@
   "tu103": {
    "id": "main/tu103",
    "ordinal": 103,
-   "path": "src/main/tu103.c",
+   "path": "src/main/rgDispModelRecord.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -1967,7 +1625,7 @@
   "tu104": {
    "id": "main/tu104",
    "ordinal": 104,
-   "path": "src/main/tu104.c",
+   "path": "src/main/interactTargets.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2025,7 +1683,7 @@
   "tu116": {
    "id": "main/tu116",
    "ordinal": 116,
-   "path": "src/main/tu116.c",
+   "path": "src/main/drawArea.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2050,7 +1708,7 @@
   "sef_117": {
    "id": "main/tu117",
    "ordinal": 117,
-   "path": "src/main/sef_117.c",
+   "path": "src/main/sefSystemReset.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2076,7 +1734,7 @@
   "tu118": {
    "id": "main/tu118",
    "ordinal": 118,
-   "path": "src/main/tu118.c",
+   "path": "src/main/sefEffectRuntime.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2103,7 +1761,7 @@
   "tu119": {
    "id": "main/tu119",
    "ordinal": 119,
-   "path": "src/main/tu119.c",
+   "path": "src/main/sefLinkedObject.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2162,7 +1820,7 @@
   "sef_print_121": {
    "id": "main/tu121",
    "ordinal": 121,
-   "path": "src/main/sef_print_121.c",
+   "path": "src/main/traceLog.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2188,7 +1846,7 @@
   "sdv_packet": {
    "id": "main/tu126",
    "ordinal": 126,
-   "path": "src/main/sdv_packet.c",
+   "path": "src/main/sdvFlareTable.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2213,7 +1871,7 @@
   "tu127": {
    "id": "main/tu127",
    "ordinal": 127,
-   "path": "src/main/tu127.c",
+   "path": "src/main/sdvFlare.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2240,7 +1898,7 @@
   "tu128": {
    "id": "main/tu128",
    "ordinal": 128,
-   "path": "src/main/tu128.c",
+   "path": "src/main/sefEffectTable.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2268,7 +1926,7 @@
   "tu129": {
    "id": "main/tu129",
    "ordinal": 129,
-   "path": "src/main/tu129.c",
+   "path": "src/main/sefRibbon.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2295,7 +1953,7 @@
   "tu130": {
    "id": "main/tu130",
    "ordinal": 130,
-   "path": "src/main/tu130.c",
+   "path": "src/main/sdvFlareAccess.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2395,7 +2053,7 @@
   "tu139": {
    "id": "main/tu139",
    "ordinal": 139,
-   "path": "src/main/tu139.c",
+   "path": "src/main/mmathHermite.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2472,7 +2130,7 @@
   "tu145": {
    "id": "main/tu145",
    "ordinal": 145,
-   "path": "src/main/tu145.c",
+   "path": "src/main/vu0Normalize.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2497,7 +2155,7 @@
   "tu146": {
    "id": "main/tu146",
    "ordinal": 146,
-   "path": "src/main/tu146.c",
+   "path": "src/main/vu0Geometry.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2522,7 +2180,7 @@
   "tu149": {
    "id": "main/tu149",
    "ordinal": 149,
-   "path": "src/main/tu149.c",
+   "path": "src/main/vu0Rotation.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2547,7 +2205,7 @@
   "tu150": {
    "id": "main/tu150",
    "ordinal": 150,
-   "path": "src/main/tu150.c",
+   "path": "src/main/quaternionMatrix.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2570,36 +2228,10 @@
     "-g"
    ]
   },
-  "tu154": {
-   "id": "main/tu154",
-   "ordinal": 154,
-   "path": "src/main/tu154.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".data": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/3",
-   "assembler_options": [
-    "-g"
-   ]
-  },
   "tu155": {
    "id": "main/tu155",
    "ordinal": 155,
-   "path": "src/main/tu155.c",
+   "path": "src/main/battleResultScreen.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2628,7 +2260,7 @@
   "tu156": {
    "id": "main/tu156",
    "ordinal": 156,
-   "path": "src/main/tu156.c",
+   "path": "src/main/fontWidth.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2653,7 +2285,7 @@
   "tu157": {
    "id": "main/tu157",
    "ordinal": 157,
-   "path": "src/main/tu157.c",
+   "path": "src/main/memPool.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2679,7 +2311,7 @@
   "tu158": {
    "id": "main/tu158",
    "ordinal": 158,
-   "path": "src/main/tu158.c",
+   "path": "src/main/systemMessageTable.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2705,7 +2337,7 @@
   "tu159": {
    "id": "main/tu159",
    "ordinal": 159,
-   "path": "src/main/tu159.c",
+   "path": "src/main/menuBackground.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2731,7 +2363,7 @@
   "tu160": {
    "id": "main/tu160",
    "ordinal": 160,
-   "path": "src/main/tu160.c",
+   "path": "src/main/padStatus.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2762,7 +2394,7 @@
   "tu161": {
    "id": "main/tu161",
    "ordinal": 161,
-   "path": "src/main/tu161.c",
+   "path": "src/main/xglFontEscape.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2788,7 +2420,7 @@
   "tu162": {
    "id": "main/tu162",
    "ordinal": 162,
-   "path": "src/main/tu162.c",
+   "path": "src/main/fontQueue.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2815,7 +2447,7 @@
   "tu163": {
    "id": "main/tu163",
    "ordinal": 163,
-   "path": "src/main/tu163.c",
+   "path": "src/main/shardField.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2843,7 +2475,7 @@
   "tu164": {
    "id": "main/tu164",
    "ordinal": 164,
-   "path": "src/main/tu164.c",
+   "path": "src/main/controllerScreen.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2869,7 +2501,7 @@
   "tu165": {
    "id": "main/tu165",
    "ordinal": 165,
-   "path": "src/main/tu165.c",
+   "path": "src/main/skillBoardBackground.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2898,7 +2530,7 @@
   "tu166": {
    "id": "main/tu166",
    "ordinal": 166,
-   "path": "src/main/tu166.c",
+   "path": "src/main/cameraActor.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2925,7 +2557,7 @@
   "tu167": {
    "id": "main/tu167",
    "ordinal": 167,
-   "path": "src/main/tu167.c",
+   "path": "src/main/skillBoardFade.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2950,7 +2582,7 @@
   "tu168": {
    "id": "main/tu168",
    "ordinal": 168,
-   "path": "src/main/tu168.c",
+   "path": "src/main/skillBoardDraw.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -2976,7 +2608,7 @@
   "tu169": {
    "id": "main/tu169",
    "ordinal": 169,
-   "path": "src/main/tu169.c",
+   "path": "src/main/menuStatusWindows.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -3001,60 +2633,10 @@
     "-g"
    ]
   },
-  "tu172": {
-   "id": "main/tu172",
-   "ordinal": 172,
-   "path": "src/main/tu172.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/4",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "tu173": {
-   "id": "main/tu173",
-   "ordinal": 173,
-   "path": "src/main/tu173.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/8",
-   "assembler_options": [
-    "-g"
-   ]
-  },
   "tu174": {
    "id": "main/tu174",
    "ordinal": 174,
-   "path": "src/main/tu174.c",
+   "path": "src/main/helpLine.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -3081,7 +2663,7 @@
   "tu175": {
    "id": "main/tu175",
    "ordinal": 175,
-   "path": "src/main/tu175.c",
+   "path": "src/main/keyGuide.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -3108,7 +2690,7 @@
   "tu176": {
    "id": "main/tu176",
    "ordinal": 176,
-   "path": "src/main/tu176.c",
+   "path": "src/main/partyRoster.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -3135,7 +2717,7 @@
   "tu177": {
    "id": "main/tu177",
    "ordinal": 177,
-   "path": "src/main/tu177.c",
+   "path": "src/main/equipSkill.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -3159,38 +2741,10 @@
     "-g"
    ]
   },
-  "tu183": {
-   "id": "main/tu183",
-   "ordinal": 183,
-   "path": "src/main/tu183.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".data": "asm",
-    ".rodata": "asm",
-    ".sdata": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/69",
-   "assembler_options": [
-    "-g"
-   ]
-  },
   "res_get_path": {
    "id": "main/tu184",
    "ordinal": 184,
-   "path": "src/main/res_get_path.c",
+   "path": "src/main/saveScreen.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -3218,7 +2772,7 @@
   "tu185": {
    "id": "main/tu185",
    "ordinal": 185,
-   "path": "src/main/tu185.c",
+   "path": "src/main/pagedTable.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -3246,7 +2800,7 @@
   "tu186": {
    "id": "main/tu186",
    "ordinal": 186,
-   "path": "src/main/tu186.c",
+   "path": "src/main/partyNatives.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -3271,7 +2825,7 @@
   "tu187": {
    "id": "main/tu187",
    "ordinal": 187,
-   "path": "src/main/tu187.c",
+   "path": "src/main/shopScreen.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -3300,7 +2854,7 @@
   "tu188": {
    "id": "main/tu188",
    "ordinal": 188,
-   "path": "src/main/tu188.c",
+   "path": "src/main/xglFontDraw.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -3327,7 +2881,7 @@
   "tu189": {
    "id": "main/tu189",
    "ordinal": 189,
-   "path": "src/main/tu189.c",
+   "path": "src/main/xglFontQueue.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -3352,7 +2906,7 @@
   "tu190": {
    "id": "main/tu190",
    "ordinal": 190,
-   "path": "src/main/tu190.c",
+   "path": "src/main/portraitCell.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -3378,7 +2932,7 @@
   "tu193": {
    "id": "main/tu193",
    "ordinal": 193,
-   "path": "src/main/tu193.c",
+   "path": "src/main/sceneList.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -3488,7 +3042,7 @@
   "tu199": {
    "id": "main/tu199",
    "ordinal": 199,
-   "path": "src/main/tu199.c",
+   "path": "src/main/gifFade.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -3569,7 +3123,7 @@
   "tu202": {
    "id": "main/tu202",
    "ordinal": 202,
-   "path": "src/main/tu202.c",
+   "path": "src/main/motionViewerMenu.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -3599,7 +3153,7 @@
   "tu203": {
    "id": "main/tu203",
    "ordinal": 203,
-   "path": "src/main/tu203.c",
+   "path": "src/main/movieList.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -3798,7 +3352,7 @@
   "tu215": {
    "id": "main/tu215",
    "ordinal": 215,
-   "path": "src/main/tu215.c",
+   "path": "src/main/xenoActorAdxSound.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -3824,7 +3378,7 @@
   "tu216": {
    "id": "main/tu216",
    "ordinal": 216,
-   "path": "src/main/tu216.c",
+   "path": "src/main/xglCdReadRing.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -3960,7 +3514,7 @@
   "tu221": {
    "id": "main/tu221",
    "ordinal": 221,
-   "path": "src/main/tu221.c",
+   "path": "src/main/debugTestMenu.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4066,7 +3620,7 @@
   "nml_packet_add_225": {
    "id": "main/tu225",
    "ordinal": 225,
-   "path": "src/main/nml_packet_add_225.c",
+   "path": "src/main/waterPacketSend.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4094,7 +3648,7 @@
   "m_math_235": {
    "id": "main/tu235",
    "ordinal": 235,
-   "path": "src/main/m_se_obj.c",
+   "path": "src/main/mmathMatrixBetweenVectors.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4121,7 +3675,7 @@
   "tu236": {
    "id": "main/tu236",
    "ordinal": 236,
-   "path": "src/main/tu236.c",
+   "path": "src/main/battleActorSlots.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4149,7 +3703,7 @@
   "tu237": {
    "id": "main/tu237",
    "ordinal": 237,
-   "path": "src/main/tu237.c",
+   "path": "src/main/battleMode.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4173,121 +3727,10 @@
     "-g"
    ]
   },
-  "tu238": {
-   "id": "main/tu238",
-   "ordinal": 238,
-   "path": "src/main/tu238.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".data": "asm",
-    ".rodata": "asm",
-    ".lit4": "asm",
-    ".sbss": "asm",
-    ".bss": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/50",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "tu239": {
-   "id": "main/tu239",
-   "ordinal": 239,
-   "path": "src/main/tu239.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".data": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/7",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "tu242": {
-   "id": "main/tu242",
-   "ordinal": 242,
-   "path": "src/main/tu242.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".data": "asm",
-    ".rodata": "asm",
-    ".sbss": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/13",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "tu243": {
-   "id": "main/tu243",
-   "ordinal": 243,
-   "path": "src/main/tu243.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".data": "asm",
-    ".rodata": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/3",
-   "assembler_options": [
-    "-g"
-   ]
-  },
   "tu244": {
    "id": "main/tu244",
    "ordinal": 244,
-   "path": "src/main/tu244.c",
+   "path": "src/main/battleCamShotState.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4346,7 +3789,7 @@
   "tu246": {
    "id": "main/tu246",
    "ordinal": 246,
-   "path": "src/main/tu246.c",
+   "path": "src/main/mapProbe.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4375,7 +3818,7 @@
   "tu247": {
    "id": "main/tu247",
    "ordinal": 247,
-   "path": "src/main/tu247.c",
+   "path": "src/main/xglPointSegment.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4400,7 +3843,7 @@
   "tu248": {
    "id": "main/tu248",
    "ordinal": 248,
-   "path": "src/main/tu248.c",
+   "path": "src/main/xglVectorAngles.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4425,7 +3868,7 @@
   "tu249": {
    "id": "main/tu249",
    "ordinal": 249,
-   "path": "src/main/tu249.c",
+   "path": "src/main/cameraBlend.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4454,7 +3897,7 @@
   "tu250": {
    "id": "main/tu250",
    "ordinal": 250,
-   "path": "src/main/tu250.c",
+   "path": "src/main/progressCurve.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4472,90 +3915,6 @@
    "evidence": "reports/x3-compiler-calibration.md",
    "all_functions_accepted": false,
    "accepted_functions": "0/3",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "tu251": {
-   "id": "main/tu251",
-   "ordinal": 251,
-   "path": "src/main/tu251.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".rodata": "asm",
-    ".lit4": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/7",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "tu252": {
-   "id": "main/tu252",
-   "ordinal": 252,
-   "path": "src/main/tu252.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".data": "asm",
-    ".rodata": "asm",
-    ".lit4": "asm",
-    ".sbss": "asm",
-    ".bss": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/6",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "tu257": {
-   "id": "main/tu257",
-   "ordinal": 257,
-   "path": "src/main/tu257.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".data": "asm",
-    ".sdata": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/4",
    "assembler_options": [
     "-g"
    ]
@@ -4593,7 +3952,7 @@
   "distance": {
    "id": "main/tu261",
    "ordinal": 261,
-   "path": "src/main/distance.c",
+   "path": "src/main/vec2.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4618,7 +3977,7 @@
   "tu262": {
    "id": "main/tu262",
    "ordinal": 262,
-   "path": "src/main/tu262.c",
+   "path": "src/main/cameraTrack.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4649,7 +4008,7 @@
   "tu263": {
    "id": "main/tu263",
    "ordinal": 263,
-   "path": "src/main/tu263.c",
+   "path": "src/main/battleCameraFraming.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4675,7 +4034,7 @@
   "tu264": {
    "id": "main/tu264",
    "ordinal": 264,
-   "path": "src/main/tu264.c",
+   "path": "src/main/cameraViewFit.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4705,7 +4064,7 @@
   "tu267": {
    "id": "main/tu267",
    "ordinal": 267,
-   "path": "src/main/tu267.c",
+   "path": "src/main/buttonPicture.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4731,7 +4090,7 @@
   "tu268": {
    "id": "main/tu268",
    "ordinal": 268,
-   "path": "src/main/tu268.c",
+   "path": "src/main/npcBalloon.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4757,7 +4116,7 @@
   "tu269": {
    "id": "main/tu269",
    "ordinal": 269,
-   "path": "src/main/tu269.c",
+   "path": "src/main/xglCameraProjection.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4782,7 +4141,7 @@
   "tu270": {
    "id": "main/tu270",
    "ordinal": 270,
-   "path": "src/main/tu270.c",
+   "path": "src/main/xglStudioCamera.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4808,7 +4167,7 @@
   "tu271": {
    "id": "main/tu271",
    "ordinal": 271,
-   "path": "src/main/tu271.c",
+   "path": "src/main/textStepMeasure.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4833,7 +4192,7 @@
   "tu272": {
    "id": "main/tu272",
    "ordinal": 272,
-   "path": "src/main/tu272.c",
+   "path": "src/main/facePicture.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4860,7 +4219,7 @@
   "tu273": {
    "id": "main/tu273",
    "ordinal": 273,
-   "path": "src/main/tu273.c",
+   "path": "src/main/faceEntry.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4878,86 +4237,6 @@
    "evidence": "reports/x3-compiler-calibration.md",
    "all_functions_accepted": false,
    "accepted_functions": "0/3",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "tu274": {
-   "id": "main/tu274",
-   "ordinal": 274,
-   "path": "src/main/tu274.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".data": "asm",
-    ".rodata": "asm",
-    ".sdata": "asm",
-    ".bss": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/12",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "tu275": {
-   "id": "main/tu275",
-   "ordinal": 275,
-   "path": "src/main/tu275.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/3",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "tu276": {
-   "id": "main/tu276",
-   "ordinal": 276,
-   "path": "src/main/tu276.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".lit4": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/5",
    "assembler_options": [
     "-g"
    ]
@@ -4965,7 +4244,7 @@
   "tu277": {
    "id": "main/tu277",
    "ordinal": 277,
-   "path": "src/main/tu277.c",
+   "path": "src/main/talkPartner.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -4991,7 +4270,7 @@
   "tu278": {
    "id": "main/tu278",
    "ordinal": 278,
-   "path": "src/main/tu278.c",
+   "path": "src/main/textStep.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -5020,7 +4299,7 @@
   "tu279": {
    "id": "main/tu279",
    "ordinal": 279,
-   "path": "src/main/tu279.c",
+   "path": "src/main/textStepState.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -5046,7 +4325,7 @@
   "tu280": {
    "id": "main/tu280",
    "ordinal": 280,
-   "path": "src/main/tu280.c",
+   "path": "src/main/textPacketList.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -5071,7 +4350,7 @@
   "tu281": {
    "id": "main/tu281",
    "ordinal": 281,
-   "path": "src/main/tu281.c",
+   "path": "src/main/textStepRows.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -5096,7 +4375,7 @@
   "tu287": {
    "id": "main/tu287",
    "ordinal": 287,
-   "path": "src/main/tu287.c",
+   "path": "src/main/selectBox.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -5120,35 +4399,10 @@
     "-g"
    ]
   },
-  "tu288": {
-   "id": "main/tu288",
-   "ordinal": 288,
-   "path": "src/main/tu288.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/5",
-   "assembler_options": [
-    "-g"
-   ]
-  },
   "tu291": {
    "id": "main/tu291",
    "ordinal": 291,
-   "path": "src/main/tu291.c",
+   "path": "src/main/balloonTail.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -5175,7 +4429,7 @@
   "tu294": {
    "id": "main/tu294",
    "ordinal": 294,
-   "path": "src/main/tu294.c",
+   "path": "src/main/messageControl.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -5203,7 +4457,7 @@
   "tu295": {
    "id": "main/tu295",
    "ordinal": 295,
-   "path": "src/main/tu295.c",
+   "path": "src/main/balloonCompositor.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -5232,7 +4486,7 @@
   "tu296": {
    "id": "main/tu296",
    "ordinal": 296,
-   "path": "src/main/tu296.c",
+   "path": "src/main/mapCollision.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -5257,7 +4511,7 @@
   "tu297": {
    "id": "main/tu297",
    "ordinal": 297,
-   "path": "src/main/tu297.c",
+   "path": "src/main/pathAgent.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -5285,7 +4539,7 @@
   "tu298": {
    "id": "main/tu298",
    "ordinal": 298,
-   "path": "src/main/tu298.c",
+   "path": "src/main/fieldAiSlots.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -5315,7 +4569,7 @@
   "tu305": {
    "id": "main/tu305",
    "ordinal": 305,
-   "path": "src/main/tu305.c",
+   "path": "src/main/walkMesh.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -5341,7 +4595,7 @@
   "tu306": {
    "id": "main/tu306",
    "ordinal": 306,
-   "path": "src/main/tu306.c",
+   "path": "src/main/actorMotionLength.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -5366,7 +4620,7 @@
   "tu307": {
    "id": "main/tu307",
    "ordinal": 307,
-   "path": "src/main/tu307.c",
+   "path": "src/main/xzSegmentBox.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -5391,7 +4645,7 @@
   "tu308": {
    "id": "main/tu308",
    "ordinal": 308,
-   "path": "src/main/tu308.c",
+   "path": "src/main/xzVector.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -5417,7 +4671,7 @@
   "tu309": {
    "id": "main/tu309",
    "ordinal": 309,
-   "path": "src/main/tu309.c",
+   "path": "src/main/cycleStep.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -5442,7 +4696,7 @@
   "tu310": {
    "id": "main/tu310",
    "ordinal": 310,
-   "path": "src/main/tu310.c",
+   "path": "src/main/effectTestPages.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -5472,7 +4726,7 @@
   "tu322": {
    "id": "main/tu322",
    "ordinal": 322,
-   "path": "src/main/tu322.c",
+   "path": "src/main/channelTableDebug.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -5500,7 +4754,7 @@
   "tu323": {
    "id": "main/tu323",
    "ordinal": 323,
-   "path": "src/main/tu323.c",
+   "path": "src/main/cyclicValue.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -5525,7 +4779,7 @@
   "XenoActorUnpack": {
    "id": "main/tu324",
    "ordinal": 324,
-   "path": "src/main/XenoActorUnpack.c",
+   "path": "src/main/actorGroundShadow.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -5610,7 +4864,7 @@
   "tu327": {
    "id": "main/tu327",
    "ordinal": 327,
-   "path": "src/main/tu327.c",
+   "path": "src/main/xenoActorState.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -5635,7 +4889,7 @@
   "tu328": {
    "id": "main/tu328",
    "ordinal": 328,
-   "path": "src/main/tu328.c",
+   "path": "src/main/xrgObjectParts.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -5654,61 +4908,6 @@
    "evidence": "reports/x3-compiler-calibration.md",
    "all_functions_accepted": false,
    "accepted_functions": "0/7",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "xenoActorLight": {
-   "id": "main/tu329",
-   "ordinal": 329,
-   "path": "src/main/xenoActorLight.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".data": "asm",
-    ".rodata": "asm",
-    ".lit4": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/23",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "tu330": {
-   "id": "main/tu330",
-   "ordinal": 330,
-   "path": "src/main/tu330.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".lit4": "asm",
-    ".bss": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/3",
    "assembler_options": [
     "-g"
    ]
@@ -6153,7 +5352,7 @@
   "tu347": {
    "id": "main/tu347",
    "ordinal": 347,
-   "path": "src/main/tu347.c",
+   "path": "src/main/undulateFlags.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6178,7 +5377,7 @@
   "tu348": {
    "id": "main/tu348",
    "ordinal": 348,
-   "path": "src/main/tu348.c",
+   "path": "src/main/undulatePoints.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6205,7 +5404,7 @@
   "tu349": {
    "id": "main/tu349",
    "ordinal": 349,
-   "path": "src/main/tu349.c",
+   "path": "src/main/elevator.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6232,7 +5431,7 @@
   "tu350": {
    "id": "main/tu350",
    "ordinal": 350,
-   "path": "src/main/tu350.c",
+   "path": "src/main/mapProbeTransform.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6258,7 +5457,7 @@
   "tu351": {
    "id": "main/tu351",
    "ordinal": 351,
-   "path": "src/main/tu351.c",
+   "path": "src/main/mapProbeCollision.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6312,63 +5511,10 @@
     "-g"
    ]
   },
-  "tu353": {
-   "id": "main/tu353",
-   "ordinal": 353,
-   "path": "src/main/tu353.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/11",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "tu354": {
-   "id": "main/tu354",
-   "ordinal": 354,
-   "path": "src/main/tu354.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".data": "asm",
-    ".rodata": "asm",
-    ".sdata": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/4",
-   "assembler_options": [
-    "-g"
-   ]
-  },
   "tu355": {
    "id": "main/tu355",
    "ordinal": 355,
-   "path": "src/main/tu355.c",
+   "path": "src/main/debugPadMenu.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6394,7 +5540,7 @@
   "tu356": {
    "id": "main/tu356",
    "ordinal": 356,
-   "path": "src/main/tu356.c",
+   "path": "src/main/menuCursor.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6419,7 +5565,7 @@
   "tu357": {
    "id": "main/tu357",
    "ordinal": 357,
-   "path": "src/main/tu357.c",
+   "path": "src/main/hudScene.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6447,7 +5593,7 @@
   "tu358": {
    "id": "main/tu358",
    "ordinal": 358,
-   "path": "src/main/tu358.c",
+   "path": "src/main/turnOrderEntry.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6474,7 +5620,7 @@
   "tu359": {
    "id": "main/tu359",
    "ordinal": 359,
-   "path": "src/main/tu359.c",
+   "path": "src/main/boostGauge.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6502,7 +5648,7 @@
   "tu360": {
    "id": "main/tu360",
    "ordinal": 360,
-   "path": "src/main/tu360.c",
+   "path": "src/main/submitWrappers.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6527,7 +5673,7 @@
   "tu361": {
    "id": "main/tu361",
    "ordinal": 361,
-   "path": "src/main/tu361.c",
+   "path": "src/main/sceneStateLayout.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6553,7 +5699,7 @@
   "tu364": {
    "id": "main/tu364",
    "ordinal": 364,
-   "path": "src/main/tu364.c",
+   "path": "src/main/njPlaneStorage.c",
    "kind": "data-only",
    "category": "game",
    "in_scope": true,
@@ -6579,7 +5725,7 @@
   "tu365": {
    "id": "main/tu365",
    "ordinal": 365,
-   "path": "src/main/tu365.c",
+   "path": "src/main/mrPackPlaneState.c",
    "kind": "data-only",
    "category": "game",
    "in_scope": true,
@@ -6604,7 +5750,7 @@
   "tu366": {
    "id": "main/tu366",
    "ordinal": 366,
-   "path": "src/main/tu366.c",
+   "path": "src/main/mrPackWork.c",
    "kind": "data-only",
    "category": "game",
    "in_scope": true,
@@ -6630,7 +5776,7 @@
   "tu367": {
    "id": "main/tu367",
    "ordinal": 367,
-   "path": "src/main/tu367.c",
+   "path": "src/main/sceneStateBlock.c",
    "kind": "data-only",
    "category": "game",
    "in_scope": true,
@@ -6655,7 +5801,7 @@
   "tu368": {
    "id": "main/tu368",
    "ordinal": 368,
-   "path": "src/main/tu368.c",
+   "path": "src/main/battleMarkerData.c",
    "kind": "data-only",
    "category": "game",
    "in_scope": true,
@@ -6681,7 +5827,7 @@
   "tu369": {
    "id": "main/tu369",
    "ordinal": 369,
-   "path": "src/main/tu369.c",
+   "path": "src/main/damageNumbers.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6709,7 +5855,7 @@
   "tu370": {
    "id": "main/tu370",
    "ordinal": 370,
-   "path": "src/main/tu370.c",
+   "path": "src/main/hudBarsAndBanner.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6736,7 +5882,7 @@
   "tu373": {
    "id": "main/tu373",
    "ordinal": 373,
-   "path": "src/main/tu373.c",
+   "path": "src/main/digitReadout.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6763,7 +5909,7 @@
   "tu374": {
    "id": "main/tu374",
    "ordinal": 374,
-   "path": "src/main/tu374.c",
+   "path": "src/main/battleHudWidgets.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6793,7 +5939,7 @@
   "tu375": {
    "id": "main/tu375",
    "ordinal": 375,
-   "path": "src/main/tu375.c",
+   "path": "src/main/hudBanner.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6820,7 +5966,7 @@
   "tu376": {
    "id": "main/tu376",
    "ordinal": 376,
-   "path": "src/main/tu376.c",
+   "path": "src/main/njPlaneTint.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6846,7 +5992,7 @@
   "tu377": {
    "id": "main/tu377",
    "ordinal": 377,
-   "path": "src/main/tu377.c",
+   "path": "src/main/menuPad.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6873,7 +6019,7 @@
   "tu378": {
    "id": "main/tu378",
    "ordinal": 378,
-   "path": "src/main/tu378.c",
+   "path": "src/main/listCursor.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6899,7 +6045,7 @@
   "tu379": {
    "id": "main/tu379",
    "ordinal": 379,
-   "path": "src/main/tu379.c",
+   "path": "src/main/itemNameLookup.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6925,7 +6071,7 @@
   "tu380": {
    "id": "main/tu380",
    "ordinal": 380,
-   "path": "src/main/tu380.c",
+   "path": "src/main/databaseData.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6952,7 +6098,7 @@
   "tu381": {
    "id": "main/tu381",
    "ordinal": 381,
-   "path": "src/main/tu381.c",
+   "path": "src/main/jpegLoad.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -6976,60 +6122,10 @@
     "-g"
    ]
   },
-  "tu382": {
-   "id": "main/tu382",
-   "ordinal": 382,
-   "path": "src/main/tu382.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/3",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "tu383": {
-   "id": "main/tu383",
-   "ordinal": 383,
-   "path": "src/main/tu383.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/4",
-   "assembler_options": [
-    "-g"
-   ]
-  },
   "tu384": {
    "id": "main/tu384",
    "ordinal": 384,
-   "path": "src/main/tu384.c",
+   "path": "src/main/planeHost.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -7054,7 +6150,7 @@
   "tu385": {
    "id": "main/tu385",
    "ordinal": 385,
-   "path": "src/main/tu385.c",
+   "path": "src/main/listFrame.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -7079,7 +6175,7 @@
   "tu386": {
    "id": "main/tu386",
    "ordinal": 386,
-   "path": "src/main/tu386.c",
+   "path": "src/main/sineWaves.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -7106,7 +6202,7 @@
   "tu387": {
    "id": "main/tu387",
    "ordinal": 387,
-   "path": "src/main/tu387.c",
+   "path": "src/main/databaseScreen.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -7133,7 +6229,7 @@
   "tu388": {
    "id": "main/tu388",
    "ordinal": 388,
-   "path": "src/main/tu388.c",
+   "path": "src/main/dataMode.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -7163,7 +6259,7 @@
   "tu389": {
    "id": "main/tu389",
    "ordinal": 389,
-   "path": "src/main/tu389.c",
+   "path": "src/main/xglDirectQueueRecords.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -7218,7 +6314,7 @@
   "tu391": {
    "id": "main/tu391",
    "ordinal": 391,
-   "path": "src/main/tu391.c",
+   "path": "src/main/databaseNatives.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -7244,7 +6340,7 @@
   "tu392": {
    "id": "main/tu392",
    "ordinal": 392,
-   "path": "src/main/tu392.c",
+   "path": "src/main/segmentFile.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -7300,68 +6396,10 @@
     "-g"
    ]
   },
-  "tu394": {
-   "id": "main/tu394",
-   "ordinal": 394,
-   "path": "src/main/tu394.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".data": "asm",
-    ".rodata": "asm",
-    ".sdata": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/4",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "tu395": {
-   "id": "main/tu395",
-   "ordinal": 395,
-   "path": "src/main/tu395.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".data": "asm",
-    ".rodata": "asm",
-    ".sdata": "asm",
-    ".sbss": "asm",
-    ".bss": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/4",
-   "assembler_options": [
-    "-g"
-   ]
-  },
   "tu396": {
    "id": "main/tu396",
    "ordinal": 396,
-   "path": "src/main/tu396.c",
+   "path": "src/main/categoryList.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -7390,7 +6428,7 @@
   "tu397": {
    "id": "main/tu397",
    "ordinal": 397,
-   "path": "src/main/tu397.c",
+   "path": "src/main/dbEntryViewer.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -7420,7 +6458,7 @@
   "tu398": {
    "id": "main/tu398",
    "ordinal": 398,
-   "path": "src/main/tu398.c",
+   "path": "src/main/modelViewer.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -7450,7 +6488,7 @@
   "tu399": {
    "id": "main/tu399",
    "ordinal": 399,
-   "path": "src/main/tu399.c",
+   "path": "src/main/dbEntryList.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -7478,7 +6516,7 @@
   "tu400": {
    "id": "main/tu400",
    "ordinal": 400,
-   "path": "src/main/tu400.c",
+   "path": "src/main/hudSequence.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -7503,38 +6541,10 @@
     "-g"
    ]
   },
-  "tu401": {
-   "id": "main/tu401",
-   "ordinal": 401,
-   "path": "src/main/tu401.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "asm",
-    ".sdata": "asm",
-    ".sbss": "asm",
-    ".bss": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/24",
-   "assembler_options": [
-    "-g"
-   ]
-  },
   "tu405": {
    "id": "main/tu405",
    "ordinal": 405,
-   "path": "src/main/tu405.c",
+   "path": "src/main/sceneEntryLayout.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -7743,7 +6753,7 @@
   "sef_132": {
    "id": "main/tu132",
    "ordinal": 132,
-   "path": "src/main/sef_132.c",
+   "path": "src/main/sefGeometry.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -7765,35 +6775,6 @@
    "evidence": "reports/x3-compiler-calibration.md",
    "all_functions_accepted": false,
    "accepted_functions": "0/56",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "sound_driver": {
-   "id": "main/tu020",
-   "ordinal": 20,
-   "path": "src/main/sound_driver.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "c",
-    ".data": "asm",
-    ".rodata": "asm",
-    ".sdata": "asm",
-    ".bss": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/46",
    "assembler_options": [
     "-g"
    ]
@@ -7891,7 +6872,7 @@
   "tu142": {
    "id": "main/tu142",
    "ordinal": 142,
-   "path": "src/main/tu142.c",
+   "path": "src/main/segmentPick.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -7916,7 +6897,7 @@
   "tu143": {
    "id": "main/tu143",
    "ordinal": 143,
-   "path": "src/main/tu143.c",
+   "path": "src/main/npcBehaviourSetup.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -7971,7 +6952,7 @@
   "tu079": {
    "id": "main/tu079",
    "ordinal": 79,
-   "path": "src/main/tu079.c",
+   "path": "src/main/playerController.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -7999,7 +6980,7 @@
   "tu109": {
    "id": "main/tu109",
    "ordinal": 109,
-   "path": "src/main/tu109.c",
+   "path": "src/main/doorSpawner.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -8057,7 +7038,7 @@
   "movie_player_015": {
    "id": "main/tu015",
    "ordinal": 15,
-   "path": "src/main/movie_player_015.c",
+   "path": "src/main/moviePlayer.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -8167,7 +7148,7 @@
   "tu060": {
    "id": "main/tu060",
    "ordinal": 60,
-   "path": "src/main/tu060.c",
+   "path": "src/main/gameLoopRuntime.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -8195,7 +7176,7 @@
   "tu084": {
    "id": "main/tu084",
    "ordinal": 84,
-   "path": "src/main/tu084.c",
+   "path": "src/main/trap.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -8248,7 +7229,7 @@
   "tu089": {
    "id": "main/tu089",
    "ordinal": 89,
-   "path": "src/main/tu089.c",
+   "path": "src/main/scriptCommandNatives.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -8276,7 +7257,7 @@
   "tu091": {
    "id": "main/tu091",
    "ordinal": 91,
-   "path": "src/main/tu091.c",
+   "path": "src/main/sbRuntimeNatives.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -8304,7 +7285,7 @@
   "tu095": {
    "id": "main/tu095",
    "ordinal": 95,
-   "path": "src/main/tu095.c",
+   "path": "src/main/sbSoundNatives.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -8359,7 +7340,7 @@
   "tu147": {
    "id": "main/tu147",
    "ordinal": 147,
-   "path": "src/main/tu147.c",
+   "path": "src/main/quaternionAxis.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -8385,7 +7366,7 @@
   "tu178": {
    "id": "main/tu178",
    "ordinal": 178,
-   "path": "src/main/tu178.c",
+   "path": "src/main/mcSaveImage.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -8412,7 +7393,7 @@
   "xgl_cd_clock": {
    "id": "main/tu180",
    "ordinal": 180,
-   "path": "src/main/xgl_cd_clock.c",
+   "path": "src/main/optionsSceneReturn.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -8439,7 +7420,7 @@
   "tu191": {
    "id": "main/tu191",
    "ordinal": 191,
-   "path": "src/main/tu191.c",
+   "path": "src/main/fontSprite.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -8466,7 +7447,7 @@
   "tu209": {
    "id": "main/tu209",
    "ordinal": 209,
-   "path": "src/main/tu209.c",
+   "path": "src/main/eventClusterRecords.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -8492,7 +7473,7 @@
   "tu240": {
    "id": "main/tu240",
    "ordinal": 240,
-   "path": "src/main/tu240.c",
+   "path": "src/main/battleCamShotLists.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -8518,7 +7499,7 @@
   "tu253": {
    "id": "main/tu253",
    "ordinal": 253,
-   "path": "src/main/tu253.c",
+   "path": "src/main/segmentSpline.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -8543,37 +7524,10 @@
     "-g"
    ]
   },
-  "tu255": {
-   "id": "main/tu255",
-   "ordinal": 255,
-   "path": "src/main/tu255.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "c",
-    ".rodata": "asm",
-    ".sbss": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/23",
-   "assembler_options": [
-    "-g"
-   ]
-  },
   "tu258": {
    "id": "main/tu258",
    "ordinal": 258,
-   "path": "src/main/tu258.c",
+   "path": "src/main/scriptedCamera.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -8599,7 +7553,7 @@
   "tu265": {
    "id": "main/tu265",
    "ordinal": 265,
-   "path": "src/main/tu265.c",
+   "path": "src/main/cameraWave.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -8626,96 +7580,10 @@
     "-g"
    ]
   },
-  "tu282": {
-   "id": "main/tu282",
-   "ordinal": 282,
-   "path": "src/main/tu282.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "c",
-    ".rodata": "asm",
-    ".sdata": "asm",
-    ".data": "asm",
-    ".lit4": "asm",
-    ".sbss": "asm",
-    ".bss": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/66",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "tu285": {
-   "id": "main/tu285",
-   "ordinal": 285,
-   "path": "src/main/tu285.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "c",
-    ".sbss": "asm",
-    ".data": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/6",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "rg_singleton_id": {
-   "id": "main/tu289",
-   "ordinal": 289,
-   "path": "src/main/rg_singleton_id.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "c",
-    ".data": "asm",
-    ".lit4": "asm",
-    ".bss": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/23",
-   "assembler_options": [
-    "-g"
-   ]
-  },
   "tu292": {
    "id": "main/tu292",
    "ordinal": 292,
-   "path": "src/main/tu292.c",
+   "path": "src/main/textPacketWrite.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -8743,7 +7611,7 @@
   "tu299": {
    "id": "main/tu299",
    "ordinal": 299,
-   "path": "src/main/tu299.c",
+   "path": "src/main/slotBehaviours.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -8770,7 +7638,7 @@
   "tu301": {
    "id": "main/tu301",
    "ordinal": 301,
-   "path": "src/main/tu301.c",
+   "path": "src/main/enepcNatives.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -8798,7 +7666,7 @@
   "tu303": {
    "id": "main/tu303",
    "ordinal": 303,
-   "path": "src/main/tu303.c",
+   "path": "src/main/locatorTrigger.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -8826,7 +7694,7 @@
   "tu371": {
    "id": "main/tu371",
    "ordinal": 371,
-   "path": "src/main/tu371.c",
+   "path": "src/main/selectPanel.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -8846,32 +7714,6 @@
    "evidence": "reports/x3-compiler-calibration.md",
    "all_functions_accepted": false,
    "accepted_functions": "0/10",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "tu402": {
-   "id": "main/tu402",
-   "ordinal": 402,
-   "path": "src/main/tu402.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "c",
-    ".bss": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/14",
    "assembler_options": [
     "-g"
    ]
@@ -8902,36 +7744,6 @@
    "evidence": "reports/x3-compiler-calibration.md",
    "all_functions_accepted": false,
    "accepted_functions": "0/40",
-   "assembler_options": [
-    "-g"
-   ]
-  },
-  "srs": {
-   "id": "main/tu151",
-   "ordinal": 151,
-   "path": "src/main/srs.c",
-   "kind": "gcc",
-   "category": "game",
-   "in_scope": true,
-   "mode": "asm",
-   "language": "c",
-   "compiler_profile": "ee-gcc2_96-realconv-lp7",
-   "flags": [
-    "-O2",
-    "-G4"
-   ],
-   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
-   "owners": {
-    ".text": "c",
-    ".data": "asm",
-    ".rodata": "asm",
-    ".sdata": "asm",
-    ".bss": "asm",
-    ".sbss": "asm"
-   },
-   "evidence": "reports/x3-compiler-calibration.md",
-   "all_functions_accepted": false,
-   "accepted_functions": "0/28",
    "assembler_options": [
     "-g"
    ]
@@ -8994,7 +7806,7 @@
   "sb_thread_block": {
    "id": "main/tu409",
    "ordinal": 409,
-   "path": "src/main/sb_thread_block.c",
+   "path": "src/main/battleRequest.c",
    "kind": "data-only",
    "category": "game",
    "in_scope": true,
@@ -9019,7 +7831,7 @@
   "tu362": {
    "id": "main/tu362",
    "ordinal": 362,
-   "path": "src/main/tu362.c",
+   "path": "src/main/hudPanels.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -9050,7 +7862,7 @@
   "tu107": {
    "id": "main/tu107",
    "ordinal": 107,
-   "path": "src/main/tu107.c",
+   "path": "src/main/actorShadow.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -9076,7 +7888,7 @@
   "tu111": {
    "id": "main/tu111",
    "ordinal": 111,
-   "path": "src/main/tu111.c",
+   "path": "src/main/cameraModule.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -9101,7 +7913,7 @@
   "tu110": {
    "id": "main/tu110",
    "ordinal": 110,
-   "path": "src/main/tu110.c",
+   "path": "src/main/cameraScript.c",
    "kind": "gcc",
    "category": "game",
    "in_scope": true,
@@ -9119,6 +7931,630 @@
    "evidence": "reports/x3-compiler-calibration.md",
    "all_functions_accepted": false,
    "accepted_functions": "0/1",
+   "assembler_options": [
+    "-g"
+   ]
+  },
+  "model_calc_clip": {
+   "id": "main/tu048",
+   "ordinal": 48,
+   "path": "src/main/model_calc_clip.c",
+   "kind": "gcc",
+   "category": "game",
+   "in_scope": true,
+   "mode": "asm",
+   "language": "c",
+   "compiler_profile": "ee-gcc2_96-realconv-lp7",
+   "flags": [
+    "-O2",
+    "-G4"
+   ],
+   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
+   "owners": {
+    ".text": "c"
+   },
+   "evidence": "reports/x3-compiler-calibration.md",
+   "all_functions_accepted": false,
+   "accepted_functions": "0/7",
+   "assembler_options": [
+    "-g"
+   ]
+  },
+  "sound_driver": {
+   "id": "main/tu019",
+   "ordinal": 19,
+   "path": "src/main/sound_driver.c",
+   "kind": "gcc",
+   "category": "game",
+   "in_scope": true,
+   "mode": "asm",
+   "language": "c",
+   "compiler_profile": "ee-gcc2_96-realconv-lp7",
+   "flags": [
+    "-O2",
+    "-G4"
+   ],
+   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
+   "owners": {
+    ".text": "c",
+    ".rodata": "asm",
+    ".data": "asm",
+    ".sdata": "asm",
+    ".bss": "asm"
+   },
+   "evidence": "reports/x3-compiler-calibration.md",
+   "all_functions_accepted": false,
+   "accepted_functions": "0/52",
+   "assembler_options": [
+    "-g"
+   ]
+  },
+  "effectScript": {
+   "id": "main/tu058",
+   "ordinal": 58,
+   "path": "src/main/sceneResourceList.c",
+   "kind": "gcc",
+   "category": "game",
+   "in_scope": true,
+   "mode": "asm",
+   "language": "c",
+   "compiler_profile": "ee-gcc2_96-realconv-lp7",
+   "flags": [
+    "-O2",
+    "-G4"
+   ],
+   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
+   "owners": {
+    ".text": "c",
+    ".rodata": "asm",
+    ".sdata": "asm"
+   },
+   "evidence": "reports/x3-compiler-calibration.md",
+   "all_functions_accepted": false,
+   "accepted_functions": "0/17",
+   "assembler_options": [
+    "-g"
+   ]
+  },
+  "bcam": {
+   "id": "main/tu242",
+   "ordinal": 242,
+   "path": "src/main/bcam.c",
+   "kind": "gcc",
+   "category": "game",
+   "in_scope": true,
+   "mode": "asm",
+   "language": "c",
+   "compiler_profile": "ee-gcc2_96-realconv-lp7",
+   "flags": [
+    "-O2",
+    "-G4"
+   ],
+   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
+   "owners": {
+    ".text": "c",
+    ".data": "asm",
+    ".rodata": "asm",
+    ".sbss": "asm",
+    ".sdata": "asm"
+   },
+   "evidence": "reports/x3-compiler-calibration.md",
+   "all_functions_accepted": false,
+   "accepted_functions": "0/16",
+   "assembler_options": [
+    "-g"
+   ]
+  },
+  "cameraView": {
+   "id": "main/tu251",
+   "ordinal": 251,
+   "path": "src/main/cameraView.c",
+   "kind": "gcc",
+   "category": "game",
+   "in_scope": true,
+   "mode": "asm",
+   "language": "c",
+   "compiler_profile": "ee-gcc2_96-realconv-lp7",
+   "flags": [
+    "-O2",
+    "-G4"
+   ],
+   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
+   "owners": {
+    ".text": "c",
+    ".rodata": "asm",
+    ".lit4": "asm",
+    ".data": "asm",
+    ".sbss": "asm",
+    ".bss": "asm",
+    ".sdata": "asm"
+   },
+   "evidence": "reports/x3-compiler-calibration.md",
+   "all_functions_accepted": false,
+   "accepted_functions": "0/13",
+   "assembler_options": [
+    "-g"
+   ]
+  },
+  "cameraScriptNatives": {
+   "id": "main/tu255",
+   "ordinal": 255,
+   "path": "src/main/cameraScriptNatives.c",
+   "kind": "gcc",
+   "category": "game",
+   "in_scope": true,
+   "mode": "asm",
+   "language": "c",
+   "compiler_profile": "ee-gcc2_96-realconv-lp7",
+   "flags": [
+    "-O2",
+    "-G4"
+   ],
+   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
+   "owners": {
+    ".text": "c",
+    ".rodata": "asm",
+    ".sbss": "asm",
+    ".data": "asm",
+    ".sdata": "asm"
+   },
+   "evidence": "reports/x3-compiler-calibration.md",
+   "all_functions_accepted": false,
+   "accepted_functions": "0/27",
+   "assembler_options": [
+    "-g"
+   ]
+  },
+  "idModule": {
+   "id": "main/tu353",
+   "ordinal": 353,
+   "path": "src/main/idModule.c",
+   "kind": "gcc",
+   "category": "game",
+   "in_scope": true,
+   "mode": "asm",
+   "language": "c",
+   "compiler_profile": "ee-gcc2_96-realconv-lp7",
+   "flags": [
+    "-O2",
+    "-G4"
+   ],
+   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
+   "owners": {
+    ".text": "c",
+    ".data": "asm",
+    ".rodata": "asm",
+    ".sdata": "asm"
+   },
+   "evidence": "reports/x3-compiler-calibration.md",
+   "all_functions_accepted": false,
+   "accepted_functions": "0/15",
+   "assembler_options": [
+    "-g"
+   ]
+  },
+  "eventViewerTest": {
+   "id": "main/tu394",
+   "ordinal": 394,
+   "path": "src/main/battleHudBench.c",
+   "kind": "gcc",
+   "category": "game",
+   "in_scope": true,
+   "mode": "asm",
+   "language": "c",
+   "compiler_profile": "ee-gcc2_96-realconv-lp7",
+   "flags": [
+    "-O2",
+    "-G4"
+   ],
+   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
+   "owners": {
+    ".text": "c",
+    ".data": "asm",
+    ".rodata": "asm",
+    ".sdata": "asm",
+    ".sbss": "asm",
+    ".bss": "asm"
+   },
+   "evidence": "reports/x3-compiler-calibration.md",
+   "all_functions_accepted": false,
+   "accepted_functions": "0/8",
+   "assembler_options": [
+    "-g"
+   ]
+  },
+  "planeRing": {
+   "id": "main/tu401",
+   "ordinal": 401,
+   "path": "src/main/esEnGauge.c",
+   "kind": "gcc",
+   "category": "game",
+   "in_scope": true,
+   "mode": "asm",
+   "language": "c",
+   "compiler_profile": "ee-gcc2_96-realconv-lp7",
+   "flags": [
+    "-O2",
+    "-G4"
+   ],
+   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
+   "owners": {
+    ".text": "c",
+    ".sdata": "asm",
+    ".sbss": "asm",
+    ".bss": "asm"
+   },
+   "evidence": "reports/x3-compiler-calibration.md",
+   "all_functions_accepted": false,
+   "accepted_functions": "0/38",
+   "assembler_options": [
+    "-g"
+   ]
+  },
+  "rg_singleton_id": {
+   "id": "main/tu288",
+   "ordinal": 288,
+   "path": "src/main/windowFrame.c",
+   "kind": "gcc",
+   "category": "game",
+   "in_scope": true,
+   "mode": "asm",
+   "language": "c",
+   "compiler_profile": "ee-gcc2_96-realconv-lp7",
+   "flags": [
+    "-O2",
+    "-G4"
+   ],
+   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
+   "owners": {
+    ".text": "c",
+    ".data": "asm",
+    ".lit4": "asm",
+    ".bss": "asm"
+   },
+   "evidence": "reports/x3-compiler-calibration.md",
+   "all_functions_accepted": false,
+   "accepted_functions": "0/29",
+   "assembler_options": [
+    "-g"
+   ]
+  },
+  "srs": {
+   "id": "main/tu151",
+   "ordinal": 151,
+   "path": "src/main/srs.c",
+   "kind": "gcc",
+   "category": "game",
+   "in_scope": true,
+   "mode": "asm",
+   "language": "c",
+   "compiler_profile": "ee-gcc2_96-realconv-lp7",
+   "flags": [
+    "-O2",
+    "-G4"
+   ],
+   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
+   "owners": {
+    ".text": "c",
+    ".data": "asm",
+    ".rodata": "asm",
+    ".sdata": "asm",
+    ".bss": "asm",
+    ".sbss": "asm"
+   },
+   "evidence": "reports/x3-compiler-calibration.md",
+   "all_functions_accepted": false,
+   "accepted_functions": "0/32",
+   "assembler_options": [
+    "-g"
+   ]
+  },
+  "gameLoop": {
+   "id": "main/tu064",
+   "ordinal": 64,
+   "path": "src/main/gameLoop.c",
+   "kind": "gcc",
+   "category": "game",
+   "in_scope": true,
+   "mode": "asm",
+   "language": "c",
+   "compiler_profile": "ee-gcc2_96-realconv-lp7",
+   "flags": [
+    "-O2",
+    "-G4"
+   ],
+   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
+   "owners": {
+    ".text": "c",
+    ".rodata": "asm",
+    ".sdata": "asm",
+    ".data": "asm"
+   },
+   "evidence": "reports/x3-compiler-calibration.md",
+   "all_functions_accepted": false,
+   "accepted_functions": "0/20",
+   "assembler_options": [
+    "-g"
+   ]
+  },
+  "actorChild": {
+   "id": "main/tu069",
+   "ordinal": 69,
+   "path": "src/main/actorChild.c",
+   "kind": "gcc",
+   "category": "game",
+   "in_scope": true,
+   "mode": "asm",
+   "language": "c",
+   "compiler_profile": "ee-gcc2_96-realconv-lp7",
+   "flags": [
+    "-O2",
+    "-G4"
+   ],
+   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
+   "owners": {
+    ".text": "c",
+    ".lit4": "asm"
+   },
+   "evidence": "reports/x3-compiler-calibration.md",
+   "all_functions_accepted": false,
+   "accepted_functions": "0/6",
+   "assembler_options": [
+    "-g"
+   ]
+  },
+  "xenoSpawner": {
+   "id": "main/tu077",
+   "ordinal": 77,
+   "path": "src/main/playerSpawner.c",
+   "kind": "gcc",
+   "category": "game",
+   "in_scope": true,
+   "mode": "asm",
+   "language": "c",
+   "compiler_profile": "ee-gcc2_96-realconv-lp7",
+   "flags": [
+    "-O2",
+    "-G4"
+   ],
+   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
+   "owners": {
+    ".text": "c",
+    ".data": "asm",
+    ".lit4": "asm"
+   },
+   "evidence": "reports/x3-compiler-calibration.md",
+   "all_functions_accepted": false,
+   "accepted_functions": "0/16",
+   "assembler_options": [
+    "-g"
+   ]
+  },
+  "battleText": {
+   "id": "main/tu238",
+   "ordinal": 238,
+   "path": "src/main/battleCamShot.c",
+   "kind": "gcc",
+   "category": "game",
+   "in_scope": true,
+   "mode": "asm",
+   "language": "c",
+   "compiler_profile": "ee-gcc2_96-realconv-lp7",
+   "flags": [
+    "-O2",
+    "-G4"
+   ],
+   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
+   "owners": {
+    ".text": "c",
+    ".data": "asm",
+    ".rodata": "asm",
+    ".lit4": "asm",
+    ".sbss": "asm",
+    ".bss": "asm",
+    ".sdata": "asm"
+   },
+   "evidence": "reports/x3-compiler-calibration.md",
+   "all_functions_accepted": false,
+   "accepted_functions": "0/57",
+   "assembler_options": [
+    "-g"
+   ]
+  },
+  "followSlot": {
+   "id": "main/tu274",
+   "ordinal": 274,
+   "path": "src/main/keywordLabel.c",
+   "kind": "gcc",
+   "category": "game",
+   "in_scope": true,
+   "mode": "asm",
+   "language": "c",
+   "compiler_profile": "ee-gcc2_96-realconv-lp7",
+   "flags": [
+    "-O2",
+    "-G4"
+   ],
+   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
+   "owners": {
+    ".text": "c",
+    ".data": "asm",
+    ".rodata": "asm",
+    ".sdata": "asm",
+    ".bss": "asm",
+    ".lit4": "asm"
+   },
+   "evidence": "reports/x3-compiler-calibration.md",
+   "all_functions_accepted": false,
+   "accepted_functions": "0/20",
+   "assembler_options": [
+    "-g"
+   ]
+  },
+  "movieRuntime": {
+   "id": "main/tu282",
+   "ordinal": 282,
+   "path": "src/main/messageRuntime.c",
+   "kind": "gcc",
+   "category": "game",
+   "in_scope": true,
+   "mode": "asm",
+   "language": "c",
+   "compiler_profile": "ee-gcc2_96-realconv-lp7",
+   "flags": [
+    "-O2",
+    "-G4"
+   ],
+   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
+   "owners": {
+    ".text": "c",
+    ".rodata": "asm",
+    ".sdata": "asm",
+    ".data": "asm",
+    ".lit4": "asm",
+    ".sbss": "asm",
+    ".bss": "asm"
+   },
+   "evidence": "reports/x3-compiler-calibration.md",
+   "all_functions_accepted": false,
+   "accepted_functions": "0/73",
+   "assembler_options": [
+    "-g"
+   ]
+  },
+  "xenoActorLight": {
+   "id": "main/tu329",
+   "ordinal": 329,
+   "path": "src/main/xenoActorLight.c",
+   "kind": "gcc",
+   "category": "game",
+   "in_scope": true,
+   "mode": "asm",
+   "language": "c",
+   "compiler_profile": "ee-gcc2_96-realconv-lp7",
+   "flags": [
+    "-O2",
+    "-G4"
+   ],
+   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
+   "owners": {
+    ".text": "c",
+    ".data": "asm",
+    ".rodata": "asm",
+    ".lit4": "asm",
+    ".bss": "asm"
+   },
+   "evidence": "reports/x3-compiler-calibration.md",
+   "all_functions_accepted": false,
+   "accepted_functions": "0/26",
+   "assembler_options": [
+    "-g"
+   ]
+  },
+  "subHost": {
+   "id": "main/tu382",
+   "ordinal": 382,
+   "path": "src/main/subHost.c",
+   "kind": "gcc",
+   "category": "game",
+   "in_scope": true,
+   "mode": "asm",
+   "language": "c",
+   "compiler_profile": "ee-gcc2_96-realconv-lp7",
+   "flags": [
+    "-O2",
+    "-G4"
+   ],
+   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
+   "owners": {
+    ".text": "c"
+   },
+   "evidence": "reports/x3-compiler-calibration.md",
+   "all_functions_accepted": false,
+   "accepted_functions": "0/7",
+   "assembler_options": [
+    "-g"
+   ]
+  },
+  "xgl_light": {
+   "id": "main/tu030",
+   "ordinal": 30,
+   "path": "src/main/xgl_light.c",
+   "kind": "gcc",
+   "category": "game",
+   "in_scope": true,
+   "mode": "asm",
+   "language": "c",
+   "compiler_profile": "ee-gcc2_96-realconv-lp7",
+   "flags": [
+    "-O2",
+    "-G4"
+   ],
+   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
+   "owners": {
+    ".text": "c",
+    ".rodata": "asm",
+    ".lit4": "asm",
+    ".sdata": "asm",
+    ".bss": "asm"
+   },
+   "evidence": "reports/x3-compiler-calibration.md",
+   "all_functions_accepted": false,
+   "accepted_functions": "0/33",
+   "assembler_options": [
+    "-g"
+   ]
+  },
+  "sheetFrame": {
+   "id": "main/tu172",
+   "ordinal": 172,
+   "path": "src/main/sheetFrame.c",
+   "kind": "gcc",
+   "category": "game",
+   "in_scope": true,
+   "mode": "asm",
+   "language": "c",
+   "compiler_profile": "ee-gcc2_96-realconv-lp7",
+   "flags": [
+    "-O2",
+    "-G4"
+   ],
+   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
+   "owners": {
+    ".text": "c"
+   },
+   "evidence": "reports/x3-compiler-calibration.md",
+   "all_functions_accepted": false,
+   "accepted_functions": "0/12",
+   "assembler_options": [
+    "-g"
+   ]
+  },
+  "saveLoadMenu": {
+   "id": "main/tu182",
+   "ordinal": 182,
+   "path": "src/main/mainMenu.c",
+   "kind": "gcc",
+   "category": "game",
+   "in_scope": true,
+   "mode": "asm",
+   "language": "c",
+   "compiler_profile": "ee-gcc2_96-realconv-lp7",
+   "flags": [
+    "-O2",
+    "-G4"
+   ],
+   "assembler": "LA29-vsqrt-swap-g (corrected ee-as with the per-object flag -g)",
+   "owners": {
+    ".text": "c",
+    ".data": "asm",
+    ".rodata": "asm",
+    ".sdata": "asm",
+    ".sbss": "asm"
+   },
+   "evidence": "reports/x3-compiler-calibration.md",
+   "all_functions_accepted": false,
+   "accepted_functions": "0/69",
    "assembler_options": [
     "-g"
    ]

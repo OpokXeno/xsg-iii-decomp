@@ -1,10 +1,10 @@
-/* header_harvest: hand-maintained (the battle session types shared by tu003, tu008, tu011, tu041, tu044, tu045, tu049, tu051 and tu052). */
+/* header_harvest: hand-maintained (the battle session types shared by the hit calculation, the command, target and action files). */
 #ifndef INCLUDE_OV02_CALC_HIT_H
 #define INCLUDE_OV02_CALC_HIT_H
 
 #include "shared.h"
 #include "ov02/robo.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 
 /* A command record (Combatant.command). */
 typedef struct CombatCommand {
@@ -144,8 +144,8 @@ void unitStatTurn(BattleUnit *unit);
 #define SLOT_STAT_EVADE_RATE 0x80
 #define SLOT_STAT_MAG_ATTACK 0x100
 #define SLOT_STAT_MAG_DEFENCE 0x200
-#define SLOT_STAT_ROLL_BIAS 0x400
-#define SLOT_STAT_CRIT_RATE 0x800
+#define SLOT_STAT_AGILITY 0x400
+#define SLOT_STAT_LUCK 0x800
 #define SLOT_STAT_MAX_HP 0x1000
 #define SLOT_STAT_MAX_EP 0x2000
 #define SLOT_STAT_GAUGE_PERCENT 0x4000

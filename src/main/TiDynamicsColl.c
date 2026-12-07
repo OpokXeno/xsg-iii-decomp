@@ -193,7 +193,7 @@ void tiDynamicsCollPushOutSphere(Vector4 *position, Vector4 *accumulator, const 
 }
 
 /* Clamps the point above the record's plane (disableBits bit 0x1 skips the record). When the transformed point is below
- * the plane, the accumulator moves by 0.2f of the change and the position takes the clamped point. */
+ * the plane, the accumulator moves by 0.7f of the change and the position takes the clamped point. */
 void tiDynamicsCollClampAbovePlane(Vector4 *position, Vector4 *accumulator, TiCollMatrix *matrixRecord, TiMRPackage *mrPackage) {
     Vector4 point;
 
@@ -506,7 +506,7 @@ void tiDynamicsCollSolveCapsulePair(TiSolverState *firstSolverBody, TiSolverStat
 }
 
 /* Floors the height of a solver body at 0.03f; the height lost (0.7f of the old height) is removed from its accumulator. */
-void tiGlobalCollClampScale(TiSolverState *solverState)
+void tiDynamicsCollClampHeightFloor(TiSolverState *solverState)
 {
     f32 previousHeight;
 

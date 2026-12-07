@@ -5,20 +5,20 @@
 
 unsigned int xglClockDayTime2UInt(XglClock *clock_time);
 
-/* One request of the xglMc queue: the file number, its buffer and size, and
+/* One request of the xglMc queue: the save number (file), its buffer and size, and
  * a callback the list and old-data scans call per entry (with the result,
  * and the entry bytes for the old-data check).  The callback is unprototyped
  * because the callers in yajima_test.c differ: DebugCallbackLog takes the result
  * only, McOldDataCheckCallback the result and the entry. */
 typedef struct McFileRequest {
-    int file;
+    int saveNumber;
     void *bufferAddress;
     int contentsSize;
     int (*callback)();
 } McFileRequest;
 
 void xglMcReset(void);
-char * xglMcSetFullPath(int card, int selector);
+char * xglMcSetFullPath(int saveNumber, int selector);
 int xglMcMain(void);
 int xglMcRequest(int port, int command, McFileRequest *fileRequest, int *callerResult);
 
@@ -65,7 +65,7 @@ typedef struct XglMcCardState {
     unsigned char requestPhase;            /* +0x00: phase of the request requestPhase machine */
     unsigned char substate;         /* +0x01: step inside the current state, cleared per request */
     unsigned char unmodeled_02[1];
-    unsigned char next_card;        /* +0x03: bit 0 is the card the next status poll asks about */
+    unsigned char next_card;        /* +0x03: bit 0 is the memory card slot the next status poll asks about */
     union {
         int combined;               /* +0x04: the status word xglMcGetState returns */
         short perCardStatus[2];             /* +0x04: one MC_STATUS_* halfword per card */
@@ -76,8 +76,8 @@ typedef struct XglMcCardState {
     int formatted;                  /* +0x14: sceMcGetInfo format flag */
     int create_index;               /* +0x18: progress of the create request */
     unsigned char unmodeled_1c[1];
-    unsigned char selector;         /* +0x1D: selector for the card search */
-    unsigned char card;             /* +0x1E: card index chosen by the search */
+    unsigned char selector;         /* +0x1D: save number the search starts from (the nearest wanted one is taken) */
+    unsigned char saveNumber;       /* +0x1E: save number (folder suffix 00..99) chosen by the search */
     unsigned char cardSearchStatus;   /* +0x1F */
     char full_path[0x60];           /* +0x20: full path of the current request (xglMcBuildPath) */
     McQueueEntry activeRequest;           /* +0x80: the request being worked on; the card search reuses its
@@ -95,9 +95,9 @@ extern XglMcCardState xglMcCardState;
 extern int xglMcCardStatusWord[7];
 extern char xglMcWildcardName[];
 
-/* Card numbers xglMcBuildPath does not print as digits. */
-#define MC_CARD_NONE (-2)
-#define MC_CARD_ANY (-1)
+/* Save numbers xglMcBuildPath does not print as digits. */
+#define MC_SAVE_NUMBER_NONE (-2)
+#define MC_SAVE_NUMBER_ANY (-1)
 /* Selectors of xglMcBuildPath; other values point to a file name. */
 #define MC_PATH_REPEAT 0
 #define MC_PATH_END (-1)
@@ -119,7 +119,7 @@ extern const char *xglMcFileNames[19];
 #define MC_DIRECTORY_MAX_ENTRIES 100
 /* Entries a directory scan of one card's folder reads (xglMcStartDirectoryScan). */
 #define MC_SCAN_ENTRIES 0x10
-/* Entries of a list / check-old work buffer's slot table (McScanWork.cardScanState). */
+/* Entries of a list / check-old work buffer's slot table, one per save number (McScanWork.folderState). */
 #define MC_SLOT_COUNT 100
 /* sceMcGetDir writes its entry table into the request's work buffer, behind the
  * MC_SLOT_COUNT slot bytes and rounded up to the 64-byte alignment the SDK needs. */
@@ -129,9 +129,9 @@ int sceMcGetInfo(int port, int slot, int *type, int *free, int *format);
 int sceMcMkdir(int port, int slot, const char *name);
 int sceMcGetDir(int port, int slot, const char *name, int mode, int max_entries, int table);
 int sceMcOpen(int port, int slot, const char *name, int mode);
-/* Save folders of the check-old search, one per search mode (xglMcCardState.activeRequest.file):
- * /BASLUS-20469Xeno, /BISLPS-29005Xeno, /BISLPS-25353. This game's own folder is
- * "/BASLUS-21389Xeno3", /BASLUS-20892Xeno2. */
+/* Save folders of the check-old search, one per search mode (xglMcCardState.activeRequest.saveNumber):
+ * /BISLPS-29002Xeno, /BISLPS-29005Xeno, /BISLPS-25353, /BASLUS-20892Xeno2 (Episode II). This game's own folder is
+ * "/BASLUS-21389Xeno3". */
 extern char *xglMcBasePaths[];
 int sceMcFormat(int port, int slot);
 int sceMcUnformat(int port, int slot);
@@ -202,14 +202,14 @@ int xglMcOpenNearestSave(void);
 #define MC_STATE_POLL_INFO 1
 /* Steps of a list / check-old scan (xglMcCardState.substate). */
 #define MC_SCAN_DIRECTORY 0
-#define MC_SCAN_NEXT_CARD 1
+#define MC_SCAN_NEXT_SAVE 1
 #define MC_SCAN_READ 2
 #define MC_SCAN_REPORT 3
 #define MC_SCAN_ICON_CHECK 4
 /* McScanWork.scanStatus values. */
 #define MC_LIST_FOUND 1
 #define MC_LIST_FAILED 2
-/* Codes the scan callback gets instead of a card number. */
+/* Codes the scan callback gets instead of a save number. */
 #define MC_CALLBACK_DIRECTORY (-1)
 #define MC_CALLBACK_NO_DATA (-2)
 #define MC_CALLBACK_ERROR (-3)
@@ -229,10 +229,11 @@ int xglMcOpenNearestSave(void);
 #define MC_OLD2_FLAG 0xA4
 #define MC_OLD2_INFO_1 0x50
 
-/* The work buffer of a list / check-old request (activeRequest.bufferAddress). */
+/* The work buffer of a list / check-old request (activeRequest.bufferAddress): its slot table is indexed by save
+   number, that is by the two-digit suffix of the save folder, not by memory card. */
 typedef struct McScanWork {
-    unsigned char cardScanState[100];   /* +0x00: per card number: 1 present, 2 read */
-    unsigned char latest;      /* +0x64: card number with the newest time stamp */
+    unsigned char folderState[100];   /* +0x00: per save number (folder suffix): 1 present, 2 read */
+    unsigned char latest;      /* +0x64: save number with the newest time stamp */
     unsigned char scanStatus;      /* +0x65 */
     unsigned char saveCount;   /* +0x66: cards with a full save, counted by a counting list request */
     unsigned char iconFlags;   /* +0x67: MC_ICON_SYS_FOUND / MC_SAVE_FILE_FOUND of the card's folder */
@@ -294,7 +295,7 @@ int xglMcRequest(int port, int command, McFileRequest *fileRequest, int *callerR
     case MC_REQ_SAVE:
     case MC_REQ_CREATE:
     case MC_REQ_CHECK_OLD:
-        queuedEntry->file = fileRequest->file;
+        queuedEntry->file = fileRequest->saveNumber;
         queuedEntry->bufferAddress = (int)fileRequest->bufferAddress;
         queuedEntry->callback = fileRequest->callback;
         queuedEntry->contentsSize = fileRequest->contentsSize;
@@ -321,6 +322,8 @@ void xglMcReset(void)
 
 typedef int s32;
 
+/* Converts one character in place from the two EUC bytes (each stored with 0x80 added) to Shift-JIS; the
+ * pair 0x8754 is mapped to 0x8250. */
 void xglMcEUC2SJIS(u8 *lead, u8 *trail)
 {
   s32 trail_adjusted;
@@ -370,7 +373,7 @@ void xglMcEUC2SJIS(u8 *lead, u8 *trail)
 
 /* Writes number (when positive) and the name text (when not null, in SJIS) into the save title of
  * the create request's icon.sys. */
-void func_001894A0(McCreateFileTable *table, int number, const char *text)
+void xglMcSetIconTitle(McCreateFileTable *table, int number, const char *text)
 {
     McIconSys *icon;
     unsigned char *destination;
@@ -423,10 +426,10 @@ void func_001894A0(McCreateFileTable *table, int number, const char *text)
     }
 }
 
-/* Builds the full path in xglMcCardState.full_path: base, then the card number as two digits ("*" for
- * MC_CARD_ANY, nothing for MC_CARD_NONE), then by selector the path so far once more, one of the
+/* Builds the full path in xglMcCardState.full_path: base, then the save number as two digits ("*" for
+ * MC_SAVE_NUMBER_ANY, nothing for MC_SAVE_NUMBER_NONE), then by selector the path so far once more, one of the
  * file names 1..5, nothing, or "/" and the name selector points to. Returns the path. */
-char *xglMcBuildPath(const char *basePath, int card, int selector)
+char *xglMcBuildPath(const char *basePath, int saveNumber, int selector)
 {
     char *pathCursor;
     const char *sourceCursor;
@@ -438,16 +441,16 @@ char *xglMcBuildPath(const char *basePath, int card, int selector)
         pathCursor++;
         sourceCursor++;
     }
-    switch (card) {
-    case MC_CARD_NONE:
+    switch (saveNumber) {
+    case MC_SAVE_NUMBER_NONE:
         break;
-    case MC_CARD_ANY:
+    case MC_SAVE_NUMBER_ANY:
         *pathCursor = '*';
         pathCursor++;
         break;
     default:
-        pathCursor[1] = '0' + card % 10;
-        pathCursor[0] = '0' + (card / 10) % 10;
+        pathCursor[1] = '0' + saveNumber % 10;
+        pathCursor[0] = '0' + (saveNumber / 10) % 10;
         pathCursor += 2;
         break;
     }
@@ -487,10 +490,10 @@ char *xglMcBuildPath(const char *basePath, int card, int selector)
     return xglMcCardState.full_path;
 }
 
-/* Full path for card `card` (or -1 for the wildcard) with the suffix path, built on the base path "/BASLUS-21389Xeno3". */
-char *xglMcSetFullPath(int card, int selector)
+/* Full path for save number `saveNumber` (or -1 for the wildcard) with the suffix path, built on the base path "/BASLUS-21389Xeno3". */
+char *xglMcSetFullPath(int saveNumber, int selector)
 {
-    return xglMcBuildPath("/BASLUS-21389Xeno3", card, selector);
+    return xglMcBuildPath("/BASLUS-21389Xeno3", saveNumber, selector);
 }
 
 /* The memory-card state block starts at the splat label xglMcCardBlock, 0x3C4 bytes before xglMcCardState.
@@ -511,24 +514,25 @@ typedef struct XglMcCardBlock {
 } XglMcCardBlock;
 
 extern XglMcCardBlock xglMcCardBlock;
-int func_002F9218(int port, int slot, const char *name);
-/* sceMcGetDir under its scaffold label (config/symbols/main.txt func_002F9A40). */
-int func_002F9A40(int port, int slot, const char *name, int mode, int max_entries, int table);
-/* Save folders of the check-old search, one per search mode (xglMcCardState.activeRequest.file):
- * /BASLUS-20469Xeno, /BISLPS-29005Xeno, /BISLPS-25353. This game's own folder is
- * "/BASLUS-21389Xeno3", /BASLUS-20892Xeno2. */
-extern char *D_004B3698[4];
+int xglMcMakeDirectory(int port, int slot, const char *name);
+/* sceMcGetDir under its scaffold label (config/symbols/main.txt xglMcReadDirectory). */
+int xglMcReadDirectory(int port, int slot, const char *name, int mode, int max_entries, int table);
+/* Save folders of the check-old search, one per search mode (xglMcCardState.activeRequest.saveNumber):
+ * /BISLPS-29002Xeno, /BISLPS-29005Xeno, /BISLPS-25353, /BASLUS-20892Xeno2 (Episode II). This game's own folder is
+ * "/BASLUS-21389Xeno3". */
+extern char *gXglMcSearchFolderPaths[4];
 /* Entries 1..3 of that table under their own splat labels (each pointer is a separate label). */
 extern char *xglMcBasePathSecond[];
 extern char *xglMcBasePathThird[];
 extern char *xglMcBasePathFourth[];
-int func_002F9D60(int port, int slot);
-int func_002FA338(int port, int slot);
+int xglMcFormatCard(int port, int slot);
+int xglMcUnformatCard(int port, int slot);
 /* Starts the queued request: the SDK call for the command and the state xglMcMain then follows. */
 void xglMcStartQueuedRequest(McQueueEntry *queuedRequest);
-/* Picks a card for the request, then starts a directory scan of 16 entries on it. Returns 1 when no card fits. */
+/* Picks the wanted save number nearest to the selector, then starts a directory scan of 16 entries of its folder.
+   Returns 1 when no save number fits. */
 int xglMcStartDirectoryScan(void);
-/* Opens the save file on the card nearest to the selector. When no card fits, the search mode * (activeRequest.file) moves on: mode 0 starts a directory read of up to 100 entries on the second base * path (returns -1), mode 1 opens the third base path, mode 2 starts a directory read on the * fourth (returns -1), mode 3 gives up (returns 1). Returns 0 when a file open was started. */
+/* Opens the save file of the wanted save number nearest to the selector. When no card fits, the search mode * (activeRequest.saveNumber) moves on: mode 0 starts a directory read of up to 100 entries on the second base * path (returns -1), mode 1 opens the third base path, mode 2 starts a directory read on the * fourth (returns -1), mode 3 gives up (returns 1). Returns 0 when a file open was started. */
 int xglMcOpenNearestSave(void);
 
 /* Starts the queued request: the SDK call for the command and the state xglMcMain then follows. */
@@ -543,7 +547,7 @@ void xglMcStartQueuedRequest(McQueueEntry *queuedRequest)
     case MC_REQ_EXIST:
         if (queuedRequest->file == -1) {
             xglMcSetFullPath(-1, -1);
-            func_002F9A40(queuedRequest->port, 0, xglMcCardBlock.cardState.full_path, 0, MC_DIRECTORY_MAX_ENTRIES,
+            xglMcReadDirectory(queuedRequest->port, 0, xglMcCardBlock.cardState.full_path, 0, MC_DIRECTORY_MAX_ENTRIES,
                           MC_DIRECTORY_TABLE(queuedRequest->bufferAddress));
             xglMcCardBlock.cardState.requestPhase = MC_STATE_EXIST_SCAN;
         } else {
@@ -555,19 +559,19 @@ void xglMcStartQueuedRequest(McQueueEntry *queuedRequest)
     case MC_REQ_LIST:
         xglMcSetFullPath(-1, -1);
         xglMcCardBlock.cardState.requestPhase = MC_STATE_LIST;
-        func_002F9A40(queuedRequest->port, 0, xglMcCardBlock.cardState.full_path, 0, MC_DIRECTORY_MAX_ENTRIES,
+        xglMcReadDirectory(queuedRequest->port, 0, xglMcCardBlock.cardState.full_path, 0, MC_DIRECTORY_MAX_ENTRIES,
                       MC_DIRECTORY_TABLE(queuedRequest->bufferAddress));
         return;
     case MC_REQ_CHECK_OLD:
         xglMcCardBlock.cardState.activeRequest.file = 3;
-        xglMcBuildPath(D_004B3698[3], MC_CARD_ANY, MC_PATH_END);
-        func_002F9A40(queuedRequest->port, 0, xglMcCardBlock.cardState.full_path, 0, MC_DIRECTORY_MAX_ENTRIES,
+        xglMcBuildPath(gXglMcSearchFolderPaths[3], MC_SAVE_NUMBER_ANY, MC_PATH_END);
+        xglMcReadDirectory(queuedRequest->port, 0, xglMcCardBlock.cardState.full_path, 0, MC_DIRECTORY_MAX_ENTRIES,
                       MC_DIRECTORY_TABLE(queuedRequest->bufferAddress));
         xglMcCardBlock.cardState.requestPhase = MC_STATE_CHECK_OLD;
         return;
     case MC_REQ_CREATE:
         xglMcSetFullPath(queuedRequest->file, -1);
-        func_002F9218(queuedRequest->port, 0, xglMcCardBlock.cardState.full_path);
+        xglMcMakeDirectory(queuedRequest->port, 0, xglMcCardBlock.cardState.full_path);
         xglMcCardBlock.cardState.create_index = 0;
         xglMcCardBlock.cardState.requestPhase = MC_STATE_CREATE;
         return;
@@ -582,16 +586,16 @@ void xglMcStartQueuedRequest(McQueueEntry *queuedRequest)
         xglMcCardBlock.cardState.requestPhase = MC_STATE_READ;
         return;
     case MC_REQ_FORMAT:
-        func_002F9D60(queuedRequest->port, 0);
+        xglMcFormatCard(queuedRequest->port, 0);
         return;
     case MC_REQ_UNFORMAT:
-        func_002FA338(queuedRequest->port, 0);
+        xglMcUnformatCard(queuedRequest->port, 0);
         break;
     }
 }
 
-/* sceMcDelete under its scaffold label (config/symbols/main.txt func_002F9E30). */
-int func_002F9E30(int port, int slot, const char *name);
+/* sceMcDelete under its scaffold label (config/symbols/main.txt xglMcDeleteFile). */
+int xglMcDeleteFile(int port, int slot, const char *name);
 /* Advances the create request by one step (xglMcCardState.substate): deletes the old files, copies * icon.sys, then opens, writes and closes each file. Returns 1 when the request is finished, -1 * when the card result is an error, and 0 when the step ran. */
 int xglMcAdvanceCreateRequest(int cardResult);
 
@@ -613,11 +617,11 @@ int xglMcAdvanceCreateRequest(int cardResult)
         switch (xglMcCardBlock.cardState.substate) {
         case MC_CREATE_DELETE_SAVE:
             xglMcSetFullPath(file, 0);
-            func_002F9E30(xglMcCardBlock.cardState.activeRequest.port, 0, xglMcCardBlock.cardState.full_path);
+            xglMcDeleteFile(xglMcCardBlock.cardState.activeRequest.port, 0, xglMcCardBlock.cardState.full_path);
             break;
         case MC_CREATE_DELETE_DUMMY:
             xglMcSetFullPath(file, 5);
-            func_002F9E30(xglMcCardBlock.cardState.activeRequest.port, 0, xglMcCardBlock.cardState.full_path);
+            xglMcDeleteFile(xglMcCardBlock.cardState.activeRequest.port, 0, xglMcCardBlock.cardState.full_path);
             break;
         case MC_CREATE_COPY_ICON:
             xglMcCardBlock.icon = fileTable->icon;
@@ -672,22 +676,22 @@ int xglMcAdvanceCreateRequest(int cardResult)
 
 /* Returns the index of the entry with value 1 in the 100-entry table nearest to index, searching
  * index, index+1, index-1, index+2, ...; -1 once both directions have run off the table. */
-int xglMcFindNearestSlot(unsigned char *cardScanState, int searchCard)
+int xglMcFindNearestSlot(unsigned char *folderState, int saveNumber)
 {
     int spiralStep;
     int misses;
 
     spiralStep = 1;
     misses = 0;
-    while (cardScanState[searchCard] != MC_SLOT_WANTED) {
+    while (folderState[saveNumber] != MC_SLOT_WANTED) {
         for (;;) {
-            searchCard += spiralStep;
+            saveNumber += spiralStep;
             if (spiralStep > 0) {
                 spiralStep = -spiralStep - 1;
             } else {
                 spiralStep = 1 - spiralStep;
             }
-            if ((unsigned int)searchCard < MC_SLOT_COUNT) {
+            if ((unsigned int)saveNumber < MC_SLOT_COUNT) {
                 break;
             }
             misses++;
@@ -697,74 +701,75 @@ int xglMcFindNearestSlot(unsigned char *cardScanState, int searchCard)
         }
         misses = 0;
     }
-    return searchCard;
+    return saveNumber;
 }
 
 /* Picks a card for the request, then starts a directory scan of 16 entries on it. Returns 1 when no card fits. */
 int xglMcStartDirectoryScan(void)
 {
-    int card;
+    int saveNumber;
 
-    card = xglMcFindNearestSlot((unsigned char *)xglMcCardBlock.cardState.activeRequest.bufferAddress, xglMcCardBlock.cardState.selector);
-    if (card < 0)
+    saveNumber = xglMcFindNearestSlot((unsigned char *)xglMcCardBlock.cardState.activeRequest.bufferAddress, xglMcCardBlock.cardState.selector);
+    if (saveNumber < 0)
     {
         return 1;
     }
-    xglMcCardBlock.cardState.card = card;
+    xglMcCardBlock.cardState.saveNumber = saveNumber;
     xglMcCardBlock.cardState.cardSearchStatus = 0;
     /* selector values outside the small codes are name pointers (xglMcBuildPath); this one is "*", every save folder */
-    xglMcSetFullPath(card, (int)"*");
-    func_002F9A40(xglMcCardBlock.cardState.activeRequest.port, 0, xglMcCardBlock.cardState.full_path, 0, MC_SCAN_ENTRIES,
+    xglMcSetFullPath(saveNumber, (int)"*");
+    xglMcReadDirectory(xglMcCardBlock.cardState.activeRequest.port, 0, xglMcCardBlock.cardState.full_path, 0, MC_SCAN_ENTRIES,
                   MC_DIRECTORY_TABLE(xglMcCardBlock.cardState.activeRequest.bufferAddress));
     return 0;
 }
 
 /* Opens the save file on the card nearest to the selector. When no card fits, the search mode
- * (activeRequest.file) moves on: mode 0 starts a directory read of up to 100 entries on the second base
+ * (activeRequest.saveNumber) moves on: mode 0 starts a directory read of up to 100 entries on the second base
  * path (returns -1), mode 1 opens the third base path, mode 2 starts a directory read on the
  * fourth (returns -1), mode 3 gives up (returns 1). Returns 0 when a file open was started. */
 int xglMcOpenNearestSave(void)
 {
-    int card;
+    int saveNumber;
 
-    card = xglMcFindNearestSlot((unsigned char *)xglMcCardBlock.cardState.activeRequest.bufferAddress, xglMcCardBlock.cardState.selector);
-    if (card < 0) {
+    saveNumber = xglMcFindNearestSlot((unsigned char *)xglMcCardBlock.cardState.activeRequest.bufferAddress, xglMcCardBlock.cardState.selector);
+    if (saveNumber < 0) {
         switch ((unsigned int)xglMcCardBlock.cardState.activeRequest.file) {
         case 0:
             xglMcCardBlock.cardState.activeRequest.file = 1;
-            xglMcBuildPath(D_004B3698[1], MC_CARD_ANY, MC_PATH_END);
-            func_002F9A40(xglMcCardBlock.cardState.activeRequest.port, 0, xglMcCardBlock.cardState.full_path, 0, MC_DIRECTORY_MAX_ENTRIES,
+            xglMcBuildPath(gXglMcSearchFolderPaths[1], MC_SAVE_NUMBER_ANY, MC_PATH_END);
+            xglMcReadDirectory(xglMcCardBlock.cardState.activeRequest.port, 0, xglMcCardBlock.cardState.full_path, 0, MC_DIRECTORY_MAX_ENTRIES,
                           MC_DIRECTORY_TABLE(xglMcCardBlock.cardState.activeRequest.bufferAddress));
             return -1;
         case 1:
             xglMcCardBlock.cardState.activeRequest.file = 2;
-            xglMcBuildPath(D_004B3698[2], MC_CARD_NONE, MC_PATH_REPEAT);
+            xglMcBuildPath(gXglMcSearchFolderPaths[2], MC_SAVE_NUMBER_NONE, MC_PATH_REPEAT);
             sceMcOpen(xglMcCardBlock.cardState.activeRequest.port, 0, xglMcCardBlock.cardState.full_path, MC_OPEN_READ);
             return 0;
         case 2:
             xglMcCardBlock.cardState.activeRequest.file = 3;
-            xglMcBuildPath(D_004B3698[3], MC_CARD_ANY, MC_PATH_END);
-            func_002F9A40(xglMcCardBlock.cardState.activeRequest.port, 0, xglMcCardBlock.cardState.full_path, 0, MC_DIRECTORY_MAX_ENTRIES,
+            xglMcBuildPath(gXglMcSearchFolderPaths[3], MC_SAVE_NUMBER_ANY, MC_PATH_END);
+            xglMcReadDirectory(xglMcCardBlock.cardState.activeRequest.port, 0, xglMcCardBlock.cardState.full_path, 0, MC_DIRECTORY_MAX_ENTRIES,
                           MC_DIRECTORY_TABLE(xglMcCardBlock.cardState.activeRequest.bufferAddress));
             return -1;
         case 3:
             return 1;
         }
     }
-    xglMcCardBlock.cardState.card = card;
+    xglMcCardBlock.cardState.saveNumber = saveNumber;
     xglMcCardBlock.cardState.cardSearchStatus = 0;
-    xglMcBuildPath(D_004B3698[xglMcCardBlock.cardState.activeRequest.file], card, MC_PATH_REPEAT);
+    xglMcBuildPath(gXglMcSearchFolderPaths[xglMcCardBlock.cardState.activeRequest.file], saveNumber, MC_PATH_REPEAT);
     sceMcOpen(xglMcCardBlock.cardState.activeRequest.port, 0, xglMcCardBlock.cardState.full_path, MC_OPEN_READ);
     return 0;
 }
 
 /* The last check-old search mode (the fourth base path, xglMcOpenNearestSave). */
 #define MC_OLD_SEARCH_LAST 3
-/* Check-old mode 3: the flag byte of the save that marks a clear. */
+/* Check-old mode 3 (the Episode II folder): the byte of the save that is nonzero when the save holds clear data;
+   the scan reports it to the callback as data[0] = 1. */
 #define MC_OLD3_FLAG 0x50E6
-/* McScanWork.cardScanState: the card's save was read. */
+/* McScanWork.folderState: the save of that number was read. */
 #define MC_SLOT_READ 2
-/* Scan step of a counting list request (activeRequest.file < 0): counts the cards with a full save. */
+/* Scan step of a counting list request (activeRequest.saveNumber < 0): counts the save numbers with a full save. */
 #define MC_SCAN_COUNT 5
 /* McScanWork.iconFlags: the folder holds icon.sys (MC_ICON_SYS_FOUND) and the save file
  * (MC_SAVE_FILE_FOUND), each with its full size. */
@@ -947,7 +952,7 @@ int xglMcMain(void)
                     if ((end[-2] & 0xF0) == '0' && (end[-1] & 0xF0) == '0') {
                         slot = end[-2] * 10 + end[-1] - ('0' * 10 + '0');
                     }
-                    list->cardScanState[slot] = MC_SLOT_WANTED;
+                    list->folderState[slot] = MC_SLOT_WANTED;
                     clock.year = directory->year;
                     clock.month = directory->month;
                     clock.day = directory->day;
@@ -977,19 +982,19 @@ int xglMcMain(void)
             } else {
                 xglMcCardBlock.cardState.selector = list->latest;
             }
-            xglMcCardBlock.cardState.substate = MC_SCAN_NEXT_CARD;
+            xglMcCardBlock.cardState.substate = MC_SCAN_NEXT_SAVE;
             return MC_STATUS_BUSY_BOTH;
         case MC_SCAN_REPORT:
             selected = -1;
             if (xglMcCardBlock.cardState.fileDescriptor >= 0) {
                 sceMcClose(xglMcCardBlock.cardState.fileDescriptor);
             }
-            list->cardScanState[xglMcCardBlock.cardState.card] = MC_SLOT_READ;
+            list->folderState[xglMcCardBlock.cardState.saveNumber] = MC_SLOT_READ;
             if (xglMcCardBlock.cardState.requestPhase == MC_STATE_LIST) {
                 if (list->iconFlags == 0) {
                     memset(list->saveContents, 0, xglMcCardBlock.cardState.activeRequest.contentsSize);
                 }
-                selected = callback(xglMcCardBlock.cardState.card, list->saveContents);
+                selected = callback(xglMcCardBlock.cardState.saveNumber, list->saveContents);
             } else {
                 data = list->saveContents;
                 switch ((unsigned int)xglMcCardBlock.cardState.activeRequest.file) {
@@ -1023,9 +1028,9 @@ int xglMcMain(void)
             if (selected >= 0) {
                 xglMcCardBlock.cardState.selector = selected;
             }
-            xglMcCardBlock.cardState.substate = MC_SCAN_NEXT_CARD;
+            xglMcCardBlock.cardState.substate = MC_SCAN_NEXT_SAVE;
             return MC_STATUS_BUSY_BOTH;
-        case MC_SCAN_NEXT_CARD:
+        case MC_SCAN_NEXT_SAVE:
             if (xglMcCardBlock.cardState.requestPhase == MC_STATE_LIST) {
                 scan = xglMcStartDirectoryScan();
                 xglMcCardBlock.cardState.substate = MC_SCAN_ICON_CHECK;
@@ -1076,7 +1081,7 @@ int xglMcMain(void)
                     }
                 }
             }
-            xglMcSetFullPath(xglMcCardBlock.cardState.card, 0);
+            xglMcSetFullPath(xglMcCardBlock.cardState.saveNumber, 0);
             sceMcOpen(xglMcCardBlock.cardState.activeRequest.port, 0, xglMcCardBlock.cardState.full_path, MC_OPEN_READ);
             xglMcCardBlock.cardState.substate = MC_SCAN_READ;
             if (xglMcCardBlock.cardState.activeRequest.file < 0) {
@@ -1084,19 +1089,19 @@ int xglMcMain(void)
             }
             return MC_STATUS_BUSY_BOTH;
         case MC_SCAN_COUNT:
-            list->cardScanState[xglMcCardBlock.cardState.card] = 0;
+            list->folderState[xglMcCardBlock.cardState.saveNumber] = 0;
             if (result >= 0) {
                 sceMcClose(result);
                 if (list->iconFlags == MC_SAVE_COMPLETE) {
-                    list->cardScanState[xglMcCardBlock.cardState.card] = MC_SLOT_READ;
+                    list->folderState[xglMcCardBlock.cardState.saveNumber] = MC_SLOT_READ;
                     list->saveCount++;
-                    chosen = callback(xglMcCardBlock.cardState.card, 0);
+                    chosen = callback(xglMcCardBlock.cardState.saveNumber, 0);
                     if (chosen >= 0) {
                         xglMcCardBlock.cardState.selector = chosen;
                     }
                 }
             }
-            xglMcCardBlock.cardState.substate = MC_SCAN_NEXT_CARD;
+            xglMcCardBlock.cardState.substate = MC_SCAN_NEXT_SAVE;
             return MC_STATUS_BUSY_BOTH;
         }
         break;
@@ -1153,7 +1158,7 @@ int xglMcMain(void)
                 break;
             case MC_RW_LIST_FOLDER:
                 xglMcSetFullPath(xglMcCardBlock.cardState.activeRequest.file, (int)"*");
-                func_002F9A40(xglMcCardBlock.cardState.activeRequest.port, 0, xglMcCardBlock.cardState.full_path, 0,
+                xglMcReadDirectory(xglMcCardBlock.cardState.activeRequest.port, 0, xglMcCardBlock.cardState.full_path, 0,
                               MC_ICON_CHECK_ENTRIES, (int)xglMcCardBlock.iconCheck.directory);
                 xglMcCardBlock.cardState.substate = MC_RW_CHECK_ICON;
                 break;
@@ -1185,6 +1190,8 @@ int xglMcMain(void)
     return xglMcCardStatusWord[0];
 }
 
+/* Reads a save file at path into loadedContents: checks that a card is present, then opens, reads and closes the
+ * file, waiting for each SDK step. Returns the bytes read, or a negative error. */
 int xglMcEasyLoad(const char *path, void *loadedContents, int loadedSize)
 {
     int card_type;
@@ -1229,6 +1236,8 @@ int xglMcEasyLoad(const char *path, void *loadedContents, int loadedSize)
     return loadedBytes;
 }
 
+/* Creates or overwrites the save file at path with saveSize bytes from contentsToSave (open, write, close).
+ * Returns 0, or -1 when the card or any step fails. */
 int xglMcEasySave(const char *path, const void *contentsToSave, int saveSize)
 {
     int card_type;
@@ -1272,20 +1281,20 @@ static McQueueEntry xglMcQueue[16];
 XglMcCardBlock xglMcCardBlock;
 
 /* .data/.sdata of this file in address order: the shared zero flags and the file-name table. */
-extern unsigned char xglCdTocCopy[];
-char *D_004B3698[4] = { (char *) xglCdTocCopy + 0x50, (char *) xglCdTocCopy + 0x68, (char *) xglCdTocCopy + 0x80, (char *) xglCdTocCopy + 0x90 };
-char D_004B36A8[16] = "/icon.sys";
-char D_004B36B8[16] = "/system.ico";
-char D_004B36C8[16] = "/copy.ico";
-char D_004B36D8[16] = "/delete.ico";
-char D_004B36E8[12] = "/dummy.bin";
-const char *xglMcFileNames[19] = { 0, D_004B36A8, D_004B36B8, D_004B36C8, D_004B36D8, D_004B36E8 };
-unsigned char gXglMcAgedEntries[24] = { 0 };
-unsigned char D_004B3758[16] = { 0 };
-unsigned char D_004B3768[22] = { 0 };
+extern unsigned char xglCdSystemCnfAndMcFolders[];
+char *gXglMcSearchFolderPaths[4] = { (char *) xglCdSystemCnfAndMcFolders + 0x50, (char *) xglCdSystemCnfAndMcFolders + 0x68, (char *) xglCdSystemCnfAndMcFolders + 0x80, (char *) xglCdSystemCnfAndMcFolders + 0x90 };
+char xglMcIconSysName[16] = "/icon.sys";
+char xglMcSystemIconName[16] = "/system.ico";
+char xglMcCopyIconName[16] = "/copy.ico";
+char xglMcDeleteIconName[16] = "/delete.ico";
+char gXglMcBinFileName[12] = "/dummy.bin";
+const char *xglMcFileNames[19] = { 0, xglMcIconSysName, xglMcSystemIconName, xglMcCopyIconName, xglMcDeleteIconName, gXglMcBinFileName };
+unsigned char gSaveImage[24] = { 0 };
+unsigned char gSaveNewGameClock[16] = { 0 };
+unsigned char gSaveSoundModeBlock[22] = { 0 };
 unsigned char xglLanguageSetting[1] = { 0 };
-unsigned char gBattleSceneRunning[3] = { 0 };
-unsigned char gPadLatchBlocked[4] = { 0 };
-unsigned char gTargetingSlotsDisabled[1] = { 0 };
-unsigned char D_004B3787[4] = { 0 };
-unsigned char D_004B378B[5] = { 0 };
+unsigned char gSubtitlesOption[3] = { 0 };
+unsigned char gVibrationOff[4] = { 0 };
+unsigned char gCursorMemoryOff[1] = { 0 };
+unsigned char gMessageMode[4] = { 0 };
+unsigned char gSaveClearMark[5] = { 0 };

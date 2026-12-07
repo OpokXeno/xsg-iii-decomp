@@ -3,7 +3,7 @@
 #define INCLUDE_OV02_BATTLE_TARGET_PICK_H
 
 #include "ov02/calc_hit.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 #include "shared.h"
 
 void battleTargetPickLastBroken(BattleUnit *attacker, BattleCommand *targetChoice);

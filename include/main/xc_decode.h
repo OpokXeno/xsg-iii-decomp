@@ -18,19 +18,20 @@ typedef struct XcPayloadLinks {
 
 void xcBlockClear(void *clearedBlock);
 char *xcKeyRecordName(int requestId);
-int func_001B6CA8(const char *name, unsigned int key);
-int func_001B6EB8(unsigned int key);
-int func_001B6FF8(char *buffer, int key, char *suffix);
+int xcKeyFindByName(const char *name, unsigned int key);
+int xcKeyRecordSuffix(unsigned int key);
+int xcKeyBuildNamedPath(char *buffer, int key, char *suffix);
 
-/* XcLoadCommand.flags bit: xcLoadFile releases the read through xcObjectReleaseNotify. */
-#define XC_LOAD_FLAG_RELEASE_NOTIFY 0x2
+/* XcLoadCommand.flags bit: xcLoadFile completes the read through xcTagBlockAndNotify, which tags the destination
+ * pool block with the key (it releases nothing). */
+#define XC_LOAD_FLAG_TAG_BLOCK 0x2
 
 /* Load command handed to xcLoadFile/xcLoadToPool, cleared by xcBlockClear (0x18 bytes). The word at +0x0C is a
  * completion callback with the same type as CdFileRequest.callback; its pointer type (alias set) is what orders the
  * request stores in the original. */
 typedef struct XcLoadCommand {
     int channel;                        /* +0x00: read queue index */
-    int key;                            /* +0x04: file key resolved by func_001B6F18 */
+    int key;                            /* +0x04: file key resolved by xcKeyBuildFilePath */
     void *buffer;                       /* +0x08: destination (xcLoadFile) */
     void (*completionCallback)(void *); /* +0x0C */
     int callbackParam;                  /* +0x10 */

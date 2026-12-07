@@ -6,7 +6,7 @@
 
 #include "shared.h"
 
-/* The xgl camera (0x600 bytes; xgl_studio.c keeps eight per studio). Earlier files called it StudioCamera:
+/* The xgl camera (0x600 bytes; xgl_studio.c keeps two per studio (the cameras[8] view there only indexes them)). Earlier files called it StudioCamera:
  * nearClip/farClip are screen.clipRange, fov is travel.fov, the 0x60 rectangle is screen.window and the view
  * matrix _CurMatrixSet loads is volume[0].viewMatrix. */
 typedef struct XglCamera XglCamera;

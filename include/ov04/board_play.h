@@ -7,7 +7,7 @@
 /* Functions of ov04/board_play.c that other OV04 files call. */
 void boardCellCenter(EntryCoord *coord, TransformPosition *position);
 void boardLoadStart(s16 stage, s16 mode);
-void effectRestartFromTable(void);
+void boardEditorShowKindName(void);
 int boardLoadStageFile(s16 destination, s16 stage);
 int actorTableFindCollision(s16 actorIndex);
 s32 boardLacksKindC(void);
@@ -21,7 +21,7 @@ void boardEditorOpen(s8 resetText);
 void boardCellModelCreate(EntryCoord *coord);
 void boardCellTransformSetup(s16 slot, EntryCoord *coord, s16 kind);
 void boardEditorShowMessage(s16 message);
-void transformPoolReset(void);
+void transformPoolStartGrow(void);
 void boardSwapFirstTwo(void);
 
 /* A saved stage file: the BMP header, 48 x 48 pixels of 3 bytes, then the BoardImage. */

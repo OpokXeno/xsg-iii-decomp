@@ -6,7 +6,7 @@
 #include "ov04/board.h"
 #include "ov04/voice.h"
 #include "ov04/main_calls.h"
-#include "main/tu060.h"
+#include "main/gameLoopRuntime.h"
 #include "ov04/options.h"
 #include "ov04/minigame_main.h"
 
@@ -39,8 +39,8 @@
 #define ACTOR_SOUND_LAST 10
 #define ACTOR_SOUND_CHANNELS 2           /* sound handles per actor, one per channel */
 
-/* Stage group `stage / 10` (six groups of ten stages): once all ten are cleared, marks the group's movie as seen and
-   adds its reward item (not sure which item each one is). */
+/* Stage group `stage / 10` (six groups of ten stages): once all ten are cleared, plays the reward movie of the group
+   (itemNotice, which forwards its two message texts to the movie player) and adds its reward item (not sure which item each one is). */
 void stageGroupClearReward(s16 stage)
 {
     s32 stageGroup = stage / STAGES_PER_GROUP;
@@ -53,28 +53,28 @@ void stageGroupClearReward(s16 stage)
     if (optionStageBitRangeAllSet(firstStage, firstStage + STAGES_PER_GROUP - 1) != 0) {
         switch (stageGroup) {
         case 0:
-            movieSetFlagByte(TEXT_ENTRY(0x370), TEXT_ENTRY(0x36A), 1);
+            itemNotice(TEXT_ENTRY(0x370), TEXT_ENTRY(0x36A), 1);
             itemCountSet(0, 0x25, itemCountGet(0, 0x25) + 1);
             itemCountSet(8, 6, 1);
             break;
         case 1:
-            movieSetFlagByte(TEXT_ENTRY(0x371), TEXT_ENTRY(0x36B), 1);
+            itemNotice(TEXT_ENTRY(0x371), TEXT_ENTRY(0x36B), 1);
             itemCountSet(0, 0x26, itemCountGet(0, 0x26) + 1);
             break;
         case 2:
-            movieSetFlagByte(TEXT_ENTRY(0x372), TEXT_ENTRY(0x36C), 1);
+            itemNotice(TEXT_ENTRY(0x372), TEXT_ENTRY(0x36C), 1);
             itemCountSet(0, 0x27, itemCountGet(0, 0x27) + 1);
             break;
         case 3:
-            movieSetFlagByte(TEXT_ENTRY(0x373), TEXT_ENTRY(0x36D), 1);
+            itemNotice(TEXT_ENTRY(0x373), TEXT_ENTRY(0x36D), 1);
             itemCountSet(2, 0x44, itemCountGet(2, 0x44) + 1);
             break;
         case 4:
-            movieSetFlagByte(TEXT_ENTRY(0x374), TEXT_ENTRY(0x36E), 1);
+            itemNotice(TEXT_ENTRY(0x374), TEXT_ENTRY(0x36E), 1);
             itemCountSet(1, 0x5F, itemCountGet(1, 0x5F) + 1);
             break;
         case 5:
-            movieSetFlagByte(TEXT_ENTRY(0x375), TEXT_ENTRY(0x36F), 1);
+            itemNotice(TEXT_ENTRY(0x375), TEXT_ENTRY(0x36F), 1);
             itemCountSet(3, 0x72, itemCountGet(3, 0x72) + 1);
             break;
         }
@@ -284,8 +284,9 @@ void actorVoicePlay(s16 actorIndex, s16 sound)
     }
 }
 
-/* Starts the voice of cue group 0 to 3 (base 0xBF, 0xCF, 0xDF or 0xEF) plus voiceOffset; other groups start nothing. */
-void soundCueByKind(s16 cueGroup, s16 voiceOffset)
+/* Plays voice line voiceOffset of the character slot cueGroup (0 to 3; base 0xBF, 0xCF, 0xDF or 0xEF plus the line);
+   other values start nothing. Unlike actorVoicePlay it keeps no start count and no handle. */
+void characterVoicePlay(s16 cueGroup, s16 voiceOffset)
 {
     s32 voiceHandle;
 
@@ -313,6 +314,8 @@ void soundCueByKind(s16 cueGroup, s16 voiceOffset)
 s16 gVoiceChannelTable[14] = {
     0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0
 };
+/* Bank and track pairs of the sound test, first part: with gVoiceTrackPairs below it forms one table of 54 pairs for
+   voicePlay (the source splits it into two arrays that follow each other in memory). */
 s16 gSoundTestTracks[22][2] = {
     { 0, 1 },
     { 0, 2 },
@@ -337,6 +340,8 @@ s16 gSoundTestTracks[22][2] = {
     { 1, 8 },
     { 1, 9 }
 };
+/* Second part of the table of bank and track pairs: bank -1 entries are the character voice lines 1 to 10 of
+   characterVoicePlay. */
 s16 gVoiceTrackPairs[64] = {
     1, 10, 1, 11, 1, 12, 1, 13, 1, 14, 1, 15,
     1, 16, 1, 17, 1, 18, 1, 19, 1, 20, 2, 1,

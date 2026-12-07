@@ -14,7 +14,7 @@ void screenModeClear(void);
 void screenTitleDelayTick(void);
 void screenExitUpdate(void);
 void screenCountdownTick(void);
-void screenModePadDisplayUpdate(void);
+void titleScreenUpdate(void);
 void mainMenuUpdate(void);
 void helpMenuUpdate(void);
 void characterSelectUpdate(void);

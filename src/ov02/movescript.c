@@ -1,5 +1,8 @@
 /*
  * Original TU 67 of the battle overlay: 0x00a9e738..0x00a9ff28 (23 functions)
+ *
+ * The move scripts (MVS, assert file "movescript.euc.c"): short key tracks of positions, directions and motions that move an E.S. through
+ * the air during its attacks. The tables below hold the category, position, direction and motion names read from the scripts file.
  */
 #include "common.h"
 #include "quadword.h"
@@ -21,7 +24,7 @@ typedef unsigned char u8;
 
 typedef unsigned short u16;
 
-s32 sbBaseBlockIdGet(void);
+s32 moveScriptBufferGet(void);
 
 /* Strings of the category and motion tables (.data below) and of the asm functions. */
 static const char gMoveScriptPosNameHighest[8] = "HIGHEST";
@@ -110,7 +113,7 @@ void moveScriptParamInit(MoveScriptParam *pParam, s32 category, s32 selectFlags,
     s32 baseBlockId;
 
     memset(pParam, 0, sizeof(MoveScriptParam));
-    baseBlockId = sbBaseBlockIdGet();
+    baseBlockId = moveScriptBufferGet();
     pParam->distance = distance;
     pParam->selectFlags = selectFlags;
     pParam->category = category;

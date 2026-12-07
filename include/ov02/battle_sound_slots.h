@@ -2,7 +2,7 @@
 #ifndef INCLUDE_OV02_BATTLE_SOUND_SLOTS_H
 #define INCLUDE_OV02_BATTLE_SOUND_SLOTS_H
 
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 #include "shared.h"
 #include "ov02/calc_hit.h"
 
@@ -28,7 +28,7 @@ s32 soundSlotAlternateStart(void);
 void seVoiceStartDefaultCall(u32 voice);
 void unitSoundPlay(BattleUnit *battleUnit, s32 soundKind);
 void unitSoundPlayNamed(BattleUnit *battleUnit, CombatCommand *param);
-s32 soundSlotCurrentIdle(void);
+s32 soundSlotCurrentBankReady(void);
 void unitSoundSlotAssign(BattleUnit *battleUnit, void *bank);
 void unitSoundSlotRelease(BattleUnit *battleUnit);
 void unitSoundStartRecord(BattleUnit *battleUnit, CombatCommand *command);

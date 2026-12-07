@@ -1,5 +1,5 @@
 /*
- * Battle TU 83: 0x00aace98..0x00aad1c8 (9 functions). The record and actor setup of the battle monsters.
+ * Battle TU 83: 0x00aace98..0x00aad1c8 (9 functions). The battle map record: its model, light directions, field type and transform.
  */
 #include "common.h"
 #include "quadword.h"
@@ -9,7 +9,7 @@
 #include "ov02/robo_map.h"
 #include "ov02/robo_battle.h"
 #include "ov02/battle_sound_slots.h"
-#include "ov02/mons_slot.h"
+#include "ov02/battleMapRecord.h"
 #include "ov02/robo_res.h"
 #include "ov02/sound_effect.h"
 #include "main/xeno_actor_motion.h"
@@ -20,42 +20,44 @@ typedef float f32;
 typedef unsigned int u32;
 typedef unsigned char u8;
 
-void monsRecordSpawnModel(RoboBattleState *monsterRecord);
+void roboMapSpawnModel(RoboBattleState *mapRecord);
 
-/* Clears the monsterRecord, stores the model name, sets position and rotation to the default spring offset and spawns the model. */
-void monsRecordInit(RoboBattleState *monsterRecord, const char *modelName) {
+/* Clears the battle map record, stores the map model name, sets position and rotation to the zero vector (default
+ * spring offset) and spawns the map model. */
+void roboMapInit(RoboBattleState *mapRecord, const char *modelName) {
 
-    memset(monsterRecord, 0, sizeof(RoboBattleState));
-    monsterRecord->modelName = modelName;
-    QuadwordCopy(&monsterRecord->position, &gDefaultSpringOffset);
-    QuadwordCopy(&monsterRecord->rotation, &gDefaultSpringOffset);
-    monsRecordSpawnModel(monsterRecord);
+    memset(mapRecord, 0, sizeof(RoboBattleState));
+    mapRecord->modelName = modelName;
+    QuadwordCopy(&mapRecord->position, &gDefaultSpringOffset);
+    QuadwordCopy(&mapRecord->rotation, &gDefaultSpringOffset);
+    roboMapSpawnModel(mapRecord);
 }
 
-/* Sets the battle mode of the actor. */
-void actorSetMode(RoboBattleState *actor, s32 battleMode) {
+/* Stores the field type of the map record (the value of the native mapFieldType). */
+void roboMapSetFieldType(RoboBattleState *actor, s32 battleMode) {
     actor->battleMode = battleMode;
 }
 
-/* Copies a 16-byte value into the actor's block at +0x10. */
-void actorSetPosition(RoboBattleState *actor, const Vector4 *srcVector) {
+/* Copies a 16-byte position into the map record (+0x10). */
+void roboMapSetPosition(RoboBattleState *actor, const Vector4 *srcVector) {
     QuadwordCopy(&actor->position, srcVector);
 }
 
-/* Sets the y rotation of the actor. */
-void actorSetRotationY(RoboBattleState *actor, f32 rotationY) {
+/* Sets the yaw of the map record. */
+void roboMapSetYaw(RoboBattleState *actor, f32 rotationY) {
     actor->rotation.y = rotationY;
 }
 
-/* Sets the x and y rotation of the actor. */
-void actorSetRotationXY(RoboBattleState *actor, f32 rotationX, f32 rotationY) {
+/* Sets the pitch and the yaw of the map record (the native mapAngle). */
+void roboMapSetAngles(RoboBattleState *actor, f32 rotationX, f32 rotationY) {
     actor->rotation.x = rotationX;
     actor->rotation.y = rotationY;
 }
 
-/* Reads the current state block itself, not the one passed in (every call site passes one). Tried: the plain
- * `return (u32)(monsterRecord->battleMode - 1) < 2;` is 4 words, the original is 10 (it calls roboBattleStateBlockGet). */
-s32 curActorModeIsOneOrTwo(RoboBattleState *unused) {
+/* True when the field type (1 or 2) of the battle's own map record makes every unit fly. It reads the current state
+ * block itself, not the one passed in (every call site passes one). Tried: the plain
+ * `return (u32)(mapRecord->battleMode - 1) < 2;` is 4 words, the original is 10 (it calls roboBattleStateBlockGet). */
+s32 roboMapIsAirField(RoboBattleState *unused) {
     return (roboBattleStateBlockGet()->battleMode - 1) < 2U;
 }
 
@@ -66,20 +68,20 @@ int xcLocatePayload(XcPayloadLinks **payload, u8 *source);
 void xglLightSetDefaults(XenoLight *light);
 void cfeDirectionFromAngles(float *direction, const float *angles);
 
-/* Spawns the record's monster, attaches the sections of its model payload to the actor and sets up the four light
+/* Spawns the map's model (the engine calls it a monster), attaches the sections of its model payload to the actor and sets up the four light
  * directions of the record's light set (angles in radians). */
-void monsRecordSpawnModel(RoboBattleState *monsterRecord) {
-    XenoLight *light = &monsterRecord->light;
+void roboMapSpawnModel(RoboBattleState *mapRecord) {
+    XenoLight *light = &mapRecord->light;
     XenoActor *actor;
     XcPayloadLinks *modelPayload;
     XcPayloadLinks *links;
     void *fourthSection;
 
-    monsterRecord->monster = monsterSpawn((void *) monsterRecord->modelName);
-    actor = monsterRecord->monster->actor;
+    mapRecord->monster = battleMapRecordCreate((void *) mapRecord->modelName);
+    actor = mapRecord->monster->actor;
     xglLightSetDefaults(light);
     /* The dispModel handle is the record's address in this engine, reused as a pointer here. */
-    if (xcLocatePayload(&modelPayload, (u8 *)RgDispModelFindByName(monsterRecord->modelName)) == 0) {
+    if (xcLocatePayload(&modelPayload, (u8 *)RgDispModelFindByName(mapRecord->modelName)) == 0) {
         assertFailed("bSuccess", "robo_map.euc.c", 127);
     }
     /* The local copy: reading `payload` directly was compiled and is 112 words instead of 114. */
@@ -88,7 +90,7 @@ void monsRecordSpawnModel(RoboBattleState *monsterRecord) {
     actor->rsrc[XAct_Rsrc_TEX] = links->secondPresent != 0 ? (u8 *)links + links->secondOffset : 0;
     fourthSection = links->fourthPresent != 0 ? (u8 *)links + links->fourthOffset : 0;
     if (fourthSection != 0) {
-        seSetStateIndex(fourthSection);
+        seLoadEventBank(fourthSection);
     }
     actor->shadowKind = 0;
     actor->unmodeled_0a0 = 0.4f;
@@ -114,22 +116,22 @@ void monsRecordSpawnModel(RoboBattleState *monsterRecord) {
     light->fourthDirection[3] = 1.0f;
     cfeDirectionFromAngles(light->fourthDirection, light->fourthDirection);
 
-    monsSlotShowActor(monsterRecord->monster);
+    battleMapShowActor(mapRecord->monster);
 }
 
 /* Stops the battle sound, releases the record's monster and clears the record. */
-void monsRecordDestroy(RoboBattleState *monsterRecord) {
-    MonsActorRecord *releasedMonster;
+void roboMapDestroy(RoboBattleState *mapRecord) {
+    BattleMapRecord *releasedMonster;
 
     soundSlotStopEvent();
-    releasedMonster = monsterRecord->monster;
+    releasedMonster = mapRecord->monster;
     if (releasedMonster != 0) {
-        monsterRelease(releasedMonster);
+        battleMapRelease(releasedMonster);
     }
-    memset(monsterRecord, 0, sizeof(RoboBattleState));
+    memset(mapRecord, 0, sizeof(RoboBattleState));
 }
 
-/* Copies x, y and z, leaving the destination w. With the three assignments written out in monsRecordApplyTransform it differs by
+/* Copies x, y and z, leaving the destination w. With the three assignments written out in roboMapApplyTransform it differs by
  * 14 words (21 words instead of 22). */
 static inline void vectorSetXYZ(DoublewordAlignedVector4 *dstVector, const Vector4 *srcVector) {
     dstVector->x = srcVector->x;
@@ -138,16 +140,16 @@ static inline void vectorSetXYZ(DoublewordAlignedVector4 *dstVector, const Vecto
 }
 
 /* Copies the record's position and rotation to its monster actor; the y rotation drops the facing offset when it is set. */
-void monsRecordApplyTransform(RoboBattleState *monsterRecord) {
+void roboMapApplyTransform(RoboBattleState *mapRecord) {
     XenoActor *actor;
 
-    if (monsterRecord->monster != 0) {
-        actor = monsterRecord->monster->actor;
-        vectorSetXYZ(&actor->position, &monsterRecord->position);
-        actor->rotation.x = monsterRecord->rotation.x;
-        actor->rotation.y = monsterRecord->rotation.y;
-        if (monsterRecord->applyFacingOffset.value != 0) {
-            actor->rotation.y -= monsterRecord->facingOffset;
+    if (mapRecord->monster != 0) {
+        actor = mapRecord->monster->actor;
+        vectorSetXYZ(&actor->position, &mapRecord->position);
+        actor->rotation.x = mapRecord->rotation.x;
+        actor->rotation.y = mapRecord->rotation.y;
+        if (mapRecord->applyFacingOffset.value != 0) {
+            actor->rotation.y -= mapRecord->facingOffset;
         }
     }
 }

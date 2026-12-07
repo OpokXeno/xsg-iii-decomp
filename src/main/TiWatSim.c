@@ -13,7 +13,7 @@ void tiWatSimStoreSourcePos(const Vector4 *position);
 
 #include "quadword.h"
 
-#include "main/tu007.h"
+#include "main/xgl_pad.h"
 extern int tiWatSimRainCountdown;
 
 /* Rain countdown: a new drop lands 10 to 29 updates after the previous one. */
@@ -32,7 +32,7 @@ static u32 tiWatSimCursorCol;
 
 /* Water cursor: the held L2 button moves the cursor cell (random cell on press, otherwise one cell per d-pad step within
  * the interior) and lowers that cell of height_buffer_a by drop_amount. */
-void tiWatSimDropAtCursor(TiWatSimItem *item) {
+void tiWatSimDropAtCursor(TiWatSimItem *waterGrid) {
     u32 cell_index;
 
     if (!(PadData[0].held & 0x100)) {
@@ -40,17 +40,17 @@ void tiWatSimDropAtCursor(TiWatSimItem *item) {
     }
     if (PadData[0].pressed & 0x100) {
         do {
-            tiWatSimCursorRow = xglSRand() % (item->rows - 1);
+            tiWatSimCursorRow = xglSRand() % (waterGrid->rows - 1);
         } while (tiWatSimCursorRow == 0);
         do {
-            tiWatSimCursorCol = xglSRand() % (item->cols - 1);
+            tiWatSimCursorCol = xglSRand() % (waterGrid->cols - 1);
         } while (tiWatSimCursorCol == 0);
     } else {
         /* kept: the pointer locals decide the emitted store order (STRICT). */
         if (PadData[0].held & 0x2000) {
             u32 *colCursor = &tiWatSimCursorCol;
 
-            if (tiWatSimCursorCol < item->cols - 2) {
+            if (tiWatSimCursorCol < waterGrid->cols - 2) {
                 *colCursor = ++tiWatSimCursorCol;
             }
         }
@@ -64,7 +64,7 @@ void tiWatSimDropAtCursor(TiWatSimItem *item) {
         if (PadData[0].held & 0x4000) {
             u32 *rowCursor = &tiWatSimCursorRow;
 
-            if (tiWatSimCursorRow < item->rows - 2) {
+            if (tiWatSimCursorRow < waterGrid->rows - 2) {
                 *rowCursor = ++tiWatSimCursorRow;
             }
         }
@@ -76,8 +76,8 @@ void tiWatSimDropAtCursor(TiWatSimItem *item) {
             }
         }
     }
-    cell_index = tiWatSimCursorRow * item->cols + tiWatSimCursorCol;
-    item->height_buffer_a[cell_index] = item->height_buffer_a[cell_index] - item->drop_amount;
+    cell_index = tiWatSimCursorRow * waterGrid->cols + tiWatSimCursorCol;
+    waterGrid->height_buffer_a[cell_index] = waterGrid->height_buffer_a[cell_index] - waterGrid->drop_amount;
 }
 
 /* Normal of each interior cell from the height differences of buffer B, scaled by the cell spacing. */
@@ -219,19 +219,21 @@ void tiWatSimRandomizeAll(TiWaterSub *waterSub, int heightRange)
     }
 }
 
+/* Copies position into tiWatSimSourcePos, the first water source position. */
 void tiWatSimStoreSourcePos(const Vector4 *position)
 {
     QuadwordCopy(&tiWatSimSourcePos, position);
 }
 
+/* Copies position into tiWatSimSecondSourcePos, the second water source position. */
 void tiWatSimStoreSecondSourcePos(const Vector4 *position)
 {
     QuadwordCopy(&tiWatSimSecondSourcePos, position);
 }
 
 Vector4 tiWatSimSourcePos = { 0.0f, 0.0f, 0.0f, 1.0f };
-Vector4 D_003EC1C0 = { 5.0f, 0.0f, 5.0f, 1.0f };
+Vector4 tiWatSimDefaultSourcePos = { 5.0f, 0.0f, 5.0f, 1.0f };
 Vector4 tiWatSimSecondSourcePos = { 0.0f, 0.0f, 0.0f, 0.0f };
 
 int tiWatSimRainCountdown = 0;
-int D_00550E40 = 17;
+int tiWatSimRainInitialCountdown = 17;

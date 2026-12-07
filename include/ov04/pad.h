@@ -4,7 +4,7 @@
 
 #include "main/pad_data.h"
 
-/* The PAD_* button bits are in main/tu007.h. PAD_PRESSED gives the bits of the pressed halfword when the pad
+/* The PAD_* button bits are in main/xgl_pad.h. PAD_PRESSED gives the bits of the pressed halfword when the pad
    halfwords are read as one doubleword (heldAndPressed). */
 #define PAD_PRESSED(buttons) ((buttons) << 16)
 

@@ -1,5 +1,6 @@
 /*
- * OV02 original TU 14: 0x00a86638..0x00a86bf8 (6 functions)
+ * Equipment of the battle units: the weapon equip of a stat slot, the weapon, armor, frame and generator applied to the stats,
+ * the stat delta lists, and the default armor and armor model checks.
  */
 #include "common.h"
 #include "ov02/calc.h"
@@ -12,7 +13,7 @@
 #define BATTLE_WEAPON_SLOTS 4
 /* Battle entry keys run 1..10 (the default armor letters below have ten entries). */
 #define BATTLE_ENTRY_KEY_COUNT 10
-/* Caps of the BattleStats fields (tu009.h): 999 for the shorts, 99 for the rate bytes. */
+/* Caps of the BattleStats fields (padTests.h): 999 for the shorts, 99 for the rate bytes. */
 #define BATTLE_STAT_MAX 999
 #define BATTLE_RATE_MAX 99
 
@@ -35,7 +36,7 @@ void battleEntryWeaponEquip(s32 entryKey, s32 weaponId, s32 weaponSlot) {
     if (weaponSlot < BATTLE_WEAPON_SLOTS) {
         battleEntrySlot(entryKey)->weapons[weaponSlot] = weaponId;
         if (weaponId != 0) {
-            battleEntrySlot(entryKey)->joints[weaponSlot] = battleTemplateEntryGet(weaponId)->joint;
+            battleEntrySlot(entryKey)->joints[weaponSlot] = battleWeaponEntryGet(weaponId)->joint;
         }
     }
 }
@@ -46,17 +47,17 @@ void battleUnitApplyEquipment(BattleUnit *battleUnit) {
 
     for (i = 0; i < BATTLE_WEAPON_SLOTS; i++) {
         if (battleUnit->stats->weapons[i] != 0) {
-            battleUnitApplyStatDeltas(battleUnit, battleTemplateEntryGet(battleUnit->stats->weapons[i])->deltas);
+            battleUnitApplyStatDeltas(battleUnit, battleWeaponEntryGet(battleUnit->stats->weapons[i])->deltas);
         }
     }
     if (battleUnit->stats->armor != 0) {
-        battleUnitApplyStatDeltas(battleUnit, battleProfileEntryGet(battleUnit->stats->armor)->deltas);
+        battleUnitApplyStatDeltas(battleUnit, battleArmorEntryGet(battleUnit->stats->armor)->deltas);
     }
     if (battleUnit->stats->frame != 0) {
-        battleUnit->stats->maxHp = battleDefEntryGet(battleUnit->stats->frame)->maxHp;
+        battleUnit->stats->maxHp = battleEsFrameEntryGet(battleUnit->stats->frame)->maxHp;
     }
     if (battleUnit->stats->generator != 0) {
-        battleUnit->stats->maxEp = battleSequenceEntryGet(battleUnit->stats->generator)->maxEp;
+        battleUnit->stats->maxEp = battleEsGeneratorEntryGet(battleUnit->stats->generator)->maxEp;
     }
 }
 
@@ -127,13 +128,13 @@ void battleUnitApplyStatDeltas(BattleUnit *battleUnit, StatDelta *deltas) {
             unitBattleStats->evadeRate = newRate;
             break;
         case STAT_DELTA_ROLL_BIAS:
-            newRate = unitBattleStats->rollBias + deltas[i].amount;
+            newRate = unitBattleStats->speed + deltas[i].amount;
             if (newRate <= 0) {
                 newRate = 1;
             } else if (newRate > BATTLE_RATE_MAX) {
                 newRate = BATTLE_RATE_MAX;
             }
-            unitBattleStats->rollBias = newRate;
+            unitBattleStats->speed = newRate;
             break;
         case STAT_DELTA_CRIT_RATE:
             newRate = unitBattleStats->critRate + deltas[i].amount;
@@ -159,11 +160,11 @@ int entryWearsDefaultArmor(int key) {
     return battleEntrySlot(key)->armor == defaultArmorLetters[key - 1];
 }
 
-int saveProgressTierGet(void);
+int storyProgressTierGet(void);
 
 /* Non-zero in the late save-progress tiers (2 and 3). */
 int saveProgressIsLate(void) {
-    switch (saveProgressTierGet()) {
+    switch (storyProgressTierGet()) {
     case 0:
     case 1:
         return 0;

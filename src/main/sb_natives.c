@@ -1,6 +1,6 @@
 #include "common.h"
 #include "shared.h"
-#include "main/tu105.h"
+#include "main/sb_vm.h"
 #include "main/xgl_2.h"
 #include "quadword.h"
 
@@ -34,7 +34,7 @@ int vmArgGet(SbThread *thread, int argumentNumber)
 }
 
 
-/* Returns argument argumentNumber (1-based) of the current call as a float, scaled by gSbArgFloatScale. */
+/* Returns argument argumentNumber (1-based) of the current call as a float, scaled by 0.01f. */
 f32 vmArgFloatGet(SbThread *thread, int argumentNumber)
 {
     return vmArgGet(thread, argumentNumber) * 0.01f;
@@ -101,50 +101,52 @@ f32 vmArgFloatGetOrDefault(SbThread *thread, int argumentNumber, f32 fallbackVal
     return argumentValue;
 }
 
-/* A keyed table: the words of its index array start keyIndexOffset bytes from the table, count entries long; the
- * entry data follows the count index words. */
-struct SbKeyTable {
-    int keyIndexOffset;                   /* +0x00 */
-    int keyCount;                          /* +0x04 */
+/* The string table of an image (header +0x10): the words of its index array start indexOffset bytes from the table,
+ * stringCount entries long; the string data follows the index words. */
+struct SbStringTable {
+    int indexOffset;                   /* +0x00 */
+    int stringCount;                          /* +0x04 */
 };
 
-/* Table of the image's keys (a leaf in main/tu105). */
-struct SbKeyTable *sbKeyTable(struct SbImageHeader *image);
+/* String table of the image (a leaf in main/tu105). */
+struct SbStringTable *sbStringTableGet(struct SbImageHeader *image);
 
-/* Address of the keyed entry `key`, or 0 when key is past the table. */
-char *vmKeyedEntryGet(SbThread *thread, int key)
+/* Address of string `key` (a string index of the image's string table, as the text arguments of natives are), or 0 when
+ * it is past the table. */
+char *vmStringGet(SbThread *thread, int key)
 {
-    struct SbKeyTable *keyTable;
-    char *keyIndexArray;
+    struct SbStringTable *stringTable;
+    char *indexArray;
 
-    keyTable = sbKeyTable(thread->image);
-    if (!(key < keyTable->keyCount)) {
+    stringTable = sbStringTableGet(thread->image);
+    if (!(key < stringTable->stringCount)) {
         return 0;
     }
-    keyIndexArray = (char *)keyTable + keyTable->keyIndexOffset;
-    return keyIndexArray + keyTable->keyCount * 4 + ((int *)keyIndexArray)[key];
+    indexArray = (char *)stringTable + stringTable->indexOffset;
+    return indexArray + stringTable->stringCount * 4 + ((int *)indexArray)[key];
 }
 
-/* Address of entry `index` of the library image linked into the thread's image (image->keys): the entry
- * count is at the header's +8, the name index array at its name_table offset, the entry data at the
- * offset stored at +0x18 (a field the SbImageHeader struct does not name yet). */
+/* Address of entry `index` of the SBL library image attached to the thread's image (image->keys, header +0x20): the entry
+ * count is the word at the library header's +8, the name index array is at its name table offset, the entry data at the
+ * offset stored at +0x18. */
 void *sbLibraryEntryGet(SbThread *thread, int libraryEntryIndex)
 {
     struct SbImageHeader *library;
     char *nameIndexArray;
 
-    library = thread->image->keys;
-    if (libraryEntryIndex >= library->entry) {
+    library = thread->image->library;
+    if (libraryEntryIndex >= library->codeTableOffset) {
         return 0;
     }
     nameIndexArray = (char *) library + library->name_table;
     return (char *) library + ((int *) library)[0x18 / 4] + ((int *) nameIndexArray)[libraryEntryIndex];
 }
 
-/* Base of the image's global table (a leaf in main/tu105). */
+/* Base of the image's global section (a leaf in main/tu105). */
 int *sbGlobalSection(struct SbImageHeader *image);
 
-/* Address of global word `index` of the thread's image, as vmEntryGet computes it. */
+/* Address of global word `globalWordNumber` of the thread's image: the section base plus the offset of the values (the
+ * section's first word) plus 4 bytes per word. */
 int sbGlobalEntryGet(SbThread *thread, int globalWordNumber)
 {
     int globalSectionAddress;
@@ -165,7 +167,7 @@ int sbGlobalSectionWordAddress(SbThread *thread, int sectionWordNumber, int entr
     return globalSectionBase + indexedGlobalEntry[entryWordNumber] * 4;
 }
 
-/* Empty in this build: sbFatal passes the thread and its pc, as for a debug report. */
+/* Empty in this build: sbFatal passes the thread and its pc, as for a debug report. Called for every fatal VM error. */
 void sbFatalReport(SbThread *thread, int pc)
 {
 }
@@ -176,7 +178,7 @@ void cameraTablesReset();
 
 void cameraPendingClear();
 
-void cameraSlotsReset();
+void cameraWaveSlotsReset();
 
 struct XglCamera *xglStudioGetCamera2(int camera_index);
 
@@ -189,30 +191,34 @@ typedef struct SbStudioBlock {
 /* The status block at gSbStudioBlock as an lvalue. */
 #define SB_STUDIO_BLOCK (*(SbStudioBlock *) gSbStudioBlock)
 
+/* Sets the studio camera's state to 4, resets the camera tables, slots and pending state, and clears bit 0 of the
+ * studio flags. */
 void sbStudioCameraReset(void)
 {
     long long studioFlags;
 
     xglStudioGetCamera2(0)->cameraState = 4;
     cameraTablesReset();
-    cameraSlotsReset();
+    cameraWaveSlotsReset();
     cameraPendingClear();
     studioFlags = SB_STUDIO_BLOCK.studioFlags & (~1);
     SB_STUDIO_BLOCK.studioFlags = studioFlags;
 }
 
-extern signed char D_003E0173[];
+extern signed char gBattlePhase[];
 
+/* Resets the camera tables, slots and pending state when the battle phase byte gBattlePhase is 1. */
 void sbStudioCameraResetIfFlagged(void) {
-    if (D_003E0173[0] == 1) {
+    if (gBattlePhase[0] == 1) {
         cameraTablesReset();
-        cameraSlotsReset();
+        cameraWaveSlotsReset();
         cameraPendingClear();
     }
 }
 
-void battleUpdateStep(void);
+void battleCameraUpdate(void);
 
+/* Returns bit flagBit of the studio flags word. */
 static inline int studioFlagBit(unsigned long long studioFlags, int flagBit)
 {
     return (studioFlags >> flagBit) & 1;
@@ -237,7 +243,7 @@ void sbStudioCameraStep(void)
         if (studioFlagBit(SB_STUDIO_BLOCK.studioFlags, 6)) {
             camera->cameraState = 4;
         }
-        battleUpdateStep();
+        battleCameraUpdate();
         if (studioFlagBit(SB_STUDIO_BLOCK.studioFlags, 6)) {
             camera->cameraState = 2;
         }
@@ -253,33 +259,33 @@ typedef int s32;
 
 s32 vmArgGet();
 
-s32 scratchpadSendCmd1F();
+s32 filterWipeStart();
 
-void scratchpadSendCmd0A();
+void filterCrossFadeStart();
 
-void scratchpadSendCmd27Mode4();
+void filterPrevFadeInStart();
 
-void func_001E82E8();
+void filterPrevFadeOutStart();
 
-void scratchpadSendMode0();
+void slotPoolSendKeep();
 
 void xglRenderGlobalFadeValueSet(s32);
 
 void slotReleaseFixedSlots();
 
-void func_001E8550();
+void slotReleasePoolHooks();
 
 int sbNativeOwnerAdd(const char *name, SbNativeMethod *methods);
 
-extern SbNativeMethod D_00407D00[];
+extern SbNativeMethod gSbFadeNativeMethods[];
 
-extern SbNativeMethod D_00407D48[];
+extern SbNativeMethod gSbFilterNativeMethods[];
 
-extern const char D_0053E420[];
-extern const char D_0053E418[];
+extern const char gScreenFilterNames[];
+extern const char gSbOwnerNameFade[];
 
 /* VM native: word 1 is 2, words 0 and 2 are VM args; sent with cmd 0x1F. */
-s32 vmSpadSubmitTypedPair(s32 vm) {
+s32 vmFadeWipe(s32 vm) {
     s32 packetFirstWord;
     s32 packetThirdWord;
 
@@ -288,23 +294,23 @@ s32 vmSpadSubmitTypedPair(s32 vm) {
     SCRATCHPAD_WORDS[0] = packetFirstWord;
     packetThirdWord = vmArgGet(vm, 2);
     SCRATCHPAD_WORDS[2] = packetThirdWord;
-    scratchpadSendCmd1F(SCRATCHPAD_BASE);
+    filterWipeStart(SCRATCHPAD_BASE);
     return 1;
 }
 
 /* VM native: word 1 is 2, word 0 is one VM arg; sent with cmd 0x0A. */
-s32 vmSpadSubmitTypedOne(s32 vm) {
+s32 vmFadeCross(s32 vm) {
     s32 packetFirstWord;
 
     packetFirstWord = vmArgGet(vm, 1);
     SCRATCHPAD_WORDS[0] = packetFirstWord;
     SCRATCHPAD_WORDS[1] = 2;
-    scratchpadSendCmd0A(SCRATCHPAD_BASE);
+    filterCrossFadeStart(SCRATCHPAD_BASE);
     return 1;
 }
 
-/* VM native: five VM args as packet words 0-4, sent through scratchpadSendCmd27Mode4. */
-s32 vmSpadSubmitFiveWords(s32 vm) {
+/* VM native: five VM args as packet words 0-4, sent through filterPrevFadeInStart. */
+s32 vmFadeIn(s32 vm) {
     s32 packetFirstWord;
     s32 packetSecondWord;
     s32 packetThirdWord;
@@ -321,12 +327,12 @@ s32 vmSpadSubmitFiveWords(s32 vm) {
     SCRATCHPAD_WORDS[3] = packetFourthWord;
     packetFifthWord = vmArgGet(vm, 5);
     SCRATCHPAD_WORDS[4] = packetFifthWord;
-    scratchpadSendCmd27Mode4(SCRATCHPAD_BASE);
+    filterPrevFadeInStart(SCRATCHPAD_BASE);
     return 1;
 }
 
-/* Same five-word packet as vmSpadSubmitFiveWords, sent through func_001E82E8. */
-s32 vmSpadSubmitFiveWordsAlt(s32 vm) {
+/* Same five-word packet as vmFadeIn, sent through filterPrevFadeOutStart (command 0x27, mode 5). */
+s32 vmFadeOut(s32 vm) {
     s32 packetFirstWord;
     s32 packetSecondWord;
     s32 packetThirdWord;
@@ -343,19 +349,19 @@ s32 vmSpadSubmitFiveWordsAlt(s32 vm) {
     SCRATCHPAD_WORDS[3] = packetFourthWord;
     packetFifthWord = vmArgGet(vm, 5);
     SCRATCHPAD_WORDS[4] = packetFifthWord;
-    func_001E82E8(SCRATCHPAD_BASE);
+    filterPrevFadeOutStart(SCRATCHPAD_BASE);
     return 1;
 }
 
 /* VM native: calls slotReleaseFixedSlots and sets the global fade value to 0. */
-s32 vmSpadFlush(void) {
+s32 vmFadeClear(void) {
     slotReleaseFixedSlots();
     xglRenderGlobalFadeValueSet(0);
     return 1;
 }
 
-/* VM native: five VM args as packet words 0-4, command 0x49 (9 words). */
-s32 vmSpadCommand49(s32 vm) {
+/* VM native: five VM args as packet words 0-4, command 0x49 with subId 9. */
+s32 vmFilterMonochrome(s32 vm) {
     s32 packetFirstWord;
     s32 packetSecondWord;
     s32 packetThirdWord;
@@ -372,15 +378,15 @@ s32 vmSpadCommand49(s32 vm) {
     SCRATCHPAD_WORDS[3] = packetFourthWord;
     packetFifthWord = vmArgGet(vm, 5);
     SCRATCHPAD_WORDS[4] = packetFifthWord;
-    scratchpadSendMode0(0x49, 9, SCRATCHPAD_BASE);
+    slotPoolSendKeep(0x49, 9, SCRATCHPAD_BASE);
     return 1;
 }
 
 XglCamera *xglStudioSelectGetActiveCamera(int studio_index);
 
-/* VM native: builds a 6-word packet (command 0x46) from the active camera window: word 0 is 0xffffff, words 1-2
+/* VM native (the "Negaposi" method): sends command 0x46 with subId 6, built from the active camera window: word 0 is 0xffffff, words 1-2
    the window centre, words 3-4 its size, then three VM args. */
-s32 func_001D47A0(s32 vm) {
+s32 vmFilterNegaposi(s32 vm) {
     XglCamera *camera;
     s32 left;
     s32 top;
@@ -406,12 +412,12 @@ s32 func_001D47A0(s32 vm) {
     SCRATCHPAD_WORDS[6] = packetSecondWord;
     packetThirdWord = vmArgGet(vm, 3);
     SCRATCHPAD_WORDS[7] = packetThirdWord;
-    scratchpadSendMode0(0x46, 6, SCRATCHPAD_BASE);
+    slotPoolSendKeep(0x46, 6, SCRATCHPAD_BASE);
     return 1;
 }
 
-/* VM native: five VM args as packet words 0-4, command 0x5D (0x1D words). */
-s32 vmSpadCommand5D(s32 vm) {
+/* VM native: five VM args as packet words 0-4, command 0x5D with subId 0x1D. */
+s32 vmFilterCorrect(s32 vm) {
     s32 packetFirstWord;
     s32 packetSecondWord;
     s32 packetThirdWord;
@@ -428,12 +434,12 @@ s32 vmSpadCommand5D(s32 vm) {
     SCRATCHPAD_WORDS[3] = packetFourthWord;
     packetFifthWord = vmArgGet(vm, 5);
     SCRATCHPAD_WORDS[4] = packetFifthWord;
-    scratchpadSendMode0(0x5D, 0x1D, SCRATCHPAD_BASE);
+    slotPoolSendKeep(0x5D, 0x1D, SCRATCHPAD_BASE);
     return 1;
 }
 
-/* VM native: six VM args as packet words 0-5, words 6-8 zeroed, command 0x60 (0x20 words). */
-s32 vmSpadCommand60(s32 vm) {
+/* VM native: six VM args as packet words 0-5, words 6-8 zeroed, command 0x60 with subId 0x20. */
+s32 vmFilterGradation(s32 vm) {
     s32 packetFirstWord;
     s32 packetSecondWord;
     s32 packetThirdWord;
@@ -456,13 +462,13 @@ s32 vmSpadCommand60(s32 vm) {
     SCRATCHPAD_WORDS[6] = 0;
     SCRATCHPAD_WORDS[7] = 0;
     SCRATCHPAD_WORDS[8] = 0;
-    scratchpadSendMode0(0x60, 0x20, SCRATCHPAD_BASE);
+    slotPoolSendKeep(0x60, 0x20, SCRATCHPAD_BASE);
     return 1;
 }
 
-/* VM native: command 0x60 packet from the active camera window: five VM args, with words 4-6 offset by 8 and by the
-   window's half width and half height (the offsets are in words 4, 5 and 6). */
-s32 func_001D49E8(s32 vm) {
+/* VM native (the "GradFrame" method): command 0x60 with subId 0x20, nine VM args as words 0-8; words 4-6 also get +8, +half
+   the active camera window's width and +half its height. */
+s32 vmFilterGradFrame(s32 vm) {
     XglCamera *camera;
     s32 left;
     s32 top;
@@ -505,12 +511,12 @@ s32 func_001D49E8(s32 vm) {
     SCRATCHPAD_WORDS[7] = packetEighthWord;
     packetNinthWord = vmArgGet(vm, 9);
     SCRATCHPAD_WORDS[8] = packetNinthWord;
-    scratchpadSendMode0(0x60, 0x20, SCRATCHPAD_BASE);
+    slotPoolSendKeep(0x60, 0x20, SCRATCHPAD_BASE);
     return 1;
 }
 
-/* VM native: four VM args as packet words 0-3, command 0x64 (0x24 words). */
-s32 vmSpadCommand64(s32 vm) {
+/* VM native: four VM args as packet words 0-3, command 0x64 with subId 0x24. */
+s32 vmFilterFog(s32 vm) {
     s32 packetFirstWord;
     s32 packetSecondWord;
     s32 packetThirdWord;
@@ -524,52 +530,54 @@ s32 vmSpadCommand64(s32 vm) {
     SCRATCHPAD_WORDS[2] = packetThirdWord;
     packetFourthWord = vmArgGet(vm, 4);
     SCRATCHPAD_WORDS[3] = packetFourthWord;
-    scratchpadSendMode0(0x64, 0x24, SCRATCHPAD_BASE);
+    slotPoolSendKeep(0x64, 0x24, SCRATCHPAD_BASE);
     return 1;
 }
 
-/* VM native: calls func_001E8550 (meaning not yet identified) and returns 1. */
-s32 vmSpadPoll(void) {
-    func_001E8550();
+/* VM native: calls slotReleasePoolHooks, which releases the 8-record slot pool, and returns 1. */
+s32 vmFilterClear(void) {
+    slotReleasePoolHooks();
     return 1;
 }
 
-/* Registers the two native owners (their data addresses) with sbNativeOwnerAdd. */
+/* Registers the native owners fade and filter (the full-screen effects) with sbNativeOwnerAdd. */
 void sbNativeOwnersRegister(void) {
-    sbNativeOwnerAdd(D_0053E418, D_00407D00);
-    sbNativeOwnerAdd(D_0053E420, D_00407D48);
+    sbNativeOwnerAdd(gSbOwnerNameFade, gSbFadeNativeMethods);
+    sbNativeOwnerAdd(gScreenFilterNames, gSbFilterNativeMethods);
 }
 
-const char D_0053E3B8[8] = "Clear";
-const char D_0053E3C0[8] = "Cross";
-const char D_0053E3C8[8] = "Wipe";
-const char D_0053E3D0[16] = "GradFrame";
-const char D_0053E3E0[16] = "Gradation";
-const char D_0053E3F0[8] = "Correct";
-const char D_0053E3F8[16] = "Negaposi";
-const char D_0053E408[16] = "Monochrome";
-const char D_0053E418[8] = "fade";
+const char gSbMethodNameClear[8] = "Clear";
+const char gSbMethodNameCross[8] = "Cross";
+const char gSbMethodNameWipe[8] = "Wipe";
+const char gSbMethodNameGradFrame[16] = "GradFrame";
+const char gSbMethodNameGradation[16] = "Gradation";
+const char gSbMethodNameCorrect[8] = "Correct";
+const char gSbMethodNameNegaposi[16] = "Negaposi";
+const char gSbMethodNameMonochrome[16] = "Monochrome";
+const char gSbOwnerNameFade[8] = "fade";
 
-SbNativeMethod D_00407D00[] = {
-    { D_0053E3C8, vmSpadSubmitTypedPair, { 2, 0, 0, 0 } },
-    { D_0053E3C0, vmSpadSubmitTypedOne, { 1, 0, 0, 0 } },
-    { "In", vmSpadSubmitFiveWords, { 4, 0, 0, 0 } },
-    { "Out", vmSpadSubmitFiveWordsAlt, { 4, 0, 0, 0 } },
-    { D_0053E3B8, vmSpadFlush, { 0, 0, 0, 0 } },
+SbNativeMethod gSbFadeNativeMethods[] = {
+    { gSbMethodNameWipe, vmFadeWipe, { 2, 0, 0, 0 } },
+    { gSbMethodNameCross, vmFadeCross, { 1, 0, 0, 0 } },
+    { "In", vmFadeIn, { 4, 0, 0, 0 } },
+    { "Out", vmFadeOut, { 4, 0, 0, 0 } },
+    { gSbMethodNameClear, vmFadeClear, { 0, 0, 0, 0 } },
     { 0, 0, { 0, 0, 0, 0 } },
 };
 
-SbNativeMethod D_00407D48[] = {
-    { D_0053E408, vmSpadCommand49, { 5, 0, 0, 0 } },
-    { D_0053E3F8, func_001D47A0, { 3, 0, 0, 0 } },
-    { D_0053E3F0, vmSpadCommand5D, { 4, 0, 0, 0 } },
-    { D_0053E3E0, vmSpadCommand60, { 6, 0, 0, 0 } },
-    { D_0053E3D0, func_001D49E8, { 9, 0, 0, 0 } },
-    { "Fog", vmSpadCommand64, { 4, 0, 0, 0 } },
-    { D_0053E3B8, vmSpadPoll, { 0, 0, 0, 0 } },
+SbNativeMethod gSbFilterNativeMethods[] = {
+    { gSbMethodNameMonochrome, vmFilterMonochrome, { 5, 0, 0, 0 } },
+    { gSbMethodNameNegaposi, vmFilterNegaposi, { 3, 0, 0, 0 } },
+    { gSbMethodNameCorrect, vmFilterCorrect, { 4, 0, 0, 0 } },
+    { gSbMethodNameGradation, vmFilterGradation, { 6, 0, 0, 0 } },
+    { gSbMethodNameGradFrame, vmFilterGradFrame, { 9, 0, 0, 0 } },
+    { "Fog", vmFilterFog, { 4, 0, 0, 0 } },
+    { gSbMethodNameClear, vmFilterClear, { 0, 0, 0, 0 } },
     { 0, 0, { 0, 0, 0, 0 } },
 };
 
-const char D_0053E420[800] = "filter\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "BLUR\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "MOSAIC\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "NEGAPOSI\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "MONOTONE\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "CROSS FADE\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "SWELL2\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "WAVY BLUR\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "TORUS\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "DIR BLUR\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "RIPPLE\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "RIPPLE2\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "DISTORT\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "SWELL\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "DOF\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "NOISE\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "NOISE2\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "SPECULER\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "SHIMMER\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "REFRACT\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "CORRECT\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "SOFTFOCUS\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "WIPE\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "GRADATION\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "SCR BLUR\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "COLOR\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "GLOBAL FADE\x00" "\x00" "\x00" "\x00" "\x00" "PLANE\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "DOF2\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "WAVY BLUR2\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "PREV FADE\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "POST FADE\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "CUT IN\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "TEST\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "TEST2\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "TEST3\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "TEST4\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "TEST5\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "TEST6\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "TEST7";
+/* 800 bytes of 16-byte name cells: the first holds the owner name "filter", the names of the screen filter effects
+   (BLUR at +0x50, MOSAIC, NEGAPOSI, ...) follow. */
+const char gScreenFilterNames[800] = "filter\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "BLUR\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "MOSAIC\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "NEGAPOSI\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "MONOTONE\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "CROSS FADE\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "SWELL2\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "WAVY BLUR\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "TORUS\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "DIR BLUR\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "RIPPLE\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "RIPPLE2\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "DISTORT\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "SWELL\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "DOF\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "NOISE\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "NOISE2\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "SPECULER\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "SHIMMER\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "REFRACT\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "CORRECT\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "SOFTFOCUS\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "WIPE\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "GRADATION\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "SCR BLUR\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "COLOR\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "GLOBAL FADE\x00" "\x00" "\x00" "\x00" "\x00" "PLANE\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "DOF2\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "WAVY BLUR2\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "PREV FADE\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "POST FADE\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "CUT IN\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "TEST\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "TEST2\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "TEST3\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "TEST4\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "TEST5\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "TEST6\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "\x00" "TEST7";
 
-f32 D_00550FFC = 0.0f;
+f32 gXglPacketBudgetMargin = 0.0f;

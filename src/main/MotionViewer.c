@@ -13,6 +13,7 @@ typedef struct MotionViewerView {
     s32 xapMotionData;
 } MotionViewerView;
 
+/* Empty callback: the action of the MODEL VIEWER row of the debug launcher (debugTestMenuMain); that row runs nothing. */
 void motionViewerNoOp(void) {
 
 }
@@ -21,6 +22,7 @@ extern char motionViewerMessageBuffer[];
 extern s32 gMotionViewerMessageFrames;
 char *strcpy(char *destination, const char *source);
 
+/* Shows text as the on-screen message: the frame counter is set to 0x3C and the text is copied into motionViewerMessageBuffer. */
 void motionViewerSetMessage(const char *text) {
     gMotionViewerMessageFrames = 0x3C;
     strcpy(motionViewerMessageBuffer, text);
@@ -29,6 +31,8 @@ void motionViewerSetMessage(const char *text) {
 void xglFontPrintDirect(const char *text);
 void xglFontPrint(int x, int y, unsigned int color, const char *text);
 
+/* Counts gMotionViewerMessageFrames down once per call. While frames remain, draws the fixed font-control line at (10, 400)
+ * in white and then the message buffer; called once per frame by the motion viewer loop in motionViewerMenu.c. */
 void motionViewerDrawMessage(void) {
     s32 remaining;
     remaining = gMotionViewerMessageFrames - 1;
@@ -48,27 +52,31 @@ void motionViewerDrawMessage(void) {
 
 s32 RgHeapAllocById(s32, s32, const char *, s32);
 void assertFailed(const char *message, const char *file, int line);
-s32 xglDebFileRead(s32 fileId, s32 fileBuffer);
+s32 xglDebFileRead(s32 fileName, s32 fileBuffer);
 s32 xglDebFileSize(s32);
 
-s32 motionViewerLoadFile(s32 heapId, s32 fileId) {
+/* Reads file fileName into a new block of heapId (its size plus 0x10 bytes) and returns the block, or 0 for an empty file.
+ * A failed allocation asserts. */
+s32 motionViewerLoadFile(s32 heapId, s32 fileName) {
     s32 fileSize;
     s32 fileBuffer;
 
     fileBuffer = 0;
-    fileSize = xglDebFileSize(fileId);
+    fileSize = xglDebFileSize(fileName);
     if (fileSize > 0) {
         fileBuffer = RgHeapAllocById(heapId, fileSize + 0x10, "MotionViewer.euc.c", 0x86);
         if (fileBuffer == 0) {
             assertFailed("pData", "MotionViewer.euc.c", 0x87);
         }
-        xglDebFileRead(fileId, fileBuffer);
+        xglDebFileRead(fileName, fileBuffer);
     }
     return fileBuffer;
 }
 
 void RgHeapFree(s32 address, void *name, s32 line);
 
+/* Frees the four data blocks of a view (pxy model, txy texture, xhr, xap motion) that are set and clears their fields.
+ * A null view does nothing. */
 void motionViewerFreeBuffers(MotionViewerView *viewer) {
     s32 pxyModelData;
     s32 txyTextureData;
@@ -99,7 +107,7 @@ void motionViewerFreeBuffers(MotionViewerView *viewer) {
     }
 }
 
-char *func_0030EF98(char *fileName, const char *extension);
+char *stringFindSubstring(char *fileName, const char *extension);
 MotionViewerView *XenoActorAlloc(void);
 void XenoActorRelease(void *actor);
 
@@ -108,7 +116,7 @@ void XenoActorRelease(void *actor);
 void motionViewerOpenPxyTxy(MotionViewerView **viewerSlot, char *fileName) {
     char *extension;
 
-    extension = func_0030EF98(fileName, ".pxy");
+    extension = stringFindSubstring(fileName, ".pxy");
     if (extension == 0) {
         /* JP: PXYを選択してください
          * EN: Please select a PXY file. */
@@ -156,7 +164,7 @@ void XenoActorRebuildBuffers(MotionViewerView *viewer);
 void motionViewerOpenSet(MotionViewerView **viewerSlot, char *fileName, char *baseName) {
     char *extension;
 
-    extension = func_0030EF98(fileName, ".pxy");
+    extension = stringFindSubstring(fileName, ".pxy");
     if (extension == 0) {
         /* JP: PXYを選択してください
          * EN: Please select a PXY file. */
@@ -222,21 +230,21 @@ void motionViewerOpenSet(MotionViewerView **viewerSlot, char *fileName, char *ba
     XenoActorRebuildBuffers(*viewerSlot);
 }
 
-s32 sprintf(char *movieName, const char *text);
+s32 sprintf(char *messageText, const char *text);
 void XenoActorSetMode(void *actor, s32 mode);
 
 /* Replaces the .xap motion of the open view with fileName, then sets the view's mode to 0. */
 void motionViewerLoadMotion(MotionViewerView **viewerSlot, char *fileName) {
-    char movieName[64];
+    char messageText[64];
     char *extension;
     MotionViewerView *viewer;
 
-    extension = func_0030EF98(fileName, ".xap");
+    extension = stringFindSubstring(fileName, ".xap");
     if (extension == 0) {
         /* JP: .xapではありません
          * EN: Not a .xap file. */
-        sprintf(movieName, ".xap\244\307\244\317\244\242\244\352\244\336\244\273\244\363");
-        motionViewerSetMessage(movieName);
+        sprintf(messageText, ".xap\244\307\244\317\244\242\244\352\244\336\244\273\244\363");
+        motionViewerSetMessage(messageText);
         return;
     }
     viewer = *viewerSlot;

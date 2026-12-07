@@ -1,5 +1,5 @@
 /*
- * OV02 original TU 47: 0x00a92900..0x00a92c88 (3 functions)
+ * The bonuses of a battle unit (equipment, skills and extra entries): the sum of the matching pool table entries of one kind.
  */
 #include "common.h"
 #include "ov02/battle_data_records.h"
@@ -28,7 +28,7 @@ s32 unitPoolBonusGet(BattleUnit *battleUnit, s32 poolKind, s32 poolSubKind, s32 
             entryId = battleUnit->stats->accessories[i];
             if (entryId != 0) {
                 for (j = 0; j < 4; j++) {
-                    itemId = battleTargetEntryGet(entryId)->items[j];
+                    itemId = battleAccessoryEntryGet(entryId)->items[j];
                     if (itemId != 0) {
                         matchCount += poolItemMatch(battleUnit, itemId, poolKind, poolSubKind, &poolValue);
                         bonusTotal = poolValueAccumulate(bonusTotal, poolKind, poolSubKind, poolValue);
@@ -37,7 +37,7 @@ s32 unitPoolBonusGet(BattleUnit *battleUnit, s32 poolKind, s32 poolSubKind, s32 
             }
         }
         for (i = 1; i < 0x78; i++) {  /* kept: the loop bound 0x78 has no proven name */
-            if (expRecordFlagIsSet(battleUnit->stats->lookupKey, i) != 0) {
+            if (skillIsLearned(battleUnit->stats->lookupKey, i) != 0) {
                 matchCount += poolItemMatch(battleUnit, i, poolKind, poolSubKind, &poolValue);
                 bonusTotal = poolValueAccumulate(bonusTotal, poolKind, poolSubKind, poolValue);
             }
@@ -47,7 +47,7 @@ s32 unitPoolBonusGet(BattleUnit *battleUnit, s32 poolKind, s32 poolSubKind, s32 
             entryId = battleUnit->stats->disks[i];
             if (entryId != 0) {
                 for (j = 0; j < 4; j++) {
-                    itemId = battleMotionEntryGet(entryId)->items[j];
+                    itemId = battleEsDiskEntryGet(entryId)->items[j];
                     if (itemId != 0) {
                         matchCount += poolItemMatch(battleUnit, itemId, poolKind, poolSubKind, &poolValue);
                         bonusTotal = poolValueAccumulate(bonusTotal, poolKind, poolSubKind, poolValue);
@@ -72,7 +72,7 @@ s32 unitPoolBonusGet(BattleUnit *battleUnit, s32 poolKind, s32 poolSubKind, s32 
 
 /* Pool item index matches when its kind is poolKind and its flags share a bit with flagMask; its value goes to valueOut. */
 s32 poolItemMatch(BattleUnit *battleUnit, s32 poolIndex, s32 poolKind, s32 flagMask, s32 *valueOut) {
-    ItemPoolEntry *poolEntry = battlePoolEntryGet(poolIndex);
+    ItemPoolEntry *poolEntry = battleSkillEntryGet(poolIndex);
 
     if (poolEntry != 0 && poolEntry->kind == poolKind && (poolEntry->flags & flagMask)) {
         if (valueOut != 0) {

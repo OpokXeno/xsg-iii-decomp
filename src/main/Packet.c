@@ -11,18 +11,18 @@ static XglPacket * pCurrentPacket;
 
 /* One texture of a transfer set: its size and VRAM place, and where its image data sits. */
 typedef struct XglTextureTransEntry {
-    u32 size;       /* low 16 bits: width in pixels; high 16 bits: width in 64-pixel blocks when it does not fit */
+    u32 widthAndBlocks;       /* low 16 bits: width in pixels; high 16 bits: width in 64-pixel blocks when it does not fit */
     u32 height;
     u32 vramOffset; /* added to the texture buffer base << 11, then >> 6 for the GS block address */
-    u32 dataSize;   /* +0x0C: quadword count for sceVif1PkRef */
-    u32 dataOffset; /* +0x10: from the set base */
+    u32 quadwordCount;   /* +0x0C: quadword count for sceVif1PkRef */
+    u32 pixelDataOffset; /* +0x10: from the set base */
 } XglTextureTransEntry;
 
-/* Texture transfer set (a script/package block): the entry table sits entryOffset bytes from the set base. */
+/* Texture transfer set (a script/package block): the entry table sits textureTableOffset bytes from the set base. */
 typedef struct XglTextureTransSet {
-    u8 unmodeled_00[8];
-    int count;       /* +0x08 */
-    u32 entryOffset; /* +0x0C */
+    u8 unk_00[8];
+    int textureCount;       /* +0x08 */
+    u32 textureTableOffset; /* +0x0C */
 } XglTextureTransSet;
 
 /* The GIF setup the transfer sends before each image (28 words): BITBLTBUF and TRXREG are filled in. */
@@ -39,41 +39,45 @@ void sceVif1PkCnt(XglPacket *packet, u32 flag);
 void sceVif1PkAddDataN(XglPacket *packet, void *data, u32 count);
 void sceVif1PkRef(XglPacket *packet, void *data, u32 count, u32 opt1, u32 opt2, u32 flag);
 
-/* Queues one BITBLTBUF/TRXREG setup and the image data of every texture of set. */
-void xglPacketTextureTrans(XglTextureTransSet *set)
+/* Queues one BITBLTBUF/TRXREG setup and the image data of every texture of textureSet. */
+void xglPacketTextureTrans(XglTextureTransSet *textureSet)
 {
-    XglTextureTransEntry *entry;
+    XglTextureTransEntry *transEntry;
     int i;
     int blockWidth;
     int width;
 
-    entry = (XglTextureTransEntry *) ((u8 *) set + set->entryOffset);
-    for (i = 0; i < set->count; i++) {
-        width = entry->size & 0xFFFF;
-        if (entry->size == width) {
+    transEntry = (XglTextureTransEntry *) ((u8 *) textureSet + textureSet->textureTableOffset);
+    for (i = 0; i < textureSet->textureCount; i++) {
+        width = transEntry->widthAndBlocks & 0xFFFF;
+        if (transEntry->widthAndBlocks == width) {
             blockWidth = (width + 63) / 64;
         } else {
-            blockWidth = entry->size >> 16;
+            blockWidth = transEntry->widthAndBlocks >> 16;
         }
         xglPacketTextureTransSetup[TEXTURE_TRANS_BITBLT_AD] =
-            ((u64) (((gRenderStateBlock.texture_base << 11) + entry->vramOffset) >> 6) << 32) | ((u64) blockWidth << 48);
-        xglPacketTextureTransSetup[TEXTURE_TRANS_REGION_AD] = width | ((u64) entry->height << 32);
+            ((u64) (((gRenderStateBlock.texture_base << 11) + transEntry->vramOffset) >> 6) << 32) | ((u64) blockWidth << 48);
+        xglPacketTextureTransSetup[TEXTURE_TRANS_REGION_AD] = width | ((u64) transEntry->height << 32);
         sceVif1PkCnt(pCurrentPacket, 0);
         sceVif1PkAddDataN(pCurrentPacket, xglPacketTextureTransSetup, TEXTURE_TRANS_SETUP_WORDS);
-        sceVif1PkRef(pCurrentPacket, (u8 *) set + entry->dataOffset, entry->dataSize, 0, 0, 0);
-        entry++;
+        sceVif1PkRef(pCurrentPacket, (u8 *) textureSet + transEntry->pixelDataOffset, transEntry->quadwordCount, 0, 0, 0);
+        transEntry++;
     }
 }
 
+/* The packet the renderer is filling now: the half that xglPacketMove switched to last. */
 XglPacket *xglPacketGetCurrent(void)
 {
     return pCurrentPacket;
 }
 
-void func_002F4878(XglPacket *packet, u32 packetBase);
-static XglPacket D_008BC260[2];
+/* Sony's sceVif1PkInit (stores packetBase in the first two words of the record). */
+void xglPacketHalfInit(XglPacket *packet, u32 packetBase);
+static XglPacket sPacketHalves[2];
 static XglPacket * pSendPacket;
 
+/* Sets up the two halves of the packet buffer at packetBase (packetHalfSize bytes each): the top reservePercent
+ * of each half (clamped to 1..99 %) is kept back, the cursors start at the reserve limit, and half 0 becomes the current packet. */
 void xglPacketInitDoubleBuffer(u32 packetBase, u32 packetHalfSize, float reservePercent)
 {
     int reserveSize;
@@ -90,24 +94,23 @@ void xglPacketInitDoubleBuffer(u32 packetBase, u32 packetHalfSize, float reserve
     if (reserveSize & 0xF) {
         reserveSize = reserveSize - (reserveSize & 0xF) + 0x10;
     }
-    func_002F4878(&D_008BC260[0], packetBase);
-    func_002F4878(&D_008BC260[1], packetBase + packetHalfSize);
-    D_008BC260[0].bufferSize = packetHalfSize;
-    D_008BC260[1].bufferSize = packetHalfSize;
-    D_008BC260[0].buffer = packetBase;
-    D_008BC260[1].buffer = packetBase + packetHalfSize;
+    xglPacketHalfInit(&sPacketHalves[0], packetBase);
+    xglPacketHalfInit(&sPacketHalves[1], packetBase + packetHalfSize);
+    sPacketHalves[0].bufferSize = packetHalfSize;
+    sPacketHalves[1].bufferSize = packetHalfSize;
+    sPacketHalves[0].buffer = packetBase;
+    sPacketHalves[1].buffer = packetBase + packetHalfSize;
     *sendPacket = 0;
-    D_008BC260[0].limit = packetBase + packetHalfSize - reserveSize;
-    D_008BC260[0].cursor = (u8 *) D_008BC260[0].limit;
-    D_008BC260[1].limit = packetBase + packetHalfSize + packetHalfSize - reserveSize;
-    D_008BC260[1].cursor = (u8 *) D_008BC260[1].limit;
-    *currentPacket = &D_008BC260[0];
+    sPacketHalves[0].limit = packetBase + packetHalfSize - reserveSize;
+    sPacketHalves[0].cursor = (u8 *) sPacketHalves[0].limit;
+    sPacketHalves[1].limit = packetBase + packetHalfSize + packetHalfSize - reserveSize;
+    sPacketHalves[1].cursor = (u8 *) sPacketHalves[1].limit;
+    *currentPacket = &sPacketHalves[0];
 }
 
-typedef int s32;
 extern s32 xglPacketSendMode;
 
-/* The sceVif1Pk calls of XS2's xglPacketMove. */
+/* The sceVif1Pk calls and helpers of xglPacketMove. */
 void sceVif1PkEnd(XglPacket *packet, u32 flag);
 void sceVif1PkTerminate(XglPacket *packet);
 u32 sceVif1PkSize(XglPacket *packet);
@@ -139,15 +142,16 @@ void xglPacketMove(void)
     }
     pSendPacket = pCurrentPacket;
     pCurrentPacket->cursor = (u8 *) pCurrentPacket->limit;
-    if (pCurrentPacket == &D_008BC260[1]) {
-        pCurrentPacket = &D_008BC260[0];
+    if (pCurrentPacket == &sPacketHalves[1]) {
+        pCurrentPacket = &sPacketHalves[0];
     } else {
-        pCurrentPacket = &D_008BC260[1];
+        pCurrentPacket = &sPacketHalves[1];
     }
     sceVif1PkReset(pCurrentPacket);
 }
 
 
+/* Sends the packet closed by the last xglPacketMove, when one is pending, through the VIF1 DMA source chain. */
 void xglPacketSend(void) {
     if (pSendPacket != 0) {
         xglDmaDirectSrcChain(1, pSendPacket->start);
@@ -155,6 +159,7 @@ void xglPacketSend(void) {
 }
 
 
+/* Sets xglPacketSendMode; while it is nonzero, xglPacketMove checks that each closed packet used less than 99 % of its half. */
 void xglPacketSetSendMode(s32 sendMode) {
     xglPacketSendMode = sendMode;
 }
@@ -162,7 +167,7 @@ void xglPacketSetSendMode(s32 sendMode) {
 /* .bss/.sbss, autobss: the uninitialized data of this file, in address order. */
 static XglPacket * pCurrentPacket;
 static XglPacket * pSendPacket;
-static XglPacket D_008BC260[2];
+static XglPacket sPacketHalves[2];
 
 u64 xglPacketTextureTransSetup[16] = {
     0, 0x5100000600000000UL, 0x5000000000008001UL, 0xEEEEEUL, 0, 63, 0, 80,
@@ -172,8 +177,8 @@ s32 xglPacketSendMode = 0;
 /* JP: パケットがオーバーしたので落としました
  * EN: The packet overflowed, so it was dropped */
 const char packetFullMessage[48] = "\xa5" "\xd1" "\xa5" "\xb1" "\xa5" "\xc3" "\xa5" "\xc8" "\xa4" "\xac" "\xa5" "\xaa" "\xa1" "\xbc" "\xa5" "\xd0" "\xa1" "\xbc" "\xa4" "\xb7" "\xa4" "\xbf" "\xa4" "\xce" "\xa4" "\xc7" "\xcd" "\xee" "\xa4" "\xc8" "\xa4" "\xb7" "\xa4" "\xde" "\xa4" "\xb7" "\xa4" "\xbf" "\n";
-/* Unnamed float table of the same range: no reader in this TU, so its element type is a guess. */
-const float D_00541540[384] = {
+/* Float table with no reader in this TU or in any other function (position and angle records, 384 floats); unrelated to the packet code. */
+const float gPacketUnreadFloatTable[384] = {
     18.7999992f, 11.6000004f, -21.8999996f, 0.0f, -0.645771861f, 0.0f, 7.5999999f, 10.6000004f,
     1.0f, 41.0999985f, -3.79999995f, -12.0f, 0.0f, -0.837758124f, 0.0f, 5.9000001f,
     4.69999981f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
@@ -223,8 +228,8 @@ const float D_00541540[384] = {
     4.0999999f, 0.0f, -1.57079637f, 0.0f, 5.5f, 7.9000001f, 1.0f, 0.0f,
     0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1.0f, -1.0f, -1.0f
 };
-/* Unnamed table after the floats: twelve 0xFFFFFFFF words (guessed as an unsigned end marker). */
-const unsigned int D_00541B40[12] = {
+/* Twelve 0xFFFFFFFF words after the float table; no reader, unrelated to the packet code. */
+const unsigned int gPacketUnreadSentinelWords[12] = {
     0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu,
     0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu
 };

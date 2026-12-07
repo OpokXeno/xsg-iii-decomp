@@ -1,13 +1,11 @@
 #include "common.h"
 #include "shared.h"
 
-/* Row-major 4x4 float matrix. */
-
 #include "vu0_macro.h"
 
 float srsAtan2(float x, float y);
 
-/* The identity matrix the rotation functions start from (test_128.c defines it). */
+/* The identity matrix the rotation functions start from (defined in seft.c). */
 extern const Vector4 vu0IdentityMatrix[4];
 
 void vu0SetCurrentRotationY(float angle);

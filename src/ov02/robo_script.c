@@ -153,9 +153,9 @@ s32 roboActorIsAlive(BattleActor *actor) {
     return result;
 }
 
-/* Orders two actors by hp: -1 when the first has less hp, 1 when it has more, else 0. The stats are read a
+/* Sort comparator of two battle actors by hp (not by turn order): -1 when the first has less hp, 1 when it has more, else 0. The stats are read a
  * second time after the first test (kept: the reload decides the emitted code). */
-s32 roboActorCompareOrder(BattleActor **firstBattleUnitSlot, BattleActor **secondBattleUnitSlot)
+s32 roboActorCompareHp(BattleActor **firstBattleUnitSlot, BattleActor **secondBattleUnitSlot)
 {
   BattleUnitSide *secondUnitSide;
   BattleUnitSide *firstUnitSide;
@@ -254,7 +254,7 @@ s32 roboActorCompareRank(BattleActor **firstBattleUnitSlot, BattleActor **second
   {
     secondStats = secondUnitSide->stats;
   }
-  if (!(firstStats->rollBias >= secondStats->rollBias))
+  if (!(firstStats->speed >= secondStats->speed))
   {
     return -1;
   }
@@ -268,7 +268,7 @@ s32 roboActorCompareRank(BattleActor **firstBattleUnitSlot, BattleActor **second
   {
     secondStatsReloaded = secondUnitSide->stats;
   }
-  return firstStatsReloaded->rollBias > secondStatsReloaded->rollBias;
+  return firstStatsReloaded->speed > secondStatsReloaded->speed;
 }
 
 /* Sort comparator of two battle actors by hitRate of their unit stats: -1 when the first is lower, 1 when it is higher,
@@ -426,40 +426,38 @@ s32 roboScriptNativeAddPoints(s32 thread) {
 }
 
 s32 entryStopWait(s32);
-s32 roboBattleFlowSetSoundActive(s32);
+s32 roboBattleFlowSetInputActive(s32);
 
-/* VM native: sets the wait state of the entry from the first argument: roboBattleFlowSetSoundActive gets 1, the entry stop wait gets
- * the inverse of the argument. */
-/* VM native: calls roboBattleFlowSetSoundActive(1), then entryStopWait with the inverse of the first argument (1 when it is 0). */
+/* VM native: calls roboBattleFlowSetInputActive(1), then entryStopWait with the inverse of the first argument (1 when it is 0). */
 s32 roboScriptNativeStopWait(s32 thread) {
     s32 entryRunFlag;
 
     entryRunFlag = vmArgGet(thread, 1);
-    roboBattleFlowSetSoundActive(1);
+    roboBattleFlowSetInputActive(1);
     entryStopWait((entryRunFlag ^ 1) & 1);
     return 1;
 }
 
-s32 scWaitParseMovieScript();
+s32 roboFlowPhaseIsIdle();
 
-/* Wait callback: done once the movie script has finished parsing; until then it stops the entry wait. */
-s32 roboWaitMovieScript(s32 thread, s32 *done) {
-    if (scWaitParseMovieScript() == 0) {
+/* Wait callback of the eventEnd native: waits while the battle flow phase is not idle; once it is idle it stops the entry wait and switches the battle flow input off. */
+s32 roboScriptNativeEventEndWait(s32 thread, s32 *done) {
+    if (roboFlowPhaseIsIdle() == 0) {
         *done = 1;
     } else {
         entryStopWait(1);
-        roboBattleFlowSetSoundActive(0);
+        roboBattleFlowSetInputActive(0);
     }
     return 1;
 }
 
-const SoundSlotImage *roboScriptApplySecond();
-const char **roboScriptApplyThird();
+const FaceCutInImage *roboFacePictureGet();
+const char **roboVoiceLineGet();
 
 /* VM native: starts a sound slot with the first, fourth arguments as given and the second and third
- * resolved by roboScriptApplySecond and roboScriptApplyThird. */
+ * resolved by roboFacePictureGet and roboVoiceLineGet. */
 s32 roboVmDispatchFourArgs(s32 thread) {
-    const SoundSlotImage *appliedSecond;
+    const FaceCutInImage *appliedSecond;
     s32 thirdArg;
     s32 secondArg;
     s32 fourthArg;
@@ -470,14 +468,14 @@ s32 roboVmDispatchFourArgs(s32 thread) {
     secondArg = vmArgGet(thread, 2);
     thirdArg = vmArgGet(thread, 3);
     fourthArg = vmArgGet(thread, 4);
-    appliedSecond = roboScriptApplySecond(secondArg);
-    appliedThird = roboScriptApplyThird(thirdArg);
-    soundSlotStart(firstArg, appliedSecond, appliedThird, fourthArg);
+    appliedSecond = roboFacePictureGet(secondArg);
+    appliedThird = roboVoiceLineGet(thirdArg);
+    faceCutInStart(firstArg, appliedSecond, appliedThird, fourthArg);
     return 1;
 }
 
 extern const char *roboKeyedEntryArg[];
-s32 vmKeyedEntryGet();
+s32 vmStringGet();
 
 /* VM native: like roboVmDispatchFourArgs, but the third argument is a keyed entry stored in roboKeyedEntryArg. */
 s32 roboVmDispatchKeyed(s32 thread) {
@@ -486,24 +484,24 @@ s32 roboVmDispatchKeyed(s32 thread) {
     s32 firstArg;
     s32 fourthArg;
     s32 entryKey;
-    const SoundSlotImage *appliedSecond;
+    const FaceCutInImage *appliedSecond;
 
     firstArg = vmArgGet(thread, 1);
     secondArg = vmArgGet(thread, 2);
     entryKey = vmArgGet(thread, 3);
-    keyedEntry = vmKeyedEntryGet(thread, entryKey);
+    keyedEntry = vmStringGet(thread, entryKey);
     fourthArg = vmArgGet(thread, 4);
     roboKeyedEntryArg[0] = (const char *) keyedEntry;
-    appliedSecond = roboScriptApplySecond(secondArg);
-    soundSlotStart(firstArg, appliedSecond, roboKeyedEntryArg, fourthArg);
+    appliedSecond = roboFacePictureGet(secondArg);
+    faceCutInStart(firstArg, appliedSecond, roboKeyedEntryArg, fourthArg);
     return 1;
 }
 
-s32 movieStopAll();
+s32 eventMessagesEnd();
 
-/* Wait callback: done once no sound slot is busy. */
-s32 msgPutWait(s32 thread, s32 *done) {
-    if (soundSlotsAllFree() == 0) {
+/* Wait callback of the kaoWait native: waits until every face cut-in is free (faceCutInsAllFree). */
+s32 roboScriptNativeFaceCutInsWait(s32 thread, s32 *done) {
+    if (faceCutInsAllFree() == 0) {
         *done = 1;
     }
     return 1;
@@ -591,11 +589,11 @@ s32 roboMethodSearchTarget(s32 thread) {
         chosen = candidates[xglSRand() % candidateCount];
         break;
     case 1:
-        qsort(candidates, candidateCount, 4, roboActorCompareOrder);
+        qsort(candidates, candidateCount, 4, roboActorCompareHp);
         chosen = candidates[0];
         break;
     case 2:
-        qsort(candidates, candidateCount, 4, roboActorCompareOrder);
+        qsort(candidates, candidateCount, 4, roboActorCompareHp);
         chosen = candidates[candidateCount - 1];
         break;
     case 3:
@@ -661,7 +659,7 @@ s32 roboMethodSearchTarget(s32 thread) {
         }
         break;
     case 14:
-        qsort(candidates, candidateCount, 4, roboActorCompareOrder);
+        qsort(candidates, candidateCount, 4, roboActorCompareHp);
         chosen = candidates[xglSRand() % candidateCount];
         {
             s32 i;
@@ -675,7 +673,7 @@ s32 roboMethodSearchTarget(s32 thread) {
         }
         break;
     case 15:
-        qsort(candidates, candidateCount, 4, roboActorCompareOrder);
+        qsort(candidates, candidateCount, 4, roboActorCompareHp);
         chosen = candidates[xglSRand() % candidateCount];
         {
             s32 i;
@@ -689,7 +687,7 @@ s32 roboMethodSearchTarget(s32 thread) {
         }
         break;
     case 16:
-        qsort(candidates, candidateCount, 4, roboActorCompareOrder);
+        qsort(candidates, candidateCount, 4, roboActorCompareHp);
         chosen = candidates[xglSRand() % candidateCount];
         {
             s32 i;
@@ -703,7 +701,7 @@ s32 roboMethodSearchTarget(s32 thread) {
         }
         break;
     case 17:
-        qsort(candidates, candidateCount, 4, roboActorCompareOrder);
+        qsort(candidates, candidateCount, 4, roboActorCompareHp);
         chosen = candidates[xglSRand() % candidateCount];
         {
             s32 i;
@@ -745,13 +743,11 @@ s32 roboVmUnitStoreResult(s32 thread) {
             assertWarnFormatted("pTarget", gRoboScriptSourceFile, 0x2A4, "uno:%d \245\277\241\274\245\262\245\303\245\310\244\254\270\253\244\304\244\253\244\352\244\336\244\273\244\363", targetUnitId);
         }
         targetBattleSlot = roboBattleUnitSlot(targetBattleUnit);
-        battleUnit->unitIndex = targetBattleSlot;
+        battleUnit->targetSlot = targetBattleSlot;
     }
     return 1;
 }
 
-/* VM native: sets the unitIndex of the unit in the first argument to the battle battleSlot of the first unit whose battleKey is
- * the second argument; asserts when the unit is missing. */
 /* VM native: sets unitIndex of the unit in the first argument to the battle slot (0..12) of the first unit whose battleKey
  * is the second argument; asserts when the unit in the first argument is missing. */
 s32 roboScriptNativeSetUnitIndex(s32 thread) {
@@ -772,7 +768,7 @@ s32 roboScriptNativeSetUnitIndex(s32 thread) {
     while (battleSlot < 13) {
         battleActor = roboBattleUnitGet(battleSlot, gRoboScriptSourceFile, 702);
         if (battleActorHasUnitHandle(battleActor) != 0 && targetKey == battleActor->battleKey) {
-            currentActor->unitIndex = battleSlot;
+            currentActor->targetSlot = battleSlot;
             break;
         }
         battleSlot++;
@@ -865,7 +861,7 @@ s32 roboVmStartEntry(s32 thread) {
     targetBattleUnit = 0;
     unitId = vmArgGet(thread, 1);
     entryKey = vmArgGet(thread, 2);
-    keyedEntry = vmKeyedEntryGet(thread, entryKey);
+    keyedEntry = vmStringGet(thread, entryKey);
     if (unitId != -1) {
         targetBattleUnit = roboCurrentBattleUnitGet(unitId);
     }
@@ -873,12 +869,12 @@ s32 roboVmStartEntry(s32 thread) {
     return 1;
 }
 
-s32 seVoiceTextStart();
-s32 seVoiceEnable();
+s32 battleMessageStart();
+s32 battleMessageOpen();
 
-/* VM native: starts the se voice with the keyed entry, then enables se voice. The fourth argument is read and
+/* VM native: starts the message window text of the keyed entry (the seVoice names are leftover labels: no voice plays), then enables the message window. The fourth argument is read and
  * ignored (kept: the read is part of the original's sequence). */
-s32 roboVmSeVoiceStart(s32 thread) {
+s32 roboVmMessageWindowStart(s32 thread) {
     s32 keyedEntry;
     s32 secondArg;
     s32 firstArg;
@@ -887,28 +883,28 @@ s32 roboVmSeVoiceStart(s32 thread) {
     firstArg = vmArgGet(thread, 1);
     secondArg = vmArgGet(thread, 2);
     entryKey = vmArgGet(thread, 3);
-    keyedEntry = vmKeyedEntryGet(thread, entryKey);
+    keyedEntry = vmStringGet(thread, entryKey);
     vmArgGet(thread, 4);
-    seVoiceTextStart(firstArg, secondArg, keyedEntry);
-    seVoiceEnable();
+    battleMessageStart(firstArg, secondArg, keyedEntry);
+    battleMessageOpen();
     return 1;
 }
 
-s32 seVoiceIsEnabled();
+s32 battleMessageIsOpen();
 
-/* Wait callback: done once se voice is enabled. */
-s32 roboWaitSeVoiceEnabled(s32 thread, s32 *done) {
-    if (seVoiceIsEnabled() != 0) {
+/* Wait callback: done once the message window is enabled. */
+s32 roboWaitMessageWindowEnabled(s32 thread, s32 *done) {
+    if (battleMessageIsOpen() != 0) {
         *done = 1;
     }
     return 1;
 }
 
-s32 seVoiceDisable();
+s32 battleMessageClose();
 
-/* VM native: disables se voice. */
-s32 roboVmSeVoiceStop(void) {
-    seVoiceDisable();
+/* VM native: disables the message window. */
+s32 roboVmMessageWindowStop(void) {
+    battleMessageClose();
     return 1;
 }
 
@@ -936,7 +932,7 @@ s32 roboScriptFirstLivingPartyIndex(void) {
         if (battleActor->battleUnit != 0) {
             stats = battleActor->battleUnit->stats;
         }
-    } while (stats->hp <= 0 || battleActor->active == 0);
+    } while (stats->hp <= 0 || battleActor->isLeader == 0);
     result = roboUnitTblIndexFind(battleActor);
 done:
     return result;

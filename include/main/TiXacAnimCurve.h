@@ -2,7 +2,7 @@
 #ifndef INCLUDE_MAIN_TIXACANIMCURVE_H
 #define INCLUDE_MAIN_TIXACANIMCURVE_H
 
-/* Types owned by main/tu345 and shared with other TUs (unified 2026-11-20 from the TU-local copies; offsets measured with the compiler). */
+/* Types owned by TiXacAnimCurve.c and shared with other TUs (unified 2026-11-20 from the TU-local copies; offsets measured with the compiler). */
 
 #include "shared.h"
 

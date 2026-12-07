@@ -2,7 +2,6 @@
 #include "shared.h"
 #include "main/xgl_2.h"
 
-/* Row-major 4x4 float matrix. */
 struct XglCamera;
 
 typedef float RgVector[4];
@@ -37,11 +36,11 @@ typedef struct StudioLight {
 struct XglCamera *xglStudioGetCamera2(int camera_index);
 
 /*
- * Layout the asm readers use: a studio record is 0x3180 bytes, its cameras
- * start at +0x180 and are 0x600 apart (xglStudioGetCamera2, xglStudioGetActiveCamera,
+ * Layout the asm readers use: the cameras of a studio record start at +0x180 and are 0x600 apart (xglStudioGetCamera2, xglStudioGetActiveCamera,
  * xglStudioSelectGetActiveCamera and xglStudioGetCamera all compute
  * 3*i << 9). StudioLight (0xF0) plus the 0x90 bytes after it put the cameras at +0x180,
- * and XglCamera is 0x600 bytes (a 0x5F8 camera object plus padding).
+ * and XglCamera is 0x600 bytes (a 0x5F8 camera object plus padding). A record in gStudioRecords is 0xD80 bytes: the
+ * 0x180-byte light block and two cameras. cameras[8] is only the indexing view of the asm readers; cameras 0 and 1 exist.
  */
 typedef struct Studio {
     StudioLight light;
@@ -53,6 +52,9 @@ typedef struct Studio {
 typedef struct StudioSlot {
     unsigned char unk_0000[0xD80];
 } StudioSlot;
+
+/* Number of studio records in gStudioRecords. */
+#define STUDIO_RECORD_COUNT 4
 
 static Studio *pCurrentStudio;
 
@@ -70,14 +72,17 @@ void setCurrentStudio(s32 studio_index) {
 
 static s32 gSelectedStudioIndex;
 
+/* Stores studio_index as the selected studio (gSelectedStudioIndex). */
 void setSelectedStudioIndex(s32 studio_index) {
     gSelectedStudioIndex = studio_index;
 }
 
+/* Stores the address of camera camera_index of the current studio in *camera_out. */
 void studioCameraAt(XglCamera **camera_out, s32 camera_index) {
     *camera_out = &pCurrentStudio->cameras[camera_index];
 }
 
+/* Returns the first active camera (cameras 0 and 1) of the current studio, or 0 when neither is active. */
 XglCamera *xglStudioGetActiveCamera(void)
 {
     XglCamera *camera;
@@ -91,6 +96,7 @@ XglCamera *xglStudioGetActiveCamera(void)
     return 0;
 }
 
+/* As xglStudioGetActiveCamera, for studio record studio_index instead of the current studio. */
 XglCamera *xglStudioSelectGetActiveCamera(int studio_index)
 {
     XglCamera *camera;
@@ -111,12 +117,13 @@ void xglCameraPadUpdate(XglCamera *camera);
 void xglRenderIoEnd(void);
 void xglLightPrepare(StudioLight *light);
 
+/* Runs xglCameraMove on the active camera of every studio record. */
 void xglStudioFlushActiveCamera(void)
 {
     XglCamera *camera;
     s32 studio_index;
 
-    for (studio_index = 0; studio_index < 4; studio_index++) {
+    for (studio_index = 0; studio_index < STUDIO_RECORD_COUNT; studio_index++) {
         camera = xglStudioSelectGetActiveCamera(studio_index);
         if (camera != 0)
             xglCameraMove(camera);
@@ -125,29 +132,34 @@ void xglStudioFlushActiveCamera(void)
 
 extern s32 gStudioSceneFlag;
 
+/* Clears gStudioSceneFlag. */
 void xglStudioClearFlag(void) {
     gStudioSceneFlag = 0;
 }
 
+/* Sets gStudioSceneFlag. */
 void xglStudioSetFlag(void) {
     gStudioSceneFlag = 1;
 }
 
+/* Returns the current studio record. */
 Studio *xglStudioGetCurrent(void) {
     return pCurrentStudio;
 }
 
+/* Returns camera camera_index of the current studio. */
 XglCamera *xglStudioGetCamera2(int camera_index)
 {
     return &pCurrentStudio->cameras[camera_index];
 }
 
+/* Sets camera 0 of every studio record active (cameraState 1), then makes studio 0 current. */
 void xglStudioMainCameraInit(void)
 {
     XglCamera *camera;
     s32 studio_index;
 
-    for (studio_index = 0; studio_index < 4; studio_index++) {
+    for (studio_index = 0; studio_index < STUDIO_RECORD_COUNT; studio_index++) {
         setCurrentStudio(studio_index);
         camera = xglStudioGetCamera2(0);
         camera->active = 1;
@@ -156,6 +168,7 @@ void xglStudioMainCameraInit(void)
     setCurrentStudio(0);
 }
 
+/* Makes the selected studio record current. The camera-0 lookup after it has an unused result; the call is kept. */
 void xglStudioSetCurrentSelected(void) {
     setCurrentStudio(gSelectedStudioIndex);
     xglStudioGetCamera2(0);
@@ -163,6 +176,7 @@ void xglStudioSetCurrentSelected(void) {
 
 extern s32 gStudioEntrySkip;
 
+/* Resets the studio system: clears the entry skip, prepares each studio light and initialises its first two cameras, then selects studio 0 and sets the scene flag. */
 void xglStudioReset(void)
 {
     s32 studio_index;
@@ -170,7 +184,7 @@ void xglStudioReset(void)
 
     gStudioEntrySkip = 0;
     xglRenderIoEnd();
-    for (studio_index = 0; studio_index < 4; studio_index++) {
+    for (studio_index = 0; studio_index < STUDIO_RECORD_COUNT; studio_index++) {
         setCurrentStudio(studio_index);
         xglLightPrepare(&xglStudioGetCurrent()->light);
         for (camera_index = 0; camera_index < 2; camera_index++) {
@@ -182,13 +196,14 @@ void xglStudioReset(void)
     gSelectedStudioIndex = 0;
 }
 
+/* Moves the first two cameras of each studio; the selected studio also takes the pad update while the scene flag is set. Leaves studio 0 current. */
 void xglStudioMove(void)
 {
     XglCamera *camera;
     s32 studio_index;
     s32 camera_index;
 
-    for (studio_index = 0; studio_index < 4; studio_index++) {
+    for (studio_index = 0; studio_index < STUDIO_RECORD_COUNT; studio_index++) {
         setCurrentStudio(studio_index);
         for (camera_index = 0; camera_index < 2; camera_index++) {
             camera = xglStudioGetCamera2(camera_index);
@@ -202,12 +217,14 @@ void xglStudioMove(void)
     setCurrentStudio(0);
 }
 
+/* Resets every studio, then activates the main cameras. */
 void xglStudioInit(void)
 {
     xglStudioReset();
     xglStudioMainCameraInit();
 }
 
+/* Selects the selected studio and moves the studios unless gStudioEntrySkip is set. */
 void xglStudioUpdate(void) {
     if (gStudioEntrySkip == 0) {
         xglStudioSetCurrentSelected();
@@ -217,6 +234,6 @@ void xglStudioUpdate(void) {
 
 s32 gStudioSceneFlag = 1;
 s32 gStudioEntrySkip = 0;
-s32 D_00551224 = 0;
-s32 D_00551228 = 0;
-StudioSlot gStudioRecords[4];
+s32 gStudioSpareFlag = 0;
+s32 gCullingMapNameTerminator = 0;
+StudioSlot gStudioRecords[STUDIO_RECORD_COUNT];

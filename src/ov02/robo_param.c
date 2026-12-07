@@ -2,7 +2,7 @@
  * OV02 original TU 76: 0x00aa6518..0x00aa7160 (25 functions)
  */
 #include "common.h"
-#include "main/tu176.h"
+#include "main/partyRoster.h"
 #include "ov02/robo.h"
 #include "ov02/battle_data_records.h"
 #include "ov02/battle_stat_flags.h"
@@ -19,10 +19,10 @@
 #include "main/runtime.h"
 
 /* The type of its definition in main/xgl_2.c; not declared in xgl_2.h: that header redefines the struct XglCamera of
- * main/tu237.h, and main/filter.c needs a u32 declaration (1 byte differs with this one). */
+ * main/battleMode.h, and main/filter.c needs a u32 declaration (1 byte differs with this one). */
 unsigned short xglSRand(void);
 
-/* The actor key and the saveStateIndexGet range (first, one past the last) for which roboParamPointsAreFixed returns 1, so that
+/* The actor key and the storyProgressGet range (first, one past the last) for which roboParamPointsAreFixed returns 1, so that
  * roboParamAdjustCurrent leaves the points alone. */
 #define ROBO_FIXED_POINTS_KEY 0xD
 #define ROBO_FIXED_POINTS_STATE_FIRST 0xBC
@@ -104,7 +104,7 @@ s32 roboParamCurrentModeCost(BattleActor *actor)
  * bytes read nowhere. */
 typedef struct RoboModeInitial {
     s32 waitCount;                      /* +0x00 */
-    s32 unk_04;                         /* +0x04 */
+    s32 nextLevelPercent; /* EN cost percent of the next level (gRoboTableBlock at even words) */                         /* +0x04 */
 } RoboModeInitial;
 
 const s32 gRoboTableBlock[12] = { 100, 0, 80, 2, 75, 2, 75, 3, 0, 100, 200, 300 };
@@ -161,35 +161,35 @@ void roboParamAddAnimaPoints(BattleActor *actor, s32 amount) {
     }
 }
 
-/* Adds delta to BattleActor.gauge, which stays between 0 and ROBO_GAUGE_MAX. */
-void roboParamAddGauge(BattleActor *actor, s32 delta) {
-    s32 gauge;
+/* Adds delta to the delay of the actor (BattleActor.delay, the delay of the last turn), which stays between 0 and ROBO_DELAY_MAX. */
+void roboParamAddDelay(BattleActor *actor, s32 delta) {
+    s32 delay;
 
-    gauge = actor->gauge + delta;
-    actor->gauge = gauge;
-    if (gauge < 0) {
-        actor->gauge = 0;
+    delay = actor->delay + delta;
+    actor->delay = delay;
+    if (delay < 0) {
+        actor->delay = 0;
         return;
     }
-    if (gauge > ROBO_GAUGE_MAX) {
-        actor->gauge = ROBO_GAUGE_MAX;
+    if (delay > ROBO_DELAY_MAX) {
+        actor->delay = ROBO_DELAY_MAX;
     }
 }
 
-/* The key table entry of the actor's battle key (roboKeyTableGet). */
-s16 *roboParamTouchKey(BattleActor *actor) {
-    return roboKeyTableGet(actor->battleKey);
+/* Looks up the key table entry of the actor's battle key (unitCommandListGet). */
+s16 *roboKeyTableEntryGet(BattleActor *actor) {
+    return unitCommandListGet(actor->battleKey);
 }
 
 /* Stat statNumber of the actor's key record (actionKeys); BattleStats.fallbackValue without a record. */
-s16 roboKeyRecordStat(BattleActor *actor, s32 statNumber) {
+s16 roboKeySpecialTechGet(BattleActor *actor, s32 statNumber) {
     ExpRecord *keyRecord;
     BattleUnitSide *actorUnit;
     BattleStats *battleStats;
 
     keyRecord = expRecordGet(actor->battleKey);
     if (keyRecord != 0) {
-        return keyRecord->actionKeys[statNumber];
+        return keyRecord->specialAttacks[statNumber];
     }
     actorUnit = actor->battleUnit;
     battleStats = 0;
@@ -210,9 +210,9 @@ s16 roboKeyRecordSecondStat(BattleActor *actor, s32 statNumber) {
     return 0;
 }
 
-/* The chunked command entry entryNumber (battleChunkedEntryGet). */
-CombatCommand *roboParamTouchEntry(s32 entryNumber) {
-    return battleChunkedEntryGet(entryNumber);
+/* Looks up the technique record entryNumber (battleCommandEntryGet). */
+CombatCommand *roboTechGet(s32 entryNumber) {
+    return battleCommandEntryGet(entryNumber);
 }
 
 /* BattleStats.maxHp times the scale percentage: 15 plus the unit pool bonus (kind 0xD, subkind 2). */
@@ -236,23 +236,23 @@ s32 roboParamGetScaledValue(BattleActor *actor) {
     return scaled / 100;
 }
 
-/* The roll bias of rollStats (BattleStats.rollBias) times gRoboTableBlock at the actor's activeMode * 2, over 10;
- * 0 without rollStats. */
-s32 roboModeRollWait(BattleActor *actor, BattleStats *rollStats) {
-    if (rollStats != 0) {
-        return rollStats->rollBias * gRoboTableBlock[ROBO_ACTOR_STATS(actor)->activeMode * 2] / 10;
+/* The EN cost of a technique: its base cost (the byte at +0x12 of the record, typed here as BattleStats.speed) times
+ * the percent of the running Anima level (gRoboTableBlock at activeMode * 2), over 10; 0 without a record. */
+s32 roboTechEnCost(BattleActor *actor, BattleStats *techRecord) {
+    if (techRecord != 0) {
+        return techRecord->speed * gRoboTableBlock[ROBO_ACTOR_STATS(actor)->activeMode * 2] / 10;
     }
     return 0;
 }
 
-s32 saveStateIndexGet(void);
+s32 storyProgressGet(void);
 
 /* 1 when the actor has the fixed-points key and the save state index is in the fixed range (roboParamAdjustCurrent
  * then leaves the points alone); 0 otherwise. */
 s32 roboParamPointsAreFixed(BattleActor *actor) {
     s32 saveIndex;
 
-    saveIndex = saveStateIndexGet();
+    saveIndex = storyProgressGet();
     if (actor->battleKey == ROBO_FIXED_POINTS_KEY && saveIndex >= ROBO_FIXED_POINTS_STATE_FIRST
         && saveIndex < ROBO_FIXED_POINTS_STATE_END) {
         return 1;
@@ -288,8 +288,8 @@ void roboParamApplyId(BattleActor *actor, s32 id) {
     CombatCommand *command;
 
     actor->modeActive = 0;
-    actionCountIncrement(actor->battleKey, id);
-    command = battleActionEntryGet(id);
+    specialAttackUseCountIncrement(actor->battleKey, id);
+    command = battleSpecialEntryGet(id);
     battleCountersAddAction(actor->battleUnit, command, id);
 }
 
@@ -299,13 +299,14 @@ s32 roboModeIsActive(BattleActor *actor, s32 mode) {
         && ROBO_ACTOR_STATS(actor)->activeMode > 0
         && ROBO_ACTOR_STATS(actor)->activeMode <= ROBO_MODE_COUNT
         && ROBO_ACTOR_STATS(actor)->activeMode == mode
-        && roboKeyRecordStat(actor, mode - 1) != 0) {
+        && roboKeySpecialTechGet(actor, mode - 1) != 0) {
         return 1;
     }
     return 0;
 }
 
-/* A random score: (100 - rollBias) * gauge plus a roll from 1 to 9. */
+/* The turn order score: (100 - speed) * delay plus a roll from 1 to 9 (speed is typed here as BattleStats.speed, the
+ * delay is the delay of the last turn). */
 s32 roboParamRollScore(BattleActor *actor) {
     u32 random;
     BattleUnitSide *actorUnit;
@@ -317,20 +318,20 @@ s32 roboParamRollScore(BattleActor *actor) {
     if (actorUnit != 0) {
         battleStats = actorUnit->stats;
     }
-    return ((0x64 - battleStats->rollBias) * actor->gauge) + (random % 9U) + 1;
+    return ((0x64 - battleStats->speed) * actor->delay) + (random % 9U) + 1;
 }
 
-/* Sets BattleActor.active; when set, selects the roster cursor for the actor's roster index. */
+/* Sets BattleActor.isLeader (the leader flag); when set, selects the roster cursor for the actor's roster index. */
 void roboParamSetActive(BattleActor *actor, s32 isActive) {
     s32 rosterIndex;
 
     if (isActive != 0) {
-        actor->active = 1;
+        actor->isLeader = 1;
         rosterIndex = battleRosterEntryIdIndexGet(actor->battleKey);
         battleRosterCursorSet(rosterIndex, 1);
         return;
     }
-    actor->active = 0;
+    actor->isLeader = 0;
 }
 
 /* Clears the mode wait count, the mode effect handle and modeActive, then the unit's activeMode. */
@@ -363,7 +364,7 @@ void roboActorModeStart(BattleActor *actor, s32 modeNumber) {
     zeroBasedMode = modeNumber - 1;
     if (zeroBasedMode >= ROBO_MODE_COUNT) {
         actorSlot = roboBattleUnitSlot(actor);
-        assertFailedWithFormat("1 <= lv && lv <= 3", "robo_param.euc.c", 0x125, "%d %s lv:%d", actorSlot, actor->messageParam, modeNumber);
+        assertFailedWithFormat("1 <= lv && lv <= 3", "robo_param.euc.c", 0x125, "%d %s lv:%d", actorSlot, actor->name, modeNumber);
     }
     actorUnit = actor->battleUnit;
     battleStats = 0;
@@ -468,8 +469,8 @@ s32 roboKeyEntryValue(BattleActor *actor, RoboKeyEntry *entry) {
     return keyValue;
 }
 
-/* 1 when the unit's unk_8E is 3 or the actor is active (BattleActor.active); 0 otherwise. */
-s32 roboActorIsSettled(BattleActor *actor)
+/* 1 when the actor is manually controlled (the unit's unk_8E is 3) or is the leader (BattleActor.isLeader); 0 otherwise. */
+s32 roboActorIsManual(BattleActor *actor)
 {
     BattleUnitSide *actorUnit;
     BattleStats *battleStats;
@@ -479,7 +480,7 @@ s32 roboActorIsSettled(BattleActor *actor)
     if (actorUnit != 0) {
         battleStats = actorUnit->stats;
     }
-    if (battleStats->unk_8E == 3 || actor->active != 0) {
+    if (battleStats->unk_8E == 3 || actor->isLeader != 0) {
         return 1;
     }
     return 0;
@@ -513,11 +514,11 @@ s32 roboParamSumMatching(s32 bonusKind, s32 bonusSubKind, s32 *bonusTotal) {
     return anyMatch;
 }
 
-/* The percent chance roboAttackSeqUpdateBonus rolls against: the mode bonus of every player unit plus the chance
+/* The percent chance of a combination attack that roboAttackSeqUpdateCombination rolls against: the mode bonus of every player unit plus the chance
  * bonus of every queued tech; 0 unless the actor is the player's. */
 const s32 gRoboModeChanceBonus[4] = { 0, 10, 20, 30 };
 
-void roboAttackBonusChanceGet(BattleActor *actor, s32 *chance) {
+void roboCombinationChanceGet(BattleActor *actor, s32 *chance) {
     s32 modeBonusSum = 0;
     s32 techBonusSum = 0;
     s32 index;
@@ -535,7 +536,7 @@ void roboAttackBonusChanceGet(BattleActor *actor, s32 *chance) {
         }
     }
     for (index = 0; index < actor->commandCount; index++) {
-        tech = roboParamTouchEntry(queueGetTechNumber(actor, actor->commands[index]));
+        tech = roboTechGet(queueGetTechNumber(actor, actor->commands[index]));
         if (tech == 0) {
             assertFailed("pTec", "robo_param.euc.c", 0x1AE);
         }

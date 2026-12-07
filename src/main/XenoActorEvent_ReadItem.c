@@ -8,9 +8,9 @@ typedef unsigned char u8;
 #define BYTE_OFFSET(base, off) ((u8 *) (base) + (off))
 /* Rounds a disc-stream cursor up to the next 64-byte boundary. */
 #define ALIGN_TO_64(p) ((u8 *) (((s32) (p) + 0x3F) & -0x40))
-/* Size of the stream pool (12 MB) that func_002437A0 hands out and the item-source reader fills. */
+/* Size of the stream pool (12 MB) that xenoActorEventAllocStreamPool hands out and the event resource reader fills. */
 #define ITEM_STREAM_POOL_SIZE 0x00C00000
-/* Scratch buffer that the item-source reader fills from the disc. */
+/* Scratch buffer that the event resource reader fills from the disc. */
 #define ITEM_SCRATCH_BUFFER ((u8 *) 0x00980000)
 
 typedef int s32;
@@ -26,58 +26,58 @@ typedef struct XenoActorItem {
 } XenoActorItem;
 
 /* Model file paths of the playable characters (mdl/chr/pc/C3<name>), referenced by the item-source tables at the end of the file. */
-const char D_00539560[24] = "mdl/chr/pc/C3kosmos05";
-const char D_00539578[24] = "mdl/chr/pc/C3kosmos01";
-const char D_00539590[24] = "mdl/chr/pc/C3allenH02";
-const char D_005395A8[24] = "mdl/chr/pc/C3allenH00";
-const char D_005395C0[24] = "mdl/chr/pc/C3allen02";
-const char D_005395D8[24] = "mdl/chr/pc/C3allen01";
-const char D_005395F0[24] = "mdl/chr/pc/C3allen00";
-const char D_00539608[24] = "mdl/chr/pc/C3ziggyH00";
-const char D_00539620[24] = "mdl/chr/pc/C3ziggy00";
-const char D_00539638[24] = "mdl/chr/pc/C3shionH05";
-const char D_00539650[24] = "mdl/chr/pc/C3shionH03";
-const char D_00539668[24] = "mdl/chr/pc/C3shionH00";
-const char D_00539680[24] = "mdl/chr/pc/C3shion05";
-const char D_00539698[24] = "mdl/chr/pc/C3shion03";
-const char D_005396B0[24] = "mdl/chr/pc/C3shion00";
-const char D_005396C8[24] = "mdl/chr/pc/C3momoH00";
-const char D_005396E0[24] = "mdl/chr/pc/C3momo00";
-const char D_005396F8[24] = "mdl/chr/pc/C3kosmosH05";
-const char D_00539710[24] = "mdl/chr/pc/C3kosmosH04";
-const char D_00539728[24] = "mdl/chr/pc/C3kosmosH01";
-const char D_00539740[24] = "mdl/chr/pc/C3kosmosH00";
-const char D_00539758[24] = "mdl/chr/pc/C3kosmos04";
-const char D_00539770[24] = "mdl/chr/pc/C3kosmos00";
-const char D_00539788[24] = "mdl/chr/pc/C3jrH00";
-const char D_005397A0[24] = "mdl/chr/pc/C3jr00";
-const char D_005397B8[24] = "mdl/chr/pc/C3jinH00";
-const char D_005397D0[24] = "mdl/chr/pc/C3jin00";
-const char D_005397E8[24] = "mdl/chr/pc/C3chaosH00";
-const char D_00539800[24] = "mdl/chr/pc/C3chaos00";
-const char D_00539818[24] = "mdl/chr/pc/C3kosmos18";
-const char D_00539830[24] = "mdl/chr/pc/C3allenH03";
-const char D_00539848[24] = "mdl/chr/pc/C3allen03";
-const char D_00539860[24] = "mdl/chr/pc/C3ziggyH01";
-const char D_00539878[24] = "mdl/chr/pc/C3ziggy01";
-const char D_00539890[24] = "mdl/chr/pc/C3shionH06";
-const char D_005398A8[24] = "mdl/chr/pc/C3shion06";
-const char D_005398C0[24] = "mdl/chr/pc/C3momoH01";
-const char D_005398D8[24] = "mdl/chr/pc/C3momo01";
-const char D_005398F0[24] = "mdl/chr/pc/C3kosmosH07";
-const char D_00539908[24] = "mdl/chr/pc/C3kosmos07";
-const char D_00539920[24] = "mdl/chr/pc/C3jrH02";
-const char D_00539938[24] = "mdl/chr/pc/C3jr02";
-const char D_00539950[24] = "mdl/chr/pc/C3jinH02";
-const char D_00539968[24] = "mdl/chr/pc/C3jin02";
-const char D_00539980[24] = "mdl/chr/pc/C3chaosH01";
-const char D_00539998[24] = "mdl/chr/pc/C3chaos01";
+const char gItemModelPathKosmos05[24] = "mdl/chr/pc/C3kosmos05";
+const char gItemModelPathKosmos01[24] = "mdl/chr/pc/C3kosmos01";
+const char gItemModelPathAllenH02[24] = "mdl/chr/pc/C3allenH02";
+const char gItemModelPathAllenH00[24] = "mdl/chr/pc/C3allenH00";
+const char gItemModelPathAllen02[24] = "mdl/chr/pc/C3allen02";
+const char gItemModelPathAllen01[24] = "mdl/chr/pc/C3allen01";
+const char gItemModelPathAllen00[24] = "mdl/chr/pc/C3allen00";
+const char gItemModelPathZiggyH00[24] = "mdl/chr/pc/C3ziggyH00";
+const char gItemModelPathZiggy00[24] = "mdl/chr/pc/C3ziggy00";
+const char gItemModelPathShionH05[24] = "mdl/chr/pc/C3shionH05";
+const char gItemModelPathShionH03[24] = "mdl/chr/pc/C3shionH03";
+const char gItemModelPathShionH00[24] = "mdl/chr/pc/C3shionH00";
+const char gItemModelPathShion05[24] = "mdl/chr/pc/C3shion05";
+const char gItemModelPathShion03[24] = "mdl/chr/pc/C3shion03";
+const char gItemModelPathShion00[24] = "mdl/chr/pc/C3shion00";
+const char gItemModelPathMomoH00[24] = "mdl/chr/pc/C3momoH00";
+const char gItemModelPathMomo00[24] = "mdl/chr/pc/C3momo00";
+const char gItemModelPathKosmosH05[24] = "mdl/chr/pc/C3kosmosH05";
+const char gItemModelPathKosmosH04[24] = "mdl/chr/pc/C3kosmosH04";
+const char gItemModelPathKosmosH01[24] = "mdl/chr/pc/C3kosmosH01";
+const char gItemModelPathKosmosH00[24] = "mdl/chr/pc/C3kosmosH00";
+const char gItemModelPathKosmos04[24] = "mdl/chr/pc/C3kosmos04";
+const char gItemModelPathKosmos00[24] = "mdl/chr/pc/C3kosmos00";
+const char gItemModelPathJrH00[24] = "mdl/chr/pc/C3jrH00";
+const char gItemModelPathJr00[24] = "mdl/chr/pc/C3jr00";
+const char gItemModelPathJinH00[24] = "mdl/chr/pc/C3jinH00";
+const char gItemModelPathJin00[24] = "mdl/chr/pc/C3jin00";
+const char gItemModelPathChaosH00[24] = "mdl/chr/pc/C3chaosH00";
+const char gItemModelPathChaos00[24] = "mdl/chr/pc/C3chaos00";
+const char gItemModelPathKosmos18[24] = "mdl/chr/pc/C3kosmos18";
+const char gItemModelPathAllenH03[24] = "mdl/chr/pc/C3allenH03";
+const char gItemModelPathAllen03[24] = "mdl/chr/pc/C3allen03";
+const char gItemModelPathZiggyH01[24] = "mdl/chr/pc/C3ziggyH01";
+const char gItemModelPathZiggy01[24] = "mdl/chr/pc/C3ziggy01";
+const char gItemModelPathShionH06[24] = "mdl/chr/pc/C3shionH06";
+const char gItemModelPathShion06[24] = "mdl/chr/pc/C3shion06";
+const char gItemModelPathMomoH01[24] = "mdl/chr/pc/C3momoH01";
+const char gItemModelPathMomo01[24] = "mdl/chr/pc/C3momo01";
+const char gItemModelPathKosmosH07[24] = "mdl/chr/pc/C3kosmosH07";
+const char gItemModelPathKosmos07[24] = "mdl/chr/pc/C3kosmos07";
+const char gItemModelPathJrH02[24] = "mdl/chr/pc/C3jrH02";
+const char gItemModelPathJr02[24] = "mdl/chr/pc/C3jr02";
+const char gItemModelPathJinH02[24] = "mdl/chr/pc/C3jinH02";
+const char gItemModelPathJin02[24] = "mdl/chr/pc/C3jin02";
+const char gItemModelPathChaosH01[24] = "mdl/chr/pc/C3chaosH01";
+const char gItemModelPathChaos01[24] = "mdl/chr/pc/C3chaos01";
 
 /*
  * Returns the item that follows itemsToSkip items of an item list: the first item sits at
  * firstItemOffset, every item is 0x118 bytes plus its own payloadSize.
  */
-void *xenoActorItemAt(void *itemListHeader, u32 itemsToSkip) {
+void *xevResourceAt(void *itemListHeader, u32 itemsToSkip) {
     int fixedItemSize;
     u32 walkedCount;
     void *itemCursor;
@@ -97,18 +97,18 @@ void *xenoActorItemAt(void *itemListHeader, u32 itemsToSkip) {
     return itemCursor;
 }
 
-extern s32 D_003EB490[];
+extern s32 gItemSourceReplacementGroup[];
 extern const char *itemSourceExtensions[];
-char *func_0030EF98(char *fileName, const char *extension);
+char *stringFindSubstring(char *fileName, const char *extension);
 
 /*
  * Index of the first extension in itemSourceExtensions that fileName matches; the table ends at the first
- * negative entry of D_003EB490. Returns -1 when none matches.
+ * negative entry of gItemSourceReplacementGroup. Returns -1 when none matches.
  */
-s32 itemSourceExtensionIndex(char *fileName) {
+s32 xevResourceExtensionIndex(char *fileName) {
     s32 index;
-    for (index = 0; D_003EB490[index] >= 0; index++) {
-        if (func_0030EF98(fileName, itemSourceExtensions[index]) != 0) {
+    for (index = 0; gItemSourceReplacementGroup[index] >= 0; index++) {
+        if (stringFindSubstring(fileName, itemSourceExtensions[index]) != 0) {
             return index;
         }
     }
@@ -130,7 +130,7 @@ typedef struct CdRegisteredEntryView {
     void *resolvedFourthLink;
 } CdRegisteredEntryView;
 
-/* Item entry returned by xglCdRegisterEntry: link pointers at 0x504, 0x508, 0x50C and 0x530; an s16 at 0x9C. */
+/* Item entry returned by eventActorRegister: link pointers at 0x504, 0x508, 0x50C and 0x530; an s16 at 0x9C. */
 typedef struct CdRegisteredEntry {
     u8 unk_00[0x9C];
     s16 unk_9C;
@@ -144,7 +144,7 @@ typedef struct CdRegisteredEntry {
     void *resolvedFourthLink;
 } CdRegisteredEntry;
 
-CdRegisteredEntry *xglCdRegisterEntry();
+CdRegisteredEntry *eventActorRegister();
 s32 XenoActorRebuildBuffers(void *);
 
 typedef struct CdLoadCursor {
@@ -152,7 +152,7 @@ typedef struct CdLoadCursor {
     s32 entryCount;
 } CdLoadCursor;
 
-typedef struct XglCdBlockStream {
+typedef struct XevDesc {
     u8 unk_0000[0x18D8];
     void *itemSourcePointers[(0x3F0C - 0x18D8) / 4];
     s32 itemSourceCount;   /* +0x3F0C */
@@ -167,17 +167,18 @@ typedef struct XglCdBlockStream {
     u8 *streamCursor; /* +0x4154 */
     u8 unk_4158[0x415C - 0x4158];
     s32 payloadBytes; /* +0x415C */
-} XglCdBlockStream;
+} XevDesc;
 
-extern XglCdBlockStream gXglCdBlockStreamStorage[];
+extern XevDesc gXevDesc[];
 
-#define gXglCdBlockStream (gXglCdBlockStreamStorage[0])
+#define gEventDesc (gXevDesc[0])
 
 void *testLoadFile(CdLoadCursor *cursor, u8 *path);
 s32 strlen(u8 *path);
 void *memset(void *dst, s32 value, unsigned int size);
 void assertFailed(const char *message, const char *file, int line);
 
+/* Loads the disc file named by path through testLoadFile, which advances cursor; returns its result. */
 static inline void *LoadCdFile(CdLoadCursor *cursor, u8 *path) {
     return testLoadFile(cursor, path);
 }
@@ -186,7 +187,7 @@ static inline void *LoadCdFile(CdLoadCursor *cursor, u8 *path) {
  * Loads the resource files named after base (base + .pxy/.txy/.xhr/.epf) from the disc and registers
  * entryCount entries that link them. Returns the next 64-byte aligned disc position.
  */
-s32 xenoActorLoadItemResources(s32 position, u8 *baseName, s32 linkEntryCount) {
+s32 xevResourceLoadLinked(s32 position, u8 *baseName, s32 linkEntryCount) {
     s32 resourceLinks[15];
     s32 extensionOffset;
     CdLoadCursor cursor;
@@ -233,16 +234,16 @@ s32 xenoActorLoadItemResources(s32 position, u8 *baseName, s32 linkEntryCount) {
     }
     if (!(resourceLinks[2] == 0 && resourceLinks[11] == 0)) {
         s32 streamBytes = cursor.position - startPosition;
-        gXglCdBlockStream.optionalStreamBytes += streamBytes;
+        gEventDesc.optionalStreamBytes += streamBytes;
     } else {
         s32 streamBytes = cursor.position - startPosition;
-        gXglCdBlockStream.primaryStreamBytes += streamBytes;
+        gEventDesc.primaryStreamBytes += streamBytes;
     }
     if (cursor.entryCount > 0) {
         entriesRemaining = cursor.entryCount;
         do {
             entriesRemaining -= 1;
-            resourceEntry = (CdRegisteredEntryView *) xglCdRegisterEntry();
+            resourceEntry = (CdRegisteredEntryView *) eventActorRegister();
             resourceEntry->resolvedFirstLink = (void *) resourceLinks[0];
             resourceEntry->resolvedSecondLink = (void *) resourceLinks[1];
             resourceEntry->resolvedThirdLink = (void *) resourceLinks[2];
@@ -266,7 +267,11 @@ struct RelativeOffsetRecord {
     s32 fourthRel;
 };
 
-s32 itemSourceResolveEntries(u8 *relativeBase, struct RelativeOffsetRecord *relativeRecords, s32 registerCount) {
+/*
+ * Registers registerCount entries for one record of an item source: each of the four link pointers is
+ * relativeBase plus the record's relative offset (0 gives a null link), then the entry is rebuilt. Returns 1.
+ */
+s32 xevResourceEntriesRegister(u8 *relativeBase, struct RelativeOffsetRecord *relativeRecords, s32 registerCount) {
     struct RelativeOffsetRecord *relativeRecord;
     CdRegisteredEntry *registeredEntry;
     s32 entriesRemaining;
@@ -279,7 +284,7 @@ s32 itemSourceResolveEntries(u8 *relativeBase, struct RelativeOffsetRecord *rela
         relativeRecord = relativeRecords;
         entriesRemaining = registerCount;
         do {
-            registeredEntry = xglCdRegisterEntry();
+            registeredEntry = eventActorRegister();
             firstRelative = relativeRecord->firstRel;
             if (firstRelative != 0) {
                 registeredEntry->resolvedFirstLink = relativeBase + firstRelative;
@@ -328,7 +333,7 @@ typedef struct ItemSourceUnpack {
  * bit reads a length byte and a 16-bit back offset, then copies length+1 bytes from earlier output.
  * A zero length byte returns early.
  */
-void itemSourceLzssUnpack(ItemSourceUnpack *unpack, u8 *inputBytes, s32 inputLeft) {
+void xevResourceLzssUnpack(ItemSourceUnpack *unpack, u8 *inputBytes, s32 inputLeft) {
     u8 *copyFrom;
     s32 copyLength;
 
@@ -404,7 +409,7 @@ void itemSourceLzssUnpack(ItemSourceUnpack *unpack, u8 *inputBytes, s32 inputLef
 extern u8 gXenoActorBufferB[];
 s32 xglCdGetCachedFileSize(void);
 void poolBlockWalkReport(void);
-u8 *func_002437A0(s32 size);
+u8 *xenoActorEventAllocStreamPool(s32 size);
 void poolBlockFree(u8 *streamBase);
 s32 xglCdServiceIfPending(void);
 void xglSleep(void);
@@ -422,9 +427,9 @@ typedef struct LzDecodeState {
 
 /*
  * Reads the item-source file from the disc in chunks (first 4 MB, then 1 MB at a time) and
- * unpacks it into the stream area with itemSourceLzssUnpack. Returns the stream base.
+ * unpacks it into the stream area with xevResourceLzssUnpack. Returns the stream base.
  */
-u8 *xenoActorLoadItemStream(void) {
+u8 *xevResourceStreamLoad(void) {
     LzDecodeState lzState;
     u32 fileSize;
     u32 chunkSize;
@@ -438,7 +443,7 @@ u8 *xenoActorLoadItemStream(void) {
     chunkSize = 0x400000;
     fileSize = xglCdGetCachedFileSize();
     poolBlockWalkReport();
-    streamBase = func_002437A0(ITEM_STREAM_POOL_SIZE);
+    streamBase = xenoActorEventAllocStreamPool(ITEM_STREAM_POOL_SIZE);
     if (streamBase == 0) {
         assertFailed("pTop", "XenoActorEvent_ReadItem.euc.c", 445);
     }
@@ -454,16 +459,16 @@ u8 *xenoActorLoadItemStream(void) {
     payloadSize = ((s32 *) firstChunk)[1];
     regionEnd = payloadSize + 0x80000;
     readOffset = chunkSize;
-    gXglCdBlockStream.payloadBytes = payloadSize;
+    gEventDesc.payloadBytes = payloadSize;
     if (ITEM_STREAM_POOL_SIZE < regionEnd) {
         poolBlockFree(streamBase);
-        streamBase = func_002437A0(regionEnd);
+        streamBase = xenoActorEventAllocStreamPool(regionEnd);
     }
-    gXglCdBlockStream.streamCursor = streamBase + 0x80000;
+    gEventDesc.streamCursor = streamBase + 0x80000;
     memset(&lzState, 0, sizeof(LzDecodeState));
-    lzState.dst = gXglCdBlockStream.streamCursor;
+    lzState.dst = gEventDesc.streamCursor;
     lzState.outRemaining = payloadSize;
-    itemSourceLzssUnpack(&lzState, firstChunk + 16, readOffset - 16);
+    xevResourceLzssUnpack(&lzState, firstChunk + 16, readOffset - 16);
     while (readOffset < fileSize) {
         chunkSize = 0x100000;
         if (fileSize < readOffset + chunkSize) {
@@ -473,7 +478,7 @@ u8 *xenoActorLoadItemStream(void) {
         while (xglCdServiceIfPending()) {
         }
         readOffset += 0x100000;
-        itemSourceLzssUnpack(&lzState, ITEM_SCRATCH_BUFFER, chunkSize);
+        xevResourceLzssUnpack(&lzState, ITEM_SCRATCH_BUFFER, chunkSize);
     }
     poolBlockWalkReport();
     return streamBase;
@@ -509,12 +514,12 @@ typedef struct ReadItemLoopFlags {
 } ReadItemLoopFlags;
 
 extern ReadItemLoopFlags gGameLoopRuntimeStorage;
-extern s32 D_003EB508[];
-extern const char *D_003EB5F8[];
+extern s32 gItemSourceReplaceRollKind[];
+extern const char *gItemSourceReplacementNames[];
 void xenoActorMatrixTableLoad(void *entry, s32 index);
 s32 xenoActorEventRegisterEffect(u8 *cursor, struct RelativeOffsetRecordView *record, ItemSourceEntry *entry);
 s32 xenoActorEventGetStatus45C(void);
-s32 rndRollKind(s32 kind);
+s32 itemHeldOrWornTest(s32 kind);
 s32 itemLinksLoadFromChr(void *entry, u8 *src);
 s32 xglCdGetFileSize(u8 *path);
 void *memcpy(void *dst, const void *src, unsigned int size);
@@ -526,7 +531,7 @@ void xglCdReadFile(u8 *path, void *dst, s32 unused0, s32 unused1);
  * replacement roll) registers the record's links; kind 2 with a roll reads a .chr replacement from the disc;
  * kind 3 goes to xenoActorEventRegisterEffect; kind 4 does nothing. Then xenoActorMatrixTableLoad runs over every item source.
  */
-s32 itemSourceResolveIndex(s32 selectorMode, ItemSourceTable *sourceTable) {
+s32 xevResourceIndexResolve(s32 selectorMode, ItemSourceTable *sourceTable) {
     char replacementName[64];
     u8 *cursor;
     ItemSourceIndex *indexBlock;
@@ -546,37 +551,37 @@ s32 itemSourceResolveIndex(s32 selectorMode, ItemSourceTable *sourceTable) {
     u8 *replacementDest;
 
     tableEntry = sourceTable->entries;
-    gXglCdBlockStream.expectedIndexWord = sourceTable->headerWord;
-    if (gXglCdBlockStream.streamCursor == 0) {
+    gEventDesc.expectedIndexWord = sourceTable->headerWord;
+    if (gEventDesc.streamCursor == 0) {
         ASSERT(!"not read", "XenoActorEvent_ReadItem.euc.c", 537);
     }
-    cursor = gXglCdBlockStream.streamCursor;
+    cursor = gEventDesc.streamCursor;
     recordCount = ((ItemSourceIndex *) cursor)->count;
-    if (recordCount != gXglCdBlockStream.expectedIndexWord) {
+    if (recordCount != gEventDesc.expectedIndexWord) {
         /* JP: アイテム数が一致しません
          * EN: Item count does not match. */
         ASSERT_TEXT(!"\245\242\245\244\245\306\245\340\277\364\244\254\260\354\303\327\244\267\244\336\244\273\244\363", "!\"\245\242\245\244\245\306\245\340\277\364\244\254\260\354\303\327\244\267\244\336\244\273\244\363\"", "XenoActorEvent_ReadItem.euc.c", 543);
     }
-    gXglCdBlockStream.itemStatus = xenoActorEventGetStatus45C();
+    gEventDesc.itemStatus = xenoActorEventGetStatus45C();
     for (i = 0; i < recordCount; i++) {
         indexBlock = (ItemSourceIndex *) cursor;
         record = &indexBlock->records[i];
         registerCountField = &tableEntry->registerCount;
         kind = record->kind;
         if (kind == 1) {
-            itemSourceResolveEntries(cursor, record, *registerCountField);
+            xevResourceEntriesRegister(cursor, record, *registerCountField);
         } else if (kind == 2) {
             useReplacement = 0;
             replacementIndex = 0;
             if ((gGameLoopRuntimeStorage.flags & 0x1000000) != 0) {
-                replacementIndex = itemSourceExtensionIndex(tableEntry);
+                replacementIndex = xevResourceExtensionIndex(tableEntry);
                 if (replacementIndex >= 0) {
-                    useReplacement = rndRollKind(D_003EB508[replacementIndex]) != 0;
+                    useReplacement = itemHeldOrWornTest(gItemSourceReplaceRollKind[replacementIndex]) != 0;
                 }
             }
             if (useReplacement) {
-                baseNameLength = strlen((u8 *) D_003EB5F8[D_003EB490[replacementIndex]]);
-                strcpy(replacementName, D_003EB5F8[D_003EB490[replacementIndex]]);
+                baseNameLength = strlen((u8 *) gItemSourceReplacementNames[gItemSourceReplacementGroup[replacementIndex]]);
+                strcpy(replacementName, gItemSourceReplacementNames[gItemSourceReplacementGroup[replacementIndex]]);
                 replacementName[baseNameLength] = '.';
                 replacementName[baseNameLength + 1] = 'c';
                 replacementName[baseNameLength + 2] = 'h';
@@ -588,14 +593,14 @@ s32 itemSourceResolveIndex(s32 selectorMode, ItemSourceTable *sourceTable) {
                     xglCdReadFile((u8 *) replacementName, ITEM_SCRATCH_BUFFER, 0, 0);
                     memcpy(replacementDest, ITEM_SCRATCH_BUFFER, replacementSize);
                     for (registerIndex = 0; registerIndex < *registerCountField; registerIndex++) {
-                        registeredEntry = ((CdRegisteredEntryView * (*) ()) xglCdRegisterEntry)();
+                        registeredEntry = ((CdRegisteredEntryView * (*) ()) eventActorRegister)();
                         itemLinksLoadFromChr(registeredEntry, replacementDest);
                         XenoActorRebuildBuffers(registeredEntry);
                         registeredEntry->unk_9C = 0;
                     }
                 }
             } else {
-                itemSourceResolveEntries(cursor, record, *registerCountField);
+                xevResourceEntriesRegister(cursor, record, *registerCountField);
             }
         } else if (kind == 3) {
             xenoActorEventRegisterEffect(cursor, record, tableEntry);
@@ -613,8 +618,8 @@ s32 itemSourceResolveIndex(s32 selectorMode, ItemSourceTable *sourceTable) {
         tableEntry++;
     }
     i = 0;
-    while (i < gXglCdBlockStream.itemSourceCount) {
-        itemSource = gXglCdBlockStream.itemSourcePointers[i];
+    while (i < gEventDesc.itemSourceCount) {
+        itemSource = gEventDesc.itemSourcePointers[i];
         xenoActorMatrixTableLoad(itemSource, i);
         i++;
     }
@@ -635,15 +640,15 @@ struct CdLoadBlocks {
     u8 unk_30[0x3C - 0x30];
 };
 
-extern char D_00550CE0[];
+extern char gItemNamePrefixE3Text[];
 
 /*
  * Loads one item file named by path from the disc into cursor, then registers linkEntryCount entries
- * for it. A name that matches D_00550CE0, or whose base has "_B0" at offset 3, loads a .pxy and a .txy
+ * for it. A name that matches gItemNamePrefixE3Text, or whose base has "_B0" at offset 3, loads a .pxy and a .txy
  * block; a name that matches itemWeaponPathPrefix ("mdl/wpn") loads a .wpn file; other names load a .chr file.
  * Returns the next 64-byte aligned position.
  */
-u8 *xenoActorLoadItemFile(u8 *cursor, char *path, s32 linkEntryCount) {
+u8 *xevResourceFileLoad(u8 *cursor, char *path, s32 linkEntryCount) {
     struct CdLoadBlocks loadedBlocks;
     u8 *startCursor;
     char *scan;
@@ -667,7 +672,7 @@ u8 *xenoActorLoadItemFile(u8 *cursor, char *path, s32 linkEntryCount) {
     }
     baseName = (*scan == '/') ? scan + 1 : path;
     memset(&loadedBlocks, 0, sizeof(loadedBlocks));
-    if (func_0030EF98(path, D_00550CE0) != 0 || (baseName[3] == '_' && baseName[4] == 'B' && baseName[5] == '0')) {
+    if (stringFindSubstring(path, gItemNamePrefixE3Text) != 0 || (baseName[3] == '_' && baseName[4] == 'B' && baseName[5] == '0')) {
         path[pathLen] = '.';
         extByte1 = path + pathLen + 1;
         extByte2 = path + pathLen + 2;
@@ -694,7 +699,7 @@ u8 *xenoActorLoadItemFile(u8 *cursor, char *path, s32 linkEntryCount) {
             cursor = ALIGN_TO_64(cursor);
         }
     } else {
-        if (func_0030EF98(path, itemWeaponPathPrefix) != 0) {
+        if (stringFindSubstring(path, itemWeaponPathPrefix) != 0) {
             path[pathLen] = '.';
             path[pathLen + 1] = 'w';
             path[pathLen + 2] = 'p';
@@ -717,14 +722,14 @@ u8 *xenoActorLoadItemFile(u8 *cursor, char *path, s32 linkEntryCount) {
     }
 
     if (loadedBlocks.chrBlock != 0) {
-        gXglCdBlockStream.optionalStreamBytes += cursor - startCursor;
+        gEventDesc.optionalStreamBytes += cursor - startCursor;
     } else {
-        gXglCdBlockStream.primaryStreamBytes += cursor - startCursor;
+        gEventDesc.primaryStreamBytes += cursor - startCursor;
     }
 
     if (loadedBlocks.chrBlock != 0) {
         for (i = 0; i < linkEntryCount; i++) {
-            resourceEntry = xglCdRegisterEntry();
+            resourceEntry = eventActorRegister();
             itemLinksLoadFromChr(resourceEntry, loadedBlocks.chrBlock);
             XenoActorRebuildBuffers(resourceEntry);
             resourceEntry->unk_9C = 0;
@@ -733,7 +738,7 @@ u8 *xenoActorLoadItemFile(u8 *cursor, char *path, s32 linkEntryCount) {
         i = linkEntryCount;
         do {
             i--;
-            resourceEntry = xglCdRegisterEntry();
+            resourceEntry = eventActorRegister();
             resourceEntry->resolvedFirstLink = loadedBlocks.pxyBlock;
             resourceEntry->resolvedSecondLink = loadedBlocks.txyBlock;
             resourceEntry->resolvedThirdLink = loadedBlocks.unk_08;
@@ -746,86 +751,86 @@ u8 *xenoActorLoadItemFile(u8 *cursor, char *path, s32 linkEntryCount) {
     return cursor;
 }
 
-typedef struct EventItemFile {
+typedef struct EventResourceFile {
     char name[0x20];
-    u32 size;
-} EventItemFile;
+    u32 actorCount; /* the number of actors that share the resource */
+} EventResourceFile;
 
-/* An event item list: the file count, then the files from +0x10. */
-typedef struct EventItemList {
+/* An event resource list: the file count, then the resource files from +0x10 (event resources, not game items). */
+typedef struct EventResourceList {
     u32 count;
     u8 unmodeled_04[0x0C];
-    EventItemFile files[1];
-} EventItemList;
+    EventResourceFile files[1];
+} EventResourceList;
 
-s32 xglCdDriveStatusFifthBitSet(void);
-void xenoActorEventLoadEffectCd(EventItemFile *file, s32 *state);
-void xenoActorEventLoadEffectFile(EventItemFile *file, s32 *state);
+s32 xevModeLooseFiles(void);
+void xenoActorEventLoadEffectCd(EventResourceFile *file, s32 *state);
+void xenoActorEventLoadEffectFile(EventResourceFile *file, s32 *state);
 char *strcat(char *destination, const char *source);
 
 /*
- * Loads the files of an event item list: CM_* and PS2* files are skipped; the e/c/p actor files
+ * Loads the resource files of an event resource list: CM_* and PS2* files are skipped; the e/c/p actor files
  * ("?e???_*") go through xenoActorEventLoadEffectCd or xenoActorEventLoadEffectFile; the others come from the disc or from the
  * host directory. Then xenoActorMatrixTableLoad runs on every loaded item source. Returns the next disc position.
  */
-s32 xenoActorLoadEventItemList(s32 diskPosition, EventItemList *eventList) {
-    EventItemFile *file;
+s32 xevResourceListLoad(s32 diskPosition, EventResourceList *eventList) {
+    EventResourceFile *file;
     u32 i;
 
-    gXglCdBlockStream.expectedIndexWord = eventList->count;
+    gEventDesc.expectedIndexWord = eventList->count;
     file = eventList->files;
     for (i = 0; i < eventList->count; i++) {
         char hostPath[128] = "host0:/home/xeno/work/EV_EP3/VCD/";
 
         char *fileName = file->name;
-        u32 *fileSize = &file->size;
+        u32 *fileSize = &file->actorCount;
 
         if (fileName[0] == 'C' && fileName[1] == 'M' && fileName[2] == '_') {
         } else if (fileName[0] == 'P' && fileName[1] == 'S' && fileName[2] == '2') {
         } else if ((fileName[0] == 'e' || fileName[0] == 'c' || fileName[0] == 'p') && fileName[1] == 'e' && fileName[5] == '_') {
-            if (xglCdDriveStatusFifthBitSet()) {
+            if (xevModeLooseFiles()) {
                 xenoActorEventLoadEffectCd(file, &diskPosition);
             } else {
                 xenoActorEventLoadEffectFile(file, &diskPosition);
             }
             file++;
-            gXglCdBlockStream.loadedBytes += *fileSize;
+            gEventDesc.loadedBytes += *fileSize;
             continue;
-        } else if (xglCdDriveStatusFifthBitSet()) {
-            diskPosition = xenoActorLoadItemFile(diskPosition, file->name, *fileSize);
+        } else if (xevModeLooseFiles()) {
+            diskPosition = xevResourceFileLoad(diskPosition, file->name, *fileSize);
         } else {
             strcat(hostPath, file->name);
-            diskPosition = xenoActorLoadItemResources(diskPosition, hostPath, *fileSize);
+            diskPosition = xevResourceLoadLinked(diskPosition, hostPath, *fileSize);
         }
         file++;
     }
     for (i = 0; i < eventList->count; i++) {
-        xenoActorMatrixTableLoad(gXglCdBlockStream.itemSourcePointers[i], i);
+        xenoActorMatrixTableLoad(gEventDesc.itemSourcePointers[i], i);
     }
     return diskPosition;
 }
 
-s32 D_003EB490[30] = {
+s32 gItemSourceReplacementGroup[30] = {
     0, 1, 2, 3, 4, 5, 6, 6, 7, 7,
     7, 7, 8, 9, 10, 10, 10, 11, 11, 11,
     12, 13, 14, 14, 14, 15, 15, 16, 16, -1,
 };
 
-s32 D_003EB508[30] = {
+s32 gItemSourceReplaceRollKind[30] = {
     6, 6, 2, 2, 7, 7, 5, 5, 5, 5,
     5, 5, 3, 3, 1, 1, 1, 1, 1, 1,
     4, 4, 10, 10, 10, 10, 10, 5, 5, -1,
 };
 
 const char *itemSourceExtensions[30] = {
-    D_00539800, D_005397E8, D_005397D0, D_005397B8, D_005397A0, D_00539788, D_00539770, D_00539758, D_00539740, D_00539728,
-    D_00539710, D_005396F8, D_005396E0, D_005396C8, D_005396B0, D_00539698, D_00539680, D_00539668, D_00539650, D_00539638,
-    D_00539620, D_00539608, D_005395F0, D_005395D8, D_005395C0, D_005395A8, D_00539590, D_00539578, D_00539560, 0,
+    gItemModelPathChaos00, gItemModelPathChaosH00, gItemModelPathJin00, gItemModelPathJinH00, gItemModelPathJr00, gItemModelPathJrH00, gItemModelPathKosmos00, gItemModelPathKosmos04, gItemModelPathKosmosH00, gItemModelPathKosmosH01,
+    gItemModelPathKosmosH04, gItemModelPathKosmosH05, gItemModelPathMomo00, gItemModelPathMomoH00, gItemModelPathShion00, gItemModelPathShion03, gItemModelPathShion05, gItemModelPathShionH00, gItemModelPathShionH03, gItemModelPathShionH05,
+    gItemModelPathZiggy00, gItemModelPathZiggyH00, gItemModelPathAllen00, gItemModelPathAllen01, gItemModelPathAllen02, gItemModelPathAllenH00, gItemModelPathAllenH02, gItemModelPathKosmos01, gItemModelPathKosmos05, 0,
 };
 
-const char *D_003EB5F8[18] = {
-    D_00539998, D_00539980, D_00539968, D_00539950, D_00539938, D_00539920, D_00539908, D_005398F0, D_005398D8,
-    D_005398C0, D_005398A8, D_00539890, D_00539878, D_00539860, D_00539848, D_00539830, D_00539818, 0,
+const char *gItemSourceReplacementNames[18] = {
+    gItemModelPathChaos01, gItemModelPathChaosH01, gItemModelPathJin02, gItemModelPathJinH02, gItemModelPathJr02, gItemModelPathJrH02, gItemModelPathKosmos07, gItemModelPathKosmosH07, gItemModelPathMomo01,
+    gItemModelPathMomoH01, gItemModelPathShion06, gItemModelPathShionH06, gItemModelPathZiggy01, gItemModelPathZiggyH01, gItemModelPathAllen03, gItemModelPathAllenH03, gItemModelPathKosmos18, 0,
 };
 
-char D_00550CE0[4] = "E3_";
+char gItemNamePrefixE3Text[4] = "E3_";

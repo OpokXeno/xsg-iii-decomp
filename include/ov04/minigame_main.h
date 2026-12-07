@@ -14,7 +14,7 @@ extern s16 *gTextDefaultY;
 
 extern s16 *gTextAlignments; /* 1 right-aligned text, 2 right and up, 3 up (messageShowEntry) */
 
-/* The files the loading screen reads, in the order of gResourcePaths: the text table, the font, the effect table,
+/* The files the loading screen reads, in the order of gResourcePaths: the text table, the font, the World.Dat table (stage groups),
    then a model and a texture for each board cell kind. */
 #define RESOURCE_COUNT 107
 #define RESOURCE_MODEL(kind) (3 + (kind) * 2)

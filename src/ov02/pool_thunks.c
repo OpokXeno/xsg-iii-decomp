@@ -6,7 +6,7 @@
 typedef int s32;
 s32 poolBlockAlloc();
 
-/* Allocates a pool block and drops the handle. */
+/* Allocates a pool block and drops the handle (its callers use it for the side effect). */
 void bufferAllocThunk(void) {
     poolBlockAlloc();
 }
@@ -14,7 +14,7 @@ void bufferAllocThunk(void) {
 s32 poolBlockFree();
 
 /* Frees a pool block when releaseBlock is nonzero. */
-void RgDispModelSetLocal(s32 releaseBlock) {
+void poolBlockFreeIf(s32 releaseBlock) {
     if (releaseBlock != 0) {
         poolBlockFree();
     }

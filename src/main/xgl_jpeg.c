@@ -1,7 +1,8 @@
 #include "common.h"
 #include "shared.h"
 #include "main/xgl_jpeg.h"
-/* The EE scratchpad (16 KB), where the GS queue and talk packets are built before they are sent. */
+/* The EE scratchpad (16 KB): the JPEG codec work area (JpegWork) sits at its base and the colour staging buffer at
+   +0x3000. */
 #define SCRATCHPAD_BASE 0x70000000
 /* Pixel storage modes. */
 #define GS_PSMCT32 0x00
@@ -137,6 +138,8 @@ typedef struct JpegWork {
     JpegMcuPlanes decodedMcuPlanes; /* +0x25a0 */
     u32 restartInterval;
     u32 restartIntervalPlusOne;
+    /* +0x2ba8..+0x2bc0: the colour scale mode and six scale factors that xglJpegDecode stores from the request
+       (percent / 100). The colour conversion never reads them, so the percentages of a request have no effect. */
     int colorScaleMode; /* +0x2ba8 */
     float luminanceScale; /* +0x2bac */
     float firstChromaScale; /* +0x2bb0 */
@@ -236,8 +239,7 @@ void ConvertYUV2MCU(float *planes, const float *pixels, int samplingMode)
 
 /* Forward 8x8 DCT as two matrix passes over the cosine table: rows of the
  * block into idctBlock, then columns of idctBlock back into the block,
- * scaled by 1/8. XS2 replaces XS1's unrolled butterfly weights with this
- * table form. */
+ * scaled by 1/8. */
 void FFDCT(float *coefficientBlock)
 {
     JpegWork *codecWork = sw;
@@ -273,6 +275,8 @@ void FFDCT(float *coefficientBlock)
     }
 }
 
+/* Divides the 64 coefficients by their reciprocal quantizers, rounding halves away from zero, and stores the
+ * integer results in order. */
 void Quantize(int *quantized, const float *coefficients, const float *reciprocals)
 {
     float coefficient;
@@ -296,6 +300,8 @@ void Quantize(int *quantized, const float *coefficients, const float *reciprocal
     }
 }
 
+/* Scales the standard luminance or chrominance quantization table by quality (1..100, IJG style), clamps every
+ * quantizer to 1..255 and stores it with its reciprocal for Quantize. */
 void RebuildQuantizeTable(u8 *quantizers, float *reciprocals,
                                  int chrominance, int quality)
 {
@@ -336,6 +342,8 @@ void RebuildQuantizeTable(u8 *quantizers, float *reciprocals,
     }
 }
 
+/* Appends the low length bits of codeBits to the entropy-coded output, buffering a partial byte in bufferedByte
+ * and stuffing a 0x00 after every 0xFF byte. */
 static void PutBits(u16 codeBits, int length)
 {
     u8 *bitstreamBytes = sw->bitstream;
@@ -366,6 +374,8 @@ static void PutBits(u16 codeBits, int length)
     }
 }
 
+/* Writes one DC difference: the Huffman code of its size (bit length of the magnitude), then the magnitude bits
+ * (one's complement for a negative difference). */
 static void EncodeDc(int dcDifference, JpegHuffCode *huffTable)
 {
     int magnitude;
@@ -399,6 +409,8 @@ static void EncodeDc(int dcDifference, JpegHuffCode *huffTable)
     PutBits(bits, length);
 }
 
+/* Writes one AC coefficient: the Huffman code for its run and size (runSymbolIndex is run * 16, or the ZRL code),
+ * then the magnitude bits. A zero coefficient writes only the code at runSymbolIndex (end of block or ZRL). */
 static void EncodeAc(int acCoefficient, int runSymbolIndex, JpegHuffCode *huffTable)
 {
     int magnitude;
@@ -436,6 +448,8 @@ static void EncodeAc(int acCoefficient, int runSymbolIndex, JpegHuffCode *huffTa
     PutBits(bits, length);
 }
 
+/* Encodes one quantized 8x8 block in zigzag order: the DC difference from *previousDc, then the AC run and size
+ * codes up to the end of the block. */
 void HuffmanEncode(int *coefficients, JpegHuffCode *dcCodes,
                          JpegHuffCode *acCodes, int *previousDc)
 {
@@ -473,6 +487,8 @@ void HuffmanEncode(int *coefficients, JpegHuffCode *dcCodes,
     }
 }
 
+/* Builds the encoder table (code and length per symbol) from a DHT payload: sixteen code-length counts followed by
+ * the symbols. Codes are assigned in canonical order. */
 void ExtractHuffmanTableSub(JpegHuffCode *huffTable, const u8 *symbols, int symbolCount)
 {
     const u8 *codeLengthCounts;
@@ -500,7 +516,7 @@ void ExtractHuffmanTableSub(JpegHuffCode *huffTable, const u8 *symbols, int symb
     }
 }
 
-#include "main/res_get_path.h"
+#include "main/saveScreen.h"
 #define GS_PSMCT24 0x01
 /* Layout of headerALL, the canned JFIF/DQT/SOF0/DHT/SOS header written by the encoder. */
 #define JPEG_HEADER_SIZE 0x26F
@@ -534,10 +550,12 @@ int sceGsSetDefStoreImage(void *image, short fbp, short fbw, short psm, short x,
                           unsigned int w, unsigned int h);
 int sceGsExecStoreImage(void *image, void *buffer);
 
+/* Encodes the frame of encodeRequest as a JPEG into outputBuffer: builds the quantization and Huffman tables into
+ * the canned header, patches its size, density and sampling fields, then encodes each MCU (read back from the GS,
+ * RGB to YCbCr, FDCT, quantize, Huffman) and appends EOI. Sets outputSize. */
 int xglJpegEncode(JpegEncodeRequest *encodeRequest)
 {
     u8 *headerPatchCursor;
-    u8 *outputBuffer;
     int mcuY;
     int mcuX;
     int row;
@@ -630,8 +648,7 @@ int xglJpegEncode(JpegEncodeRequest *encodeRequest)
 
             sceGsSetDefStoreImage(storeImage, encodeRequest->frameBufferBase, encodeRequest->frameBufferWidth,
                                   GS_PSMCT24, encodeRequest->originX + mcuX, encodeRequest->originY + mcuY,
-                                  /* Zero-extended with sll/srl as in the original; a (u16) cast
-                                     compiles to andi and moves the argument loads. */
+                                  /* kept: sll/srl zero-extension; a (u16) cast compiles to andi and moves the argument loads. */
                                   ((unsigned) mcuWidth << 16) >> 16, ((unsigned) mcuHeight << 16) >> 16);
             sceGsExecStoreImage(&sw->gsPacketArea[JPEG_STORE_IMAGE_OFFSET], JPEG_STAGING_BUFFER);
 
@@ -753,6 +770,8 @@ u8 *DefineRestartInterval(u8 *marker)
     return segmentCursor + 4;
 }
 
+/* Reads a DQT segment: one or more 64-entry tables, table 0 luminance and any other id chrominance, stored as
+ * floats in segment order. Returns the byte after the segment. */
 u8 *DefineQuantizeTable(u8 *marker)
 {
     u8 *segmentCursor;
@@ -782,6 +801,8 @@ u8 *DefineQuantizeTable(u8 *marker)
     return segmentCursor;
 }
 
+/* Reads an SOF0 segment: image height and width, and the sampling factors of the first component (0x11 4:4:4,
+ * 0x21 4:2:2, otherwise 4:2:0). Returns the byte after the segment. */
 u8 *StartOfFrame(u8 *frameSegment)
 {
     JpegWork *codecWork = sw;
@@ -806,6 +827,9 @@ u8 *StartOfFrame(u8 *frameSegment)
     return frameSegment + ((frameSegment[0] << 8) + frameSegment[1]);
 }
 
+/* Reads a DHT segment and builds the decode tables: (code, symbol) pairs per code length, each length closed by
+ * 0xFE and each table by 0xFF. The table id selects DC or AC and luminance or chrominance. Returns the byte after
+ * the segment. */
 u8 *DefineHuffmanTable(u8 *dhtSegment)
 {
     JpegWork *codecWork;
@@ -881,6 +905,8 @@ int GetBit(void)
     return (sw->bufferedByte >> sw->bitsRemaining) & 1;
 }
 
+/* Decodes one Huffman symbol: reads bits with GetBit until the accumulated code matches an entry of decodeTable,
+ * and returns that entry's symbol. */
 s16 decode_sub(s16 *decodeTable)
 {
     u32 prefixCode = 0;
@@ -900,6 +926,8 @@ s16 decode_sub(s16 *decodeTable)
     }
 }
 
+/* Decodes one 8x8 block of component (Y, Cb or Cr) into coefficients: the DC difference is added to the component
+ * predictor, the AC run and size symbols fill the rest in zigzag order, and every value is dequantized. */
 void HuffmanDecode(float *coefficients, int component)
 {
     JpegWork *codecWork;
@@ -991,8 +1019,7 @@ void HuffmanDecode(float *coefficients, int component)
  * (first pass) or VF11-VF18 (second pass), and finishes the butterfly on
  * VU0 as well with VF27/VF28: the sum half goes out with sqc2, the reversed
  * difference half through qmfc2/pexew/sq. The first pass writes the rows of
- * idctBlock, the second the rows of the caller's block. XS1 did the
- * butterfly on the FPU.
+ * idctBlock, the second the rows of the caller's block.
  */
 void FFIDCT(float coefficientBlock[JPEG_BLOCK_DIM][JPEG_BLOCK_DIM])
 {
@@ -1082,6 +1109,8 @@ void FFIDCT(float coefficientBlock[JPEG_BLOCK_DIM][JPEG_BLOCK_DIM])
     }
 }
 
+/* Gathers the IDCT planes of one MCU into interleaved per-pixel Y, Cb and Cr records, for the sampling mode in
+ * samplingMode. */
 void ConvertMCU2YUV(void)
 {
     JpegWork *codecWork = sw;
@@ -1138,6 +1167,8 @@ void ConvertMCU2YUV(void)
     }
 }
 
+/* Converts width x height YUV pixels of one MCU to RGBA texels at JPEG_STAGING_ADDRESS, one VU0 colour
+ * transform per texel with the matrix that StartOfScan installs in VF21-VF26. */
 void ConvertYUV2RGB(int width, int height)
 {
     int row = 0;
@@ -1181,9 +1212,11 @@ void ConvertYUV2RGB(int width, int height)
     }
 }
 
-u8 *StartOfScan(u8 *segment, JpegDecodeControl *requestAddress)
+/* Reads an SOS segment and decodes the entropy-coded data after it: loads the VU0 constants, resets the bit reader
+ * and the DC predictors, then decodes, inverse-transforms and stores each MCU (to the GS, or into the request's
+ * buffer as RGB555 or RGBA). Returns the address of the marker that ends the scan. */
+u8 *StartOfScan(u8 *scanSegment, JpegDecodeControl *decodeControl)
 {
-    JpegDecodeControl *request = requestAddress;
     int mcuWidth;
     int mcuHeight;
     int mcuX;
@@ -1230,8 +1263,8 @@ u8 *StartOfScan(u8 *segment, JpegDecodeControl *requestAddress)
         : "memory");
 
     /* Skip the scan header (length, component count, selectors, spectral range). */
-    segment += 12;
-    sw->bitstream = segment; /* cursor into the entropy-coded data */
+    scanSegment += 12;
+    sw->bitstream = scanSegment; /* cursor into the entropy-coded data */
     sw->bitsRemaining = 0; /* bit reader starts byte-aligned */
     sw->bufferedByte = 0; /* nothing buffered from the stream yet */
     sw->dcPredictors[JPEG_COMPONENT_CR] = 0;
@@ -1300,25 +1333,22 @@ u8 *StartOfScan(u8 *segment, JpegDecodeControl *requestAddress)
 
                 /* No destination buffer: upload the MCU to the GS (frame buffer base and width come from the
                  * request). */
-                if (request->decodedBuffer == 0) {
+                if (decodeControl->decodedBuffer == 0) {
                     /* The load-image packet lives in the work area; the MCU is read from 0x70003000. */
-                    sceGsSetDefLoadImage(sw, request->frameBufferBase, request->frameBufferWidth, GS_PSMCT32,
-                                         (short)(request->originX + mcuX), /* GS x */
-                                         (short)(request->originY + mcuY), /* GS y */
+                    sceGsSetDefLoadImage(sw, decodeControl->frameBufferBase, decodeControl->frameBufferWidth, GS_PSMCT32,
+                                         (short)(decodeControl->originX + mcuX), /* GS x */
+                                         (short)(decodeControl->originY + mcuY), /* GS y */
                                          (short)mcuWidth, (short)mcuHeight); /* upload size: one MCU */
                     sceGsExecLoadImage(sw, (void *)JPEG_STAGING_ADDRESS);
-                } else if (request->pixelFormat & JPEG_PIXEL_FORMAT_RGB555) {
+                } else if (decodeControl->pixelFormat & JPEG_PIXEL_FORMAT_RGB555) {
                     /* 16-bit RGB555 destination: pack each RGBA texel. */
                     for (texelRow = 0; texelRow < mcuHeight; texelRow++) {
                         int texelsLeft;
 
                         stagedRgba = (u8 *)JPEG_STAGING_ADDRESS + texelRow * (mcuWidth * JPEG_RGBA_BYTES);
-                        /* destCursor stays a byte pointer shared with the 32-bit branch:
-                           the original keeps both cursors in $17, and a separate u16 *
-                           local moves this one to $7 and renumbers the loop registers.
-                           The fields are added, not or-ed: with | the pack is scheduled
-                           differently. */
-                        destCursor = request->decodedBuffer
+                        /* kept: destCursor stays a byte pointer shared with the 32-bit branch (a separate u16 * local changes the
+                           register allocation); the fields are added, not or-ed, which schedules the pack differently. */
+                        destCursor = decodeControl->decodedBuffer
                                      + ((mcuY + texelRow) * sw->imageWidth + mcuX) * JPEG_RGB555_BYTES;
                         texelsLeft = sw->imageWidth < mcuX + mcuWidth ? sw->imageWidth - mcuX : mcuWidth;
                         for (; texelsLeft > 0; texelsLeft--) {
@@ -1332,7 +1362,7 @@ u8 *StartOfScan(u8 *segment, JpegDecodeControl *requestAddress)
                     }
                 } else {
                     /* 32-bit destination: copy each MCU row. */
-                    destCursor = request->decodedBuffer + (mcuY * sw->imageWidth + mcuX) * JPEG_RGBA_BYTES;
+                    destCursor = decodeControl->decodedBuffer + (mcuY * sw->imageWidth + mcuX) * JPEG_RGBA_BYTES;
                     stagedRgba = (u8 *)JPEG_STAGING_ADDRESS;
 
                     for (texelRow = 0; texelRow < mcuHeight; texelRow++) {
@@ -1353,16 +1383,16 @@ u8 *StartOfScan(u8 *segment, JpegDecodeControl *requestAddress)
     /* Scan for the next marker: a 0xFF that is not a stuffed 0x00 byte. The
      * returned pointer addresses that 0xFF. */
     for (;;) {
-        while (*segment++ != JPEG_MARKER_PREFIX) {
+        while (*scanSegment++ != JPEG_MARKER_PREFIX) {
         }
-        if (*segment != 0) {
-            return segment - 1; /* return the address of the marker byte */
+        if (*scanSegment != 0) {
+            return scanSegment - 1; /* return the address of the marker byte */
         }
     }
 }
 
-/* JPEG decode driver: sets the size limits and colour scales from the
-   request, walks the marker segments of the request's buffer, dispatching
+/* JPEG decode driver: sets the size limits and stores the colour scales from the
+   request (the scales are stored but never applied by the colour conversion), walks the marker segments of the request's buffer, dispatching
    DRI/DQT/SOF/DHT/SOS to their parsers, stops at RST0 or EOI and writes the
    decoded width and height and the parsed byte count back into the request. */
 int xglJpegDecode(JpegDecodeControl *decodeControl)
@@ -1576,5 +1606,5 @@ u32 imm1_4[178] = {
 };
 
 /* Two words of the .sdata area that follows sw; read by other TUs through sw. */
-int D_005511A8 = 0x0064280F;
-int D_005511AC = 0;
+int gXglJpegSdataParamWord = 0x0064280F;
+int gXglJpegSdataFlagWord = 0;

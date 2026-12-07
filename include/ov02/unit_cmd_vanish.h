@@ -5,12 +5,12 @@
 /* Types owned by ov02/unit_cmd_vanish and shared with other TUs (unified 2026-11-20 from the TU-local copies; offsets measured with the compiler). */
 
 #include "shared.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 
 /*
  * Task record of a fade. The fields from +0xC on are the payload of the task record, a union because each kind of
  * task reads it its own way: a unit fade keeps the unit at +0xC (unitFadeTo also a target), a unit slot fade the
- * actor, a monster slot fade (monsSlotFadeInStart/OutStart) its slot owner (screen_flash.c's screen flash keeps a frame
+ * actor, a battle map record fade (monsSlotFadeInStart/OutStart) its slot owner (screen_flash.c's screen flash keeps a frame
  * counter there, see ScreenTask).
  */
 typedef struct FadeTask FadeTask;

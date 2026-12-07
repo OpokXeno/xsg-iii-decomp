@@ -12,6 +12,7 @@ void tiWatSimSwapWords(float **heightBufferA, float **heightBufferB);
 
 void tiWatSimUpdate(float timeStep, TiWatSimItem *waterSimItem);
 
+/* Exchanges the two height buffer pointers, so buffer B becomes the input of the next step. */
 void tiWatSimSwapWords(f32 **heightBufferA, f32 **heightBufferB) {
     f32 *savedHeightBuffer;
 

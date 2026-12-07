@@ -84,12 +84,13 @@ typedef struct XglDmaBuffer {
     u32 *writeCursor;
 } XglDmaBuffer;
 
-/* The drain channel of the memory FIFO. */
 extern void FlushCache(int mode);
 extern int sceGsSyncPath(int mode, int timeout);
 extern XglDmaChannel *tbl[12];
+/* The drain channel of the memory FIFO ring (set by xglDmaMFIFOSetup). */
 static XglDmaChannel *mfifo_drain;
 
+/* Starts a normal transfer of quadwordCount quadwords to memoryAddress on channel 0 (VIF0), 1 (VIF1) or 2 (GIF); scratchpad addresses get the SPR flag. Waits while the channel is busy. */
 void xglDmaDirectNormal(u32 channel, u32 memoryAddress, u32 quadwordCount)
 {
     XglDmaChannel *dma;
@@ -108,6 +109,7 @@ void xglDmaDirectNormal(u32 channel, u32 memoryAddress, u32 quadwordCount)
     dma->chcr = DMA_CHCR_STR | DMA_CHCR_TTE | DMA_CHCR_DIR;
 }
 
+/* Starts a source-chain transfer on channel 0 to 2 from the tag at tagAddress (scratchpad addresses get the SPR flag). Waits while the channel is busy. */
 void xglDmaDirectSrcChain(u32 channel, u32 tagAddress)
 {
     XglDmaChannel *dma;
@@ -126,12 +128,14 @@ void xglDmaDirectSrcChain(u32 channel, u32 tagAddress)
     dma->chcr = DMA_CHCR_STR | DMA_CHCR_TTE | DMA_CHCR_MOD_CHAIN | DMA_CHCR_DIR;
 }
 
-void xglDmaBufferReset(XglDmaBuffer *dmaBuffer, u32 *startAddress)
+/* Empties a DMA buffer: the chain start and the write cursor both become bufferStart. */
+void xglDmaBufferReset(XglDmaBuffer *dmaBuffer, u32 *bufferStart)
 {
-    dmaBuffer->chainStart = startAddress;
-    dmaBuffer->writeCursor = startAddress;
+    dmaBuffer->chainStart = bufferStart;
+    dmaBuffer->writeCursor = bufferStart;
 }
 
+/* Appends a CNT tag of quadwordCount quadwords, copies that many quadwords of packetWords after it and returns the new write cursor. */
 u32 *xglDmaBufferCnt(XglDmaBuffer *dmaBuffer, const u32 *packetWords, u32 quadwordCount)
 {
     u32 *writeCursor = dmaBuffer->writeCursor;
@@ -149,12 +153,13 @@ u32 *xglDmaBufferCnt(XglDmaBuffer *dmaBuffer, const u32 *packetWords, u32 quadwo
     return writeCursor;
 }
 
-u32 *xglDmaBufferRef(XglDmaBuffer *dmaBuffer, u32 dataAddress, u32 quadwordCount)
+/* Appends a REF tag for quadwordCount quadwords at dataBlockAddress and returns the new write cursor. */
+u32 *xglDmaBufferRef(XglDmaBuffer *dmaBuffer, u32 dataBlockAddress, u32 quadwordCount)
 {
     u32 *writeCursor = dmaBuffer->writeCursor;
 
     writeCursor[0] = DMA_TAG_ID_REF + quadwordCount;
-    writeCursor[1] = dataAddress;
+    writeCursor[1] = dataBlockAddress;
     writeCursor[2] = 0;
     writeCursor[3] = 0;
     writeCursor += 4;
@@ -162,6 +167,7 @@ u32 *xglDmaBufferRef(XglDmaBuffer *dmaBuffer, u32 dataAddress, u32 quadwordCount
     return writeCursor;
 }
 
+/* Appends a CALL tag to callAddress and returns the new write cursor. */
 u32 *xglDmaBufferCall(XglDmaBuffer *dmaBuffer, u32 callAddress)
 {
     u32 *writeCursor = dmaBuffer->writeCursor;
@@ -175,6 +181,7 @@ u32 *xglDmaBufferCall(XglDmaBuffer *dmaBuffer, u32 callAddress)
     return writeCursor;
 }
 
+/* Ends the packet with an END tag, flushes the cache, starts the chain on channel and rewinds the buffer to its start. */
 void xglDmaBufferRequest(XglDmaBuffer *dmaBuffer, u32 channel)
 {
     u32 *writeCursor = dmaBuffer->writeCursor;
@@ -186,6 +193,7 @@ void xglDmaBufferRequest(XglDmaBuffer *dmaBuffer, u32 channel)
     dmaBuffer->writeCursor = dmaBuffer->chainStart;
 }
 
+/* Sets up the MFIFO ring at ringAddress (ringSize bytes), drained by GIF through DMAC_CTRL, and starts the drain channel. */
 void xglDmaMFIFOSetup(u32 ringAddress, u32 ringSize, int channel)
 {
     XglDmaChannel **drainSlot = &mfifo_drain;
@@ -204,6 +212,7 @@ void xglDmaMFIFOSetup(u32 ringAddress, u32 ringSize, int channel)
     drainChannel->chcr = DMA_CHCR_STR | DMA_CHCR_MOD_CHAIN;
 }
 
+/* Sends quadwordCount quadwords from scratchpadAddress through the SPR-from channel once the MFIFO ring has room; returns the free ring bytes. */
 u32 xglDmaMFIFOKick(u32 scratchpadAddress, u32 quadwordCount)
 {
     u32 ringSize = *DMAC_RBSR + MFIFO_QUADWORD;
@@ -225,6 +234,7 @@ u32 xglDmaMFIFOKick(u32 scratchpadAddress, u32 quadwordCount)
     return ringFreeBytes;
 }
 
+/* Syncs the GS path, turns the MFIFO drain off and waits for the SPR-from and drain channels to finish. */
 void xglDmaMFIFOLeave(void)
 {
     XglDmaChannel *drainChannel;

@@ -6,12 +6,12 @@ void tiWindDirSetEnabled(u32 windSlot, int enabled);
 void tiWindDirSetDirection(u32 windSlot, float x, float y, float z);
 void tiWindDirSetPosition(u32 windSlot, const float *position);
 void tiWindDirSetSpeed(u32 windSlot, float speed);
-void tiWindDirSetRange(u32 windSlot, float upper, float lower);
+void tiWindDirSetRange(u32 windSlot, float phaseMin, float phaseMax);
 void tiWindDirSetRadius(u32 windSlot, float radius, int global);
 void tiWindPointSetEnabled(u32 windSlot, int enabled);
 void tiWindPointSetPosition(u32 windSlot, const float *position);
 void tiWindPointSetSpeed(u32 windSlot, float speed);
-void tiWindPointSetRange(u32 windSlot, float upper, float lower);
+void tiWindPointSetRange(u32 windSlot, float phaseMin, float phaseMax);
 void tiWindPointSetRadius(u32 windSlot, float radius, int global);
 
 #include "main/TiGlobalColl.h"
@@ -52,13 +52,13 @@ enum WindAnimField {
 void tiWindAnimApplyDir(u32 windSlot, u8 *windHeader, f32 time);
 void tiWindAnimApplyPoint(u32 windSlot, u8 *windHeader, f32 time);
 /* .rodata: the wind direction the wind curves start from. */
-const DoublewordAlignedVector4 D_00542BA0 = { 0.0f, 0.0f, 1.0f, 1.0f };
+const DoublewordAlignedVector4 gTiWindDefaultDirection = { 0.0f, 0.0f, 1.0f, 1.0f };
 
 /* Reads the directional wind curves of one header at time, then sets the slot's enable, position, direction (the header
    rotations applied to the unit Z vector), speed, range and radius. */
 void tiWindAnimApplyDir(u32 windSlot, u8 *windHeader, f32 time)
 {
-    DoublewordAlignedVector4 windDirection = D_00542BA0;
+    DoublewordAlignedVector4 windDirection = gTiWindDefaultDirection;
     f32 windFields[WIND_ANIM_FIELD_COUNT];
 
     if (windHeader == 0) {
@@ -128,7 +128,7 @@ void tiWindAnimUpdate(f32 time)
 }
 
 /* .rodata: the unit vector the asm function tiWindDirReadAndApply reads. */
-const AlignedVector4 D_00542BD0 = { 0.0f, 0.0f, 1.0f, 1.0f };
+const AlignedVector4 gTiWindUnitZVector = { 0.0f, 0.0f, 1.0f, 1.0f };
 
 /* Wind-curve layout read by tiMotionReadAnimatedValues (tu338): a point reads nine values, a direction reads twelve. */
 enum WindCurveField {
@@ -150,7 +150,7 @@ enum WindCurveField {
 
 /* Directional wind reader for entry kind WIND_ENTRY_DIR: reads the twelve curve values and sets the direction slot. */
 void tiWindDirReadAndApply(TiGlobalCollSet *collisionSet, int time, u32 windSlot, u8 *windHeader) {
-    AlignedVector4 windDirection = D_00542BD0;
+    AlignedVector4 windDirection = gTiWindUnitZVector;
     f32 windFields[WIND_CURVE_DIR_COUNT];
 
     tiMotionReadAnimatedValues(windFields, &windHeader, time, WIND_CURVE_DIR_COUNT);
@@ -201,7 +201,7 @@ enum WindEntryKind {
 };
 
 typedef struct TiWindSetEntries {
-    u32 unmodeled_00[3];
+    u32 unk_00[3];
     u32 windEntryCount;
     u32 kinds[8];
     int windEntryOffsets[8];
@@ -211,7 +211,7 @@ void tiWindDisableAll(void);
 
 /* Disables every wind slot, then walks the set's entry table: kind WIND_ENTRY_DIR entries feed tiWindDirReadAndApply and
    WIND_ENTRY_POINT entries feed tiWindPointReadAndApply, stopping once four slots of either kind are filled. */
-void func_002A1B30(TiGlobalCollSet *collisionSet, int time) {
+void tiWindApplySetEntries(TiGlobalCollSet *collisionSet, int time) {
     TiWindSetEntries *windEntries;
     u32 windEntryIndex;
     int dirSlot;

@@ -8,7 +8,7 @@
 
 /*
  * One 0x1C-byte task record of the 32-entry table battleTaskTable. The table holds the tasks that
- * battleTaskClaim claims for the fades (monsSlotFadeInStart, unitFadeIn), the screen flash and fill and the message
+ * battleTaskClaim claims for the fades (the map and unit fades), the screen flash and fill and the message
  * object (msgPutObject). Bit 0x1 of flags is the claim bit (battleSlotClaim); update runs unless flags & 2
  * (update sweep battleTaskRunUpdate), draw runs unless flags & 4 (draw sweep battleTaskRunDraw).
  * A finished task is ended by battleTaskRelease.

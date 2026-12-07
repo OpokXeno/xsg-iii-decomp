@@ -2,7 +2,7 @@
 #ifndef INCLUDE_MAIN_XGL_CD_H
 #define INCLUDE_MAIN_XGL_CD_H
 
-/* Types owned by main/tu012 and shared with other TUs (unified 2026-11-20 from the TU-local copies; offsets measured with the compiler). */
+/* Types owned by main/xgl_cd (the file library) and shared with other files (unified 2026-11-20 from the TU-local copies; offsets measured with the compiler). */
 
 #include "shared.h"
 

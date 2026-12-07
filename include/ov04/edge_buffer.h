@@ -2,7 +2,7 @@
 #ifndef INCLUDE_OV04_EDGE_BUFFER_H
 #define INCLUDE_OV04_EDGE_BUFFER_H
 
-#include "main/tu141.h"
+#include "main/sv_get_image_item.h"
 #include "main/xenoActor.h"
 
 /* Integer stores used by the initializer to clear float components. */
@@ -14,10 +14,10 @@ typedef struct EdgeVectorBits {
 } EdgeVectorBits;
 
 /* A light set (0x180 bytes); ScreenModeControl.edgeBuffers has three: the current one, its target and the actors'.
-   tu004 passes the first to nmlModelSetStoredFlag as an XglLightSet. The third
+   The actor code passes the first to nmlModelSetLight as an XglLightSet. The third
    stores segment starts in vectors 0..2 and ends in 7..9, over light.colors.
    actorTableUpdate copies the third record into each moving actor's model as its light set (actorLight). */
-typedef union EdgeVertexBuffer {
+typedef union HakoxLightSet {
     XglLightSet light;
     XenoLight actorLight;          /* the third record: the light set copied into each moving actor's model */
     Vector4 vertices[24];
@@ -32,6 +32,6 @@ typedef union EdgeVertexBuffer {
         EdgeVectorBits pointPositions[3];  /* 0x120 */
         EdgeVectorBits pointColors[3];     /* 0x150 */
     } clearBits;
-} EdgeVertexBuffer;
+} HakoxLightSet;
 
 #endif

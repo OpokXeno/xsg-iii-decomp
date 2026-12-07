@@ -1,17 +1,16 @@
 #include "common.h"
 #include "shared.h"
-#include "main/tu352.h"
 #include "main/undulate.h"
 #include "vu0_macro.h"
 
 /* One value of the scratchpad block at 0x70000000 (the effect work area). */
 #define SEF_SCRATCHPAD(type, offset) (*(type *) (0x70000000 + (offset)))
-/* Block flags: 0x80 fixed up, 3 valid before fixup, 0x83 loaded. Group type 0x0B00 holds the keep-off entries. */
+/* Block flags: 0x80 fixed up, 3 valid before fixup, 0x83 loaded. Group types: 0x04xx camera areas, 0x05xx moving floors, 0x0Bxx keep-off blocks, 0x0F00 the grid index. */
 #define MAP_BLOCK_FIXED_UP 0x80
 #define MAP_BLOCK_VALID 3
 #define MAP_BLOCK_LOADED 0x83
 #define MAP_GROUP_KEEP_OFF 0x0B00
-#define MAP_GROUP_FILTER 0x0F00
+#define MAP_GROUP_GRID_INDEX 0x0F00
 
 /* Load-time view of a MapFixupEntry: its three pointer words as plain integers, which UnduInit relocates by the block address. */
 typedef struct MapFixupEntryWords {
@@ -42,34 +41,35 @@ f32 UnduCheck(Vector4 *position, const Vector4 *delta, MapCollisionObject *objec
 
 typedef int s32;
 
-extern MapCollisionObject mapStaticCollisionObject;
-extern unsigned char gUndulateActiveFlags[];
+extern MapCollisionObject gMapSoundAreaObject;
+extern unsigned char gKeepOffFlags[];
 
-void mapInitStaticCollisionObject(void);
+void mapSoundAreaInit(void);
 
-/* Resets the static collision object and binds it to the first entry of group type 0x700 (keep id -1). */
-void mapInitStaticCollisionObject(void) {
-    func_002A70E8(&mapStaticCollisionObject);
-    mapStaticCollisionObject.bits = 0x4800;
-    mapStaticCollisionObject.block = func_002A6FA8(0x700, -1);
+/* Resets the sound area object and binds it to the first entry of group type 0x700, the sound area mesh (keep id -1). */
+void mapSoundAreaInit(void) {
+    mapCollisionObjectInit(&gMapSoundAreaObject);
+    gMapSoundAreaObject.bits = 0x4800;
+    gMapSoundAreaObject.block = mapRecordGroupFind(0x700, -1);
 }
 
-/* Binds the static collision object to the group 0x700 entry with keep id probeIndex. */
-void mapStaticStoreProbe(s32 probeIndex) {
+/* Binds the sound area object to the group 0x700 entry with keep id probeIndex. */
+void mapSoundAreaSelect(s32 probeIndex) {
     MapRecordGroup *probeGroup;
 
-    probeGroup = func_002A6FA8(0x700, probeIndex);
-    mapStaticCollisionObject.block = probeGroup;
+    probeGroup = mapRecordGroupFind(0x700, probeIndex);
+    gMapSoundAreaObject.block = probeGroup;
 }
 
-s32 mapStaticObjectProbe(Vector4 *position, f32 *outDistance) {
+/* Probes the sound area object at position: on a hit writes the distance to outDistance and returns the hit kind + 1, else -1. */
+s32 mapSoundAreaProbe(Vector4 *position, f32 *outDistance) {
     f32 distance;
     u8 hitKind;
 
-    if (mapStaticCollisionObject.block != 0) {
-        distance = UnduCheck(position, 0, &mapStaticCollisionObject);
+    if (gMapSoundAreaObject.block != 0) {
+        distance = UnduCheck(position, 0, &gMapSoundAreaObject);
         if (distance != -1000.0f) {
-            hitKind = mapStaticCollisionObject.kind;
+            hitKind = gMapSoundAreaObject.kind;
             *outDistance = distance;
             return hitKind + 1;
         }
@@ -77,28 +77,32 @@ s32 mapStaticObjectProbe(Vector4 *position, f32 *outDistance) {
     return -1;
 }
 
-/* Kind of the static collision object's hit, or -9999 when it has no block. */
-s32 mapStaticHitKind(void) {
-    if (mapStaticCollisionObject.block == 0) {
+/* Kind of the last hit of the sound area object, or -9999 when it has no block. */
+s32 mapSoundAreaHitKind(void) {
+    if (gMapSoundAreaObject.block == 0) {
         return -9999;
     }
-    return (u8) mapStaticCollisionObject.kind;
+    return (u8) gMapSoundAreaObject.kind;
 }
 
+/* Active-flag byte of flagNumber in gKeepOffFlags. */
 u8 undulateFlagQuery(s32 flagNumber) {
-    return gUndulateActiveFlags[flagNumber];
+    return gKeepOffFlags[flagNumber];
 }
 
+/* Bit 0 (the active bit) of the active-flag byte of flagNumber. */
 s32 undulateFlagActive(s32 flagNumber) {
-    return gUndulateActiveFlags[flagNumber] & 1;
+    return gKeepOffFlags[flagNumber] & 1;
 }
 
-extern s32 undulateFlagMask;
+extern s32 gCameraAreaMask;
 
+/* Nonzero when bit bitIndex of gCameraAreaMask is set. */
 s32 undulateMaskTestBit(s32 bitIndex) {
-    return undulateFlagMask & (1 << bitIndex);
+    return gCameraAreaMask & (1 << bitIndex);
 }
 
+/* Edge planes of the triangle in vf16-vf18 seen from the point in vf19: XZ cross products into vf4-vf6, signs into vf1-vf3. */
 void mapTriangleEdgePlanes(void) {
     __asm__ __volatile__(
         "vmula.xz ACC, vf19, vf20\n"
@@ -118,6 +122,7 @@ void mapTriangleEdgePlanes(void) {
         : : : "memory");
 }
 
+/* Computes the triangle edge planes (mapTriangleEdgePlanes) and stores the four words of vf1 at edgePlanes. */
 void mapStoreEdgePlanes(f32 *edgePlanes)
 {
     __asm__ __volatile__(
@@ -126,6 +131,7 @@ void mapStoreEdgePlanes(f32 *edgePlanes)
         : : "r"(edgePlanes) : "$31", "memory");
 }
 
+/* Nonzero when the point lies outside the triangle set up in the vector registers: the edge-plane clip flags, masked with 0x15. */
 int mapPointOutsideTriangle(const Vector4 *point)
 {
     int clipFlags;
@@ -167,47 +173,47 @@ f32 mapPlaneDistance(const Vector4 *origin, const Vector4 *point, const Vector4 
     return planeDistance;
 }
 
-static u32 D_0055159C;
-static u16 D_005515A0;
+static u32 sCurrentFixupBlock;
+static u16 sMapFixupBlockHeaderWord;
 extern s32 mapSweepBlockCount;
 
 extern s32 mapSweepBlockEntries;
 
-extern s32 mapStaticGroupCount;
+extern s32 mapCameraAreaCount;
 
-extern s32 mapStaticGroupTable;
+extern s32 mapCameraAreaTable;
 
-extern s32 mapKeepOffGroupCount;
-extern s32 mapKeepOffGroupTable;
-extern int mapCheckFilterEnabled;
+extern s32 mapMovingFloorCount;
+extern s32 mapMovingFloorTable;
+extern int mapGridIndex;
 
-typedef struct MapFilterGroup {
+typedef struct MapGridIndexHeader {
     unsigned int arrayCount;    /* +0x00 */
     void **firstArray;          /* +0x04 */
     unsigned int *secondArray;  /* +0x08 */
     unsigned int recordsOffset; /* +0x0C */
     unsigned char unmodeled_10[4];
     unsigned int endOffset; /* +0x14 */
-} MapFilterGroup;
+} MapGridIndexHeader;
 
-typedef struct MapFilterRecord {
+typedef struct MapGridRecord {
     unsigned char unmodeled_00[0x18];
     float scaleA; /* +0x18 */
     float scaleB; /* +0x1C */
     unsigned char unmodeled_20[0x10];
-} MapFilterRecord;
+} MapGridRecord;
 
 typedef struct MapFixupGroupSlot {
     volatile MapFixupGroup *group;
 } MapFixupGroupSlot;
 
-void func_002A6B18(MapFixupBlock *block);
+void mapFixupBlockRelocate(MapFixupBlock *block);
 
 /*
  * Fixes up a map block once: rebases its block-relative pointers by the block address and records the first
  * group of each kind in the D_0055xxxx globals. Sets MAP_BLOCK_FIXED_UP when done.
  */
-void func_002A6B18(MapFixupBlock *block) {
+void mapFixupBlockRelocate(MapFixupBlock *block) {
     MapFixupGroupSlot *groupSlots;
     volatile MapFixupEntryWords **entryWords;
     volatile MapFixupEntryWords *blockEntry;
@@ -217,7 +223,7 @@ void func_002A6B18(MapFixupBlock *block) {
     int entryIndex;
     volatile MapFixupEntryWords **entrySlot;
 
-    *(MapFixupBlock **) &D_0055159C = block;
+    *(MapFixupBlock **) &sCurrentFixupBlock = block;
     if (block == 0) {
         return;
     }
@@ -227,14 +233,14 @@ void func_002A6B18(MapFixupBlock *block) {
     }
     switch (block->flags) {
     default: {
-        *(MapFixupBlock **) &D_0055159C = 0;
-        mapCheckFilterEnabled = 0;
+        *(MapFixupBlock **) &sCurrentFixupBlock = 0;
+        mapGridIndex = 0;
         mapSweepBlockEntries = 0;
         mapSweepBlockCount = 0;
-        mapStaticGroupTable = 0;
-        mapStaticGroupCount = 0;
-        mapKeepOffGroupTable = 0;
-        mapKeepOffGroupCount = 0;
+        mapCameraAreaTable = 0;
+        mapCameraAreaCount = 0;
+        mapMovingFloorTable = 0;
+        mapMovingFloorCount = 0;
         return;
     }
     case MAP_BLOCK_VALID:
@@ -243,36 +249,36 @@ void func_002A6B18(MapFixupBlock *block) {
         if (groupIndex == 0) {
             groupIndex = 0;
         }
-        D_005515A0 = block->unmodeled_02;
-        mapCheckFilterEnabled = 0;
+        sMapFixupBlockHeaderWord = block->unmodeled_02;
+        mapGridIndex = 0;
         mapSweepBlockEntries = 0;
         mapSweepBlockCount = 0;
-        mapStaticGroupTable = 0;
-        mapStaticGroupCount = 0;
-        mapKeepOffGroupTable = 0;
-        mapKeepOffGroupCount = 0;
+        mapCameraAreaTable = 0;
+        mapCameraAreaCount = 0;
+        mapMovingFloorTable = 0;
+        mapMovingFloorCount = 0;
         for (groupIndex = 0; groupIndex < block->groupCount; groupIndex++) {
             groupSlots[groupIndex].group =
                 (volatile MapFixupGroup *) ((unsigned int) groupSlots[groupIndex].group +
                                             (unsigned int) block);
-            if (groupSlots[groupIndex].group->groupType == MAP_GROUP_FILTER) {
-                MapFilterGroup *filter =
-                    (MapFilterGroup *) &groupSlots[groupIndex].group->blockRelativeOffsets;
-                MapFilterRecord *records;
+            if (groupSlots[groupIndex].group->groupType == MAP_GROUP_GRID_INDEX) {
+                MapGridIndexHeader *gridIndex =
+                    (MapGridIndexHeader *) &groupSlots[groupIndex].group->blockRelativeOffsets;
+                MapGridRecord *records;
                 int recordIndex;
-                unsigned int arrayCount = filter->arrayCount;
+                unsigned int arrayCount = gridIndex->arrayCount;
                 int recordCount;
 
-                filter->firstArray = (void **) ((unsigned int) filter->firstArray + (unsigned int) block);
-                filter->secondArray =
-                    (unsigned int *) ((unsigned int) filter->secondArray + (unsigned int) block);
+                gridIndex->firstArray = (void **) ((unsigned int) gridIndex->firstArray + (unsigned int) block);
+                gridIndex->secondArray =
+                    (unsigned int *) ((unsigned int) gridIndex->secondArray + (unsigned int) block);
                 for (entryIndex = 0; entryIndex < arrayCount; entryIndex++) {
-                    filter->firstArray[entryIndex] =
-                        (void *) ((unsigned int) filter->firstArray[entryIndex] + (unsigned int) block);
-                    filter->secondArray[entryIndex] += (unsigned int) block;
+                    gridIndex->firstArray[entryIndex] =
+                        (void *) ((unsigned int) gridIndex->firstArray[entryIndex] + (unsigned int) block);
+                    gridIndex->secondArray[entryIndex] += (unsigned int) block;
                 }
-                records = (MapFilterRecord *) ((char *) filter + filter->recordsOffset);
-                recordCount = (filter->endOffset - filter->recordsOffset) / (int) sizeof(MapFilterRecord);
+                records = (MapGridRecord *) ((char *) gridIndex + gridIndex->recordsOffset);
+                recordCount = (gridIndex->endOffset - gridIndex->recordsOffset) / (int) sizeof(MapGridRecord);
                 for (recordIndex = 0; recordIndex < recordCount; recordIndex++) {
                     if (records[recordIndex].scaleA != 0.0f) {
                         records[recordIndex].scaleA = 1.0f / records[recordIndex].scaleA;
@@ -281,7 +287,7 @@ void func_002A6B18(MapFixupBlock *block) {
                         records[recordIndex].scaleB = 1.0f / records[recordIndex].scaleB;
                     }
                 }
-                mapCheckFilterEnabled = (int) filter;
+                mapGridIndex = (int) gridIndex;
             } else if (entryWords = (volatile MapFixupEntryWords **) &groupSlots[groupIndex]
                                         .group->blockRelativeOffsets,
                        (groupSlots[groupIndex].group->groupType & 0xFF00) == MAP_GROUP_KEEP_OFF) {
@@ -299,9 +305,9 @@ void func_002A6B18(MapFixupBlock *block) {
                 }
             } else if ((groupSlots[groupIndex].group->groupType & 0xFF00) == 0x0500) {
                 group = groupSlots[groupIndex].group;
-                if (mapKeepOffGroupTable == 0) {
-                    mapKeepOffGroupTable = (int) entryWords;
-                    mapKeepOffGroupCount = group->blockRelativeOffsetCount;
+                if (mapMovingFloorTable == 0) {
+                    mapMovingFloorTable = (int) entryWords;
+                    mapMovingFloorCount = group->blockRelativeOffsetCount;
                 }
                 for (entryIndex = 0; entryIndex < groupSlots[groupIndex].group->blockRelativeOffsetCount;
                      entryIndex++) {
@@ -315,9 +321,9 @@ void func_002A6B18(MapFixupBlock *block) {
                 }
             } else if ((groupSlots[groupIndex].group->groupType & 0xFF00) == 0x0400) {
                 group = groupSlots[groupIndex].group;
-                if (mapStaticGroupTable == 0) {
-                    mapStaticGroupTable = (int) entryWords;
-                    mapStaticGroupCount = group->blockRelativeOffsetCount;
+                if (mapCameraAreaTable == 0) {
+                    mapCameraAreaTable = (int) entryWords;
+                    mapCameraAreaCount = group->blockRelativeOffsetCount;
                 }
                 for (entryIndex = 0; entryIndex < groupSlots[groupIndex].group->blockRelativeOffsetCount;
                      entryIndex++) {
@@ -359,33 +365,33 @@ void func_002A6B18(MapFixupBlock *block) {
     block->flags |= MAP_BLOCK_FIXED_UP;
 }
 
-void undulateSetAllFlags(void);
-void undulateResetVectors(void);
-void mapFlagTableReset(void);
-void undulateSetAllBits(void);
-void mapProbeInitDefault(void);
+void keepOffSetAll(void);
+void slopeResetAll(void);
+void elevatorTableReset(void);
+void cameraAreaMaskSetAll(void);
+void mapFloorLightInit(void);
 
 /*
  * Initialises the map collision state: fixes up the block, resets the flags and vectors and the probe defaults,
- * then binds the static collision object.
+ * then binds the sound area object.
  */
 void mapCollisionInit(void) {
-    /* kept: func_002A6B18 reads its block from D_0055159C, so it is called with no argument. */
-    ((void (*)(void)) func_002A6B18)();
-    undulateSetAllFlags();
-    undulateResetVectors();
-    mapFlagTableReset();
-    undulateSetAllBits();
-    mapProbeInitDefault();
-    mapInitStaticCollisionObject();
+    /* kept: called through a no-argument type; the block that the callers pass to mapCollisionInit stays in the argument register and goes on unchanged. */
+    ((void (*)(void)) mapFixupBlockRelocate)();
+    keepOffSetAll();
+    slopeResetAll();
+    elevatorTableReset();
+    cameraAreaMaskSetAll();
+    mapFloorLightInit();
+    mapSoundAreaInit();
 }
 
 /*
  * Finds an entry of the current block with the given group type and keep id.
  * keepId -1 takes the first entry; for relocated type-3 groups it returns the entry's vertices.
  */
-MapRecordGroup *func_002A6FA8(int groupType, int keepId) {
-    MapFixupBlock *block = *(MapFixupBlock **) &D_0055159C;
+MapRecordGroup *mapRecordGroupFind(int groupType, int keepId) {
+    MapFixupBlock *block = *(MapFixupBlock **) &sCurrentFixupBlock;
     MapFixupGroup **groupSlot;
     MapFixupGroup *group;
     MapFixupEntry **entrySlot;
@@ -397,7 +403,7 @@ MapRecordGroup *func_002A6FA8(int groupType, int keepId) {
         return 0;
     }
     if (!(block->flags & MAP_BLOCK_FIXED_UP)) {
-        func_002A6B18(block);
+        mapFixupBlockRelocate(block);
     }
     if (block->flags != MAP_BLOCK_LOADED) {
         return 0;
@@ -437,25 +443,25 @@ MapRecordGroup *func_002A6FA8(int groupType, int keepId) {
  * Writes the default state of a collision object: no hit, unit weight 1.0, radius 0.5,
  * and the scratchpad record set (0x70000000).
  */
-void func_002A70E8(MapCollisionObject *collisionObject) {
+void mapCollisionObjectInit(MapCollisionObject *collisionObject) {
     unsigned char count = 4;
 
-    collisionObject->loopCount = -56;
-    collisionObject->probeEnabled = -1;
+    collisionObject->stepLimit = -56;
+    collisionObject->wallClass = -1;
     collisionObject->distance = -1000.0f;
     collisionObject->recordSet = &SEF_SCRATCHPAD(MapRecordSet, 0x0);
     collisionObject->radius = 0.5f;
-    collisionObject->flags = 0;
+    collisionObject->movingFloorKeepId = 0;
     collisionObject->record = 0;
     collisionObject->previousRecord = 0;
     collisionObject->bits = 0;
-    collisionObject->countWord = 0;
+    collisionObject->hitEdge = 0;
     collisionObject->missCount = 0;
     collisionObject->heightTolerance = 1.0f;
     collisionObject->block = 0;
     collisionObject->kind = 0;
     collisionObject->unitWeight = 1.0f;
-    collisionObject->count = count;
+    collisionObject->passCount = count;
 }
 
 /*
@@ -512,7 +518,7 @@ f32 mapEdgeClosestPoint(Vector4 *segmentStart, Vector4 *segmentEnd, Vector4 *poi
  * Ray rayStart->rayEnd against the segment segStart->segEnd in XZ. On a crossing returns 1 and writes hit:
  * x and z pulled back from the segment, y the fraction along the segment, w the fraction along the ray.
  */
-int func_002A72A0(Vector4 *segStart, Vector4 *segEnd, Vector4 *rayStart, Vector4 *rayEnd, Vector4 *hit) {
+int mapRaySegmentXZ(Vector4 *segStart, Vector4 *segEnd, Vector4 *rayStart, Vector4 *rayEnd, Vector4 *hit) {
     Vector4 segDelta;
     Vector4 rayDelta;
     f32 denominator;
@@ -618,7 +624,7 @@ typedef union MapRecordBlockCount {
  * Pushes the probe origin out of the open edges (neighbour -1) of a record block, five passes, and on a push
  * sets the collision height and runs UnduCheckSubCrossCheck.
  */
-void func_002A7520(MapRecordSetProbeState *set, MapRecordBlock *block, MapRecord *result) {
+void mapPushOriginOutOfOpenEdges(MapRecordSetProbeState *set, MapRecordBlock *block, MapRecord *result) {
     int passIndex;
     int recordIndex;
     int edgeIndex;
@@ -703,7 +709,7 @@ typedef struct MapRecordSetProbe {
  * Sweeps the open edges of a record block against the probe segment; each crossing moves the origin to the hit
  * and runs UnduCheckSubCrossCheck.
  */
-void func_002A7798(MapRecordSetProbeState *set, MapRecordBlock *block, MapRecord *result) {
+void mapSweepOpenEdges(MapRecordSetProbeState *set, MapRecordBlock *block, MapRecord *result) {
     int recordIndex;
     int edge;
     MapRecord *record;
@@ -728,7 +734,7 @@ void func_002A7798(MapRecordSetProbeState *set, MapRecordBlock *block, MapRecord
                 edgeA = vertices + record->vertexIndex[0];
                 edgeB = vertices + record->vertexIndex[2];
             }
-            if (func_002A72A0(&set->origin->vector, set->probeStart, edgeA, edgeB, &set->hit)) {
+            if (mapRaySegmentXZ(&set->origin->vector, set->probeStart, edgeA, edgeB, &set->hit)) {
                 set->origin->vector.x = set->hit.x;
                 set->origin->vector.z = set->hit.z;
                 set->collisionHeight = -1000.0f;
@@ -739,15 +745,15 @@ void func_002A7798(MapRecordSetProbeState *set, MapRecordBlock *block, MapRecord
 }
 
 double fptodp(float value);
-double func_00309E20(double lhs, double rhs);
+double dpAdd(double lhs, double rhs);
 float dptofp(double value);
 
 /*
  * Sweeps the probe's block list. Blocks whose flag (keep id - 1) is off are skipped. For the others, up to three attempts
- * move the sample fraction by 0.35 until the probe is inside the block box; then func_002A7798 runs, and func_002A7520 too
+ * move the sample fraction by 0.35 until the probe is inside the block box; then mapSweepOpenEdges runs, and mapPushOriginOutOfOpenEdges too
  * when the block's flag bit is active.
  */
-void func_002A78E0(MapRecordSetProbeState *set, MapRecord *result) {
+void mapSweepBlockList(MapRecordSetProbeState *set, MapRecord *result) {
     unsigned int blockCount;
     MapRecordBlock **blockTable;
     unsigned int blockIndex;
@@ -776,14 +782,14 @@ void func_002A78E0(MapRecordSetProbeState *set, MapRecord *result) {
             if (origin->vector.y < block->yMin - 0.01f || block->yMax + 0.01f < origin->vector.y ||
                 set->passZ < block->zMin - set->probeRadius || block->zMax + set->probeRadius < set->passZ ||
                 set->passX < block->xMin - set->probeRadius || block->xMax + set->probeRadius < set->passX) {
-                sampleFraction = dptofp(func_00309E20(fptodp(sampleFraction), 0.35));
+                sampleFraction = dptofp(dpAdd(fptodp(sampleFraction), 0.35));
                 continue;
             }
             if (!undulateFlagActive(blockIndex)) {
-                func_002A7798(set, block, result);
+                mapSweepOpenEdges(set, block, result);
             } else {
-                func_002A7798(set, block, result);
-                func_002A7520(set, block, result);
+                mapSweepOpenEdges(set, block, result);
+                mapPushOriginOutOfOpenEdges(set, block, result);
             }
             break;
         }
@@ -791,39 +797,39 @@ void func_002A78E0(MapRecordSetProbeState *set, MapRecord *result) {
 }
 
 /* .rodata named by the table in the other units (the strings are not read here); they follow
- * func_002A78E0, whose 0.35 double is the first item of this unit's .rodata. */
-const char D_00542D78[8] = "seid";
+ * mapSweepBlockList, whose 0.35 double is the first item of this unit's .rodata. */
+const char gNameSeidText[8] = "seid";
 
-const char D_00542D80[8] = "camxid";
+const char gNameCamxidText[8] = "camxid";
 
-const char D_00542D88[8] = "keepoff";
+const char gNameKeepoffText[8] = "keepoff";
 
-const char D_00542D90[16] = "slopeoff";
+const char gNameSlopeoffText[16] = "slopeoff";
 
-const char D_00542DA0[16] = "slopeSpeed";
+const char gNameSlopeSpeedText[16] = "slopeSpeed";
 
-const char D_00542DB0[16] = "slopeSet";
+const char gNameSlopeSetText[16] = "slopeSet";
 
-const char D_00542DC0[16] = "elvSetBox";
+const char gNameElvSetBoxText[16] = "elvSetBox";
 
-const char D_00542DD0[8] = "elvMove";
+const char gNameElvMoveText[8] = "elvMove";
 
-const char D_00542DD8[16] = "elvNoOut";
+const char gNameElvNoOutText[16] = "elvNoOut";
 
-const char D_00542DE8[16] = "elvActive";
+const char gNameElvActiveText[16] = "elvActive";
 
-/* Sets the object kind from the kind table of the first triangle, in an active group, that contains the probe origin. */
-void func_002A7AF8(MapRecordSet *set) {
-    unsigned int groupCount = mapStaticGroupCount;
-    MapRecordGroup **groupTable = (MapRecordGroup **) mapStaticGroupTable;
+/* Camera areas (group 0x04xx): sets the object kind (the camera code) from the kind table of the first triangle, in a camera area mesh whose bit is switched on, that contains the probe origin. */
+void mapSetKindFromCameraAreas(MapRecordSet *set) {
+    unsigned int groupCount = mapCameraAreaCount;
+    MapRecordGroup **groupTable = (MapRecordGroup **) mapCameraAreaTable;
     unsigned int groupIndex;
 
     for (groupIndex = 0; groupIndex < groupCount; groupIndex++) {
         MapRecordGroup *group;
         MapRecord *record;
         Vector4 *vertices;
-        Vector4 *minimum;
-        Vector4 *maximum;
+        Vector4 *upperCorner;
+        Vector4 *lowerCorner;
         Vector4 *corner[3];
         int recordIndex;
         int found;
@@ -833,11 +839,11 @@ void func_002A7AF8(MapRecordSet *set) {
         }
         group = groupTable[groupIndex];
         vertices = group->vertices;
-        minimum = group->planes;
-        maximum = minimum + 1;
-        if (set->origin->y < maximum->y - 0.01f || minimum->y + 0.01f < set->origin->y ||
-            set->origin->z < maximum->z || minimum->z < set->origin->z || set->origin->x < maximum->x ||
-            minimum->x < set->origin->x) {
+        upperCorner = group->planes;
+        lowerCorner = upperCorner + 1;
+        if (set->origin->y < lowerCorner->y - 0.01f || upperCorner->y + 0.01f < set->origin->y ||
+            set->origin->z < lowerCorner->z || upperCorner->z < set->origin->z || set->origin->x < lowerCorner->x ||
+            upperCorner->x < set->origin->x) {
             continue;
         }
         found = 0;
@@ -894,10 +900,10 @@ f32 mapRecordPlaneDistance(const MapRecordSet *triangleSet, const MapRecord *can
     return MAP_HEIGHT_NONE;
 }
 
-f32 func_002A7DC0(const Vector4 *start, const Vector4 *end, const Vector4 *point);
+f32 mapSegmentDistanceXZ(const Vector4 *start, const Vector4 *end, const Vector4 *point);
 
 /* XZ distance from point to the segment start-end, the projection clamped to the segment. */
-f32 func_002A7DC0(const Vector4 *start, const Vector4 *end, const Vector4 *point) {
+f32 mapSegmentDistanceXZ(const Vector4 *start, const Vector4 *end, const Vector4 *point) {
     f32 segmentX = end->x - start->x;
     f32 segmentZ = end->z - start->z;
     f32 offsetX = point->x - start->x;
@@ -915,22 +921,22 @@ f32 func_002A7DC0(const Vector4 *start, const Vector4 *end, const Vector4 *point
     return __builtin_sqrtf(offsetX * offsetX + offsetZ * offsetZ);
 }
 
-f32 func_002A7E98(MapRecordSet *triangleSet, MapRecord *candidateTriangle);
+f32 UnduCheckSub(MapRecordSet *triangleSet, MapRecord *candidateTriangle);
 
 /* Plane distance of the origin to a record when the origin is within 0.02 of one of its edges, else MAP_HEIGHT_NONE. */
-f32 func_002A7E98(MapRecordSet *triangleSet, MapRecord *candidateTriangle) {
+f32 UnduCheckSub(MapRecordSet *triangleSet, MapRecord *candidateTriangle) {
     Vector4 *origin = triangleSet->origin;
     Vector4 *first = triangleSet->vertices + candidateTriangle->vertexIndex[0];
     Vector4 *second = triangleSet->vertices + candidateTriangle->vertexIndex[1];
     Vector4 *third = triangleSet->vertices + candidateTriangle->vertexIndex[2];
 
-    if (func_002A7DC0(first, second, origin) <= 0.02f) {
+    if (mapSegmentDistanceXZ(first, second, origin) <= 0.02f) {
         return mapPlaneDistance(origin, first, triangleSet->planes + candidateTriangle->planeIndex);
     }
-    if (func_002A7DC0(second, third, origin) <= 0.02f) {
+    if (mapSegmentDistanceXZ(second, third, origin) <= 0.02f) {
         return mapPlaneDistance(origin, first, triangleSet->planes + candidateTriangle->planeIndex);
     }
-    if (func_002A7DC0(first, third, origin) <= 0.02f) {
+    if (mapSegmentDistanceXZ(first, third, origin) <= 0.02f) {
         return mapPlaneDistance(origin, first, triangleSet->planes + candidateTriangle->planeIndex);
     }
     return MAP_HEIGHT_NONE;
@@ -941,6 +947,8 @@ f32 func_002A7E98(MapRecordSet *triangleSet, MapRecord *candidateTriangle) {
 #define MAP_HIT_NEARER 1
 #define MAP_HIT_FIRST 2
 
+/* Keeps candidateTriangle as the collision record when its height is nearer the origin height than the best hit so far.
+ * Returns MAP_HIT_NONE, MAP_HIT_NEARER or MAP_HIT_FIRST. */
 int mapCheckSubHeightCheck(MapRecordSet *triangleSet, MapRecord *candidateTriangle, float height)
 {
     int hitStatus;
@@ -992,7 +1000,7 @@ void mapCheckAll(MapRecordSet *owner)
     MapRecordSet *triangleSet = owner;
 
     candidateTriangle = triangleSet->records;
-    if (mapCheckFilterEnabled != 0 && mapCheckGridCells(triangleSet, 0) != 0) {
+    if (mapGridIndex != 0 && mapCheckGridCells(triangleSet, 0) != 0) {
         return;
     }
     for (triangleIndex = 0; triangleIndex < triangleSet->triangleCount; triangleIndex++) {
@@ -1010,6 +1018,7 @@ void mapCheckAll(MapRecordSet *owner)
     }
 }
 
+/* Like mapCheckAll, but takes each record's distance from UnduCheckSub (edge proximity); runs unless mapCheckGridCells handled the set. */
 void mapCheckAllByProbeDistance(MapRecordSet *triangleSet) {
     MapRecord *candidateTriangle;
     MapRecordKind *recordKinds;
@@ -1020,11 +1029,11 @@ void mapCheckAllByProbeDistance(MapRecordSet *triangleSet) {
 
     owner = triangleSet;
     candidateTriangle = owner->records;
-    if (mapCheckFilterEnabled == 0 || mapCheckGridCells(triangleSet, 1) == 0) {
+    if (mapGridIndex == 0 || mapCheckGridCells(triangleSet, 1) == 0) {
         triangleIndex = 0;
         if (owner->triangleCount > 0) {
             do {
-                distance = func_002A7E98(owner, candidateTriangle);
+                distance = UnduCheckSub(owner, candidateTriangle);
                 if (distance != MAP_HEIGHT_NONE) {
                     recordKinds = owner->kindTable;
                     triangleKind = candidateTriangle->kind;
@@ -1047,15 +1056,15 @@ typedef union MapFloat {
     int asInt;
 } MapFloat;
 
-int mapFlagTestBit0(int mapFlagIndex);
-int mapFlagTestBit1(int mapFlagIndex);
-void mapFlagEntryWords(int mapFlagIndex, MapFloat *out);
+int elevatorTestActive(int elevatorIndex);
+int elevatorTestExitOpen(int elevatorIndex);
+void elevatorModelPositionWords(int elevatorIndex, MapFloat *out);
 
 /*
  * Returns 1 when the record blocks the probe, 0 otherwise: a kind-3 record whose attribute matches the object, or the
  * 0x200 map-flag cases with a height step of 0.5 or more.
  */
-int func_002A82A8(MapRecordSet *set, MapRecord *record) {
+int mapRecordBlocksProbe(MapRecordSet *set, MapRecord *record) {
     MapCollisionObject *object;
     int hitKind;
     int objectKind;
@@ -1071,14 +1080,14 @@ int func_002A82A8(MapRecordSet *set, MapRecord *record) {
     if ((object->bits & 0x800) == 0 && (hitKind & 0xffffff0f) == 3) {
         int attribute = (unsigned short) set->hitKind & 0xf0;
 
-        if (attribute == 0 || attribute == (object->probeEnabled << 4)) {
+        if (attribute == 0 || attribute == (object->wallClass << 4)) {
             return 1;
         }
     }
     objectKind = object->kind;
     if ((objectKind & 0xffffff00) == 0x200) {
         if ((set->hitKind & 0xffffff00) != 0x200) {
-            if (mapFlagTestBit1(objectKind & 0xf) == 0) {
+            if (elevatorTestExitOpen(objectKind & 0xf) == 0) {
                 return 1;
             }
             offset = (set->edgeStart->y + set->edgeEnd->y) * 0.5f - set->origin->y;
@@ -1090,12 +1099,12 @@ int func_002A82A8(MapRecordSet *set, MapRecord *record) {
             }
         }
     } else if ((set->hitKind & 0xffffff00) == 0x200) {
-        int mapFlagIndex = set->hitKind & 0xf;
+        int elevatorIndex = set->hitKind & 0xf;
 
-        if (mapFlagTestBit0(mapFlagIndex) == 0) {
+        if (elevatorTestActive(elevatorIndex) == 0) {
             return 1;
         }
-        mapFlagEntryWords(mapFlagIndex, (MapFloat *) set->probePoint);
+        elevatorModelPositionWords(elevatorIndex, (MapFloat *) set->probePoint);
         offset = set->probePoint[1] - set->origin->y;
         if (offset < 0.0) {
             offset = 0.0 - offset;
@@ -1108,13 +1117,13 @@ int func_002A82A8(MapRecordSet *set, MapRecord *record) {
 }
 
 float MMathCalcLength(const Vector4 *vector);
-void undulatePointTransform(Vector4 *dst, Vector4 *src, unsigned int index);
+void slopeApplyPush(Vector4 *dst, Vector4 *src, unsigned int index);
 
 /*
  * Edge test of a flagged record against the probe segment: returns 1 when the segment is parallel or its crossing falls
  * outside the edge, 0 when it crosses inside (or the flag gate fails).
  */
-int func_002A8440(MapRecordSet *set, MapRecord *record) {
+int mapRecordEdgeMissesSegment(MapRecordSet *set, MapRecord *record) {
     DoublewordAlignedVector4 side;
     unsigned int flags;
     unsigned int sideIndex;
@@ -1130,7 +1139,7 @@ int func_002A8440(MapRecordSet *set, MapRecord *record) {
         side = (DoublewordAlignedVector4){set->pointX, 0.0f,
                                           set->pointZ, 1.0f};
         side.w = MMathCalcLength((Vector4 *) &side);
-        undulatePointTransform(&side, &side, sideIndex);
+        slopeApplyPush(&side, &side, sideIndex);
         {
             DoublewordAlignedVector4 recordEdge;
 
@@ -1164,7 +1173,7 @@ int func_002A8440(MapRecordSet *set, MapRecord *record) {
  * Finds the edge of the record that the probe move crosses: returns 4 when the probe stays inside, i + 1 for an open edge i,
  * i + 257 when the neighbour blocks, otherwise the neighbour record to continue from (0 when none).
  */
-int func_002A85D8(MapRecordSet *set, MapRecord *record, Vector4 *p3, Vector4 *p4) {
+int mapStepRecord(MapRecordSet *set, MapRecord *record, Vector4 *probeStart, Vector4 *probeEnd) {
     s32 i;
     s32 j;
     s32 neighbourIndex;
@@ -1192,7 +1201,7 @@ int func_002A85D8(MapRecordSet *set, MapRecord *record, Vector4 *p3, Vector4 *p4
                          "vmr32.xyzw $vf23, $vf1\n\t"
                          :
                          : "r"(set->triangleVertex[0]), "r"(set->triangleVertex[1]),
-                           "r"(set->triangleVertex[2]), "r"(p4)
+                           "r"(set->triangleVertex[2]), "r"(probeEnd)
                          : "memory");
     mapStoreEdgePlanes(set->planeA);
     if (set->planeA[0] <= 0.0f && set->planeA[1] <= 0.0f && set->planeA[2] <= 0.0f) {
@@ -1202,7 +1211,7 @@ int func_002A85D8(MapRecordSet *set, MapRecord *record, Vector4 *p3, Vector4 *p4
                          "vmr32.xyzw $vf1, $vf19\n\t"
                          "vmr32.xyzw $vf23, $vf1\n\t"
                          :
-                         : "r"(p3)
+                         : "r"(probeStart)
                          : "memory");
     mapStoreEdgePlanes(set->planeB);
     __asm__ __volatile__("lqc2 $vf25, 0(%0)\n\t"
@@ -1212,7 +1221,7 @@ int func_002A85D8(MapRecordSet *set, MapRecord *record, Vector4 *p3, Vector4 *p4
                          "vmr32.xyzw $vf28, $vf1\n\t"
                          "vmr32.xyzw $vf29, $vf2\n\t"
                          :
-                         : "r"(p3), "r"(p4)
+                         : "r"(probeStart), "r"(probeEnd)
                          : "memory");
     for (i = 0; i < 3; i++) {
         if (!(set->planeB[i] <= 0.0f && 0.0f <= set->planeA[i] &&
@@ -1257,10 +1266,10 @@ int func_002A85D8(MapRecordSet *set, MapRecord *record, Vector4 *p3, Vector4 *p4
                 return i + 1;
             }
             neighbourRecord = set->records + neighbourIndex;
-            if (func_002A82A8(set, neighbourRecord) != 0) {
+            if (mapRecordBlocksProbe(set, neighbourRecord) != 0) {
                 return i + 257;
             }
-            if (func_002A8440(set, neighbourRecord) != 0) {
+            if (mapRecordEdgeMissesSegment(set, neighbourRecord) != 0) {
                 return i + 257;
             }
             return (int) neighbourRecord;
@@ -1270,7 +1279,7 @@ int func_002A85D8(MapRecordSet *set, MapRecord *record, Vector4 *p3, Vector4 *p4
 }
 
 /*
- * Slides the probe along the walls of the record set: up to blockCount passes of func_002A85D8, recording the collision
+ * Slides the probe along the walls of the record set: up to blockCount passes of mapStepRecord, recording the collision
  * record and height and moving the origin to the wall contact.
  */
 /* kept: the record-set callers pass their MapRecordSet view of the same object, cast to this probe-state view (and MapRecordSet to the record helpers). */
@@ -1313,17 +1322,17 @@ void UnduCheckSubCrossCheck(MapRecordSetProbeState *set, MapCollisionObject *obj
     set->motion.z = origin->vector.z - probeStart->z;
     bestAlign = 0.0f;
     currentRecord = record;
-    set->blockCount = object->count;
+    set->blockCount = object->passCount;
     if (set->blockCount != 0) {
         do {
             set->triangleVertex[2] = 0;
             set->triangleVertex[1] = 0;
             set->triangleVertex[0] = 0;
             exitCode = 0;
-            set->loopCount = object->loopCount;
+            set->loopCount = object->stepLimit;
             if (set->loopCount != 0) {
                 do {
-                    stepResult = func_002A85D8((MapRecordSet *) set, currentRecord, set->probeStart, &set->origin->vector);
+                    stepResult = mapStepRecord((MapRecordSet *) set, currentRecord, set->probeStart, &set->origin->vector);
                     if (stepResult < 512) {
                         if (stepResult == 4) {
                             planeDistance = mapPlaneDistance(&set->origin->vector, set->triangleVertex[0],
@@ -1380,7 +1389,7 @@ void UnduCheckSubCrossCheck(MapRecordSetProbeState *set, MapCollisionObject *obj
                 hitT = __builtin_sqrtf(motionX * motionX + motionZ * motionZ);
                 edgeLength = __builtin_sqrtf(edgeX * edgeX + edgeZ * edgeZ);
                 alignment = (edgeX * motionX + edgeZ * motionZ) / (edgeLength * hitT);
-                if (set->blockCount == object->count) {
+                if (set->blockCount == object->passCount) {
                     bestAlign = alignment;
                 } else if (set->blockCount != 1) {
                     if (bestAlign < 0.0f) {
@@ -1501,6 +1510,7 @@ typedef union MapCountWord {
     f32 value;
 } MapCountWord;
 
+/* Copies one Vector4 as a whole struct. */
 static inline void mapCopyVector(Vector4 *destination, const Vector4 *source) {
     *destination = *source;
 }
@@ -1509,7 +1519,7 @@ static inline void mapCopyVector(Vector4 *destination, const Vector4 *source) {
  * Pushes the probe origin out of the triangles that touch the collision record: a flood over neighbouring records
  * collects the edges close to the probe, up to ten push steps move the origin, then UnduCheckSubCrossCheck runs again.
  */
-void func_002A8FE0(MapRecordSet *set, MapCollisionObject *object, MapRecord *record) {
+void mapPushOriginOutOfRecordEdges(MapRecordSet *set, MapCollisionObject *object, MapRecord *record) {
     MapRecordSetWorkState *view = (MapRecordSetWorkState *) set;
     Vector4 closestOffset;
     DoublewordVector4 savedStart;
@@ -1591,7 +1601,7 @@ void func_002A8FE0(MapRecordSet *set, MapCollisionObject *object, MapRecord *rec
                             contactVertices[contactVertexCount++] = secondVertex;
                             continue;
                         }
-                        if (func_002A82A8(set, &set->records[frontierRecord->neighbour[edge]]) != 0) {
+                        if (mapRecordBlocksProbe(set, &set->records[frontierRecord->neighbour[edge]]) != 0) {
                             contactVertices[contactVertexCount++] = firstVertex;
                             contactVertices[contactVertexCount++] = secondVertex;
                             continue;
@@ -1718,7 +1728,7 @@ void func_002A8FE0(MapRecordSet *set, MapCollisionObject *object, MapRecord *rec
     }
 }
 
-double func_0030A190(double lhs, double rhs);
+double __divdf3(double lhs, double rhs);
 
 typedef union MapWordFloat {
     s32 word;
@@ -1729,7 +1739,7 @@ typedef union MapWordFloat {
  * Writes the hit state of the object (record, kind, distance, unit weight, flags) from the record set and returns
  * the collision height.
  */
-f32 func_002A9920(MapRecordSet *set, MapCollisionObject *object, Vector4 *position) {
+f32 UnduCheckResultCheck(MapRecordSet *set, MapCollisionObject *object, Vector4 *position) {
     Vector4 delta;
     Vector4 *plane;
     unsigned int kind;
@@ -1742,7 +1752,7 @@ f32 func_002A9920(MapRecordSet *set, MapCollisionObject *object, Vector4 *positi
 
     bits = object->bits & 0xefff;
     object->bits = bits;
-    object->countWord = set->countWord;
+    object->hitEdge = set->countWord;
     object->distance = set->collisionHeight;
     if (set->collisionRecord != 0) {
         object->previousRecord = object->record;
@@ -1778,7 +1788,7 @@ f32 func_002A9920(MapRecordSet *set, MapCollisionObject *object, Vector4 *positi
                         if (heightOffset < 0.0) {
                             heightOffset = 0.0 - heightOffset;
                         }
-                        scale = dptofp(func_0030A190(heightOffset, (double) product));
+                        scale = dptofp(__divdf3(heightOffset, (double) product));
                         object->unitWeight = scale;
                         if (1.0f < scale) {
                             object->unitWeight = 1.0f;
@@ -1803,11 +1813,11 @@ f32 func_002A9920(MapRecordSet *set, MapCollisionObject *object, Vector4 *positi
         }
         if ((object->kind & ~0xff) == 0x200) {
             /* kept: elv is the Vector4 view of the two MapFloat words the entry writes */
-            mapFlagEntryWords(object->kind & 0xf, (MapFloat *) &set->elv);
+            elevatorModelPositionWords(object->kind & 0xf, (MapFloat *) &set->elv);
             set->collisionHeight = set->elv.y;
             object->unitWeight = 1.0f;
         }
-        object->flags = set->mask;
+        object->movingFloorKeepId = set->mask;
         if (set->motion != 0) {
             ((DoublewordVector4 *) position)->vector.x = set->origin->x;
             ((DoublewordVector4 *) position)->vector.z = set->origin->z;
@@ -1863,11 +1873,11 @@ MapRecordSet *mapSetupCollisionObject(Vector4 *position, const int *delta,
     MapFixupBlock *block;
     DoublewordVector4 *positionVector = (DoublewordVector4 *) position;
 
-    block = *(MapFixupBlock **) &D_0055159C;
+    block = *(MapFixupBlock **) &sCurrentFixupBlock;
     setup = (MapRecordSetSetup *) collisionObject->recordSet;
     if (!(block->flags & MAP_BLOCK_FIXED_UP)) {
-        func_002A6B18(block);
-        block = *(MapFixupBlock **) &D_0055159C;
+        mapFixupBlockRelocate(block);
+        block = *(MapFixupBlock **) &sCurrentFixupBlock;
         if (block == 0) {
             return 0;
         }
@@ -1879,7 +1889,7 @@ MapRecordSet *mapSetupCollisionObject(Vector4 *position, const int *delta,
     if (group == 0) {
         if (block != 0) {
             if ((block->flags & 0x7F) == MAP_BLOCK_VALID) {
-                group = func_002A6FA8(256, -1);
+                group = mapRecordGroupFind(256, -1);
                 if (group == 0) {
                     return 0;
                 }
@@ -1899,7 +1909,7 @@ MapRecordSet *mapSetupCollisionObject(Vector4 *position, const int *delta,
     setup->kindTable = group->kindTable;
     setup->object = collisionObject;
     setup->collisionRecord = 0;
-    collisionObject->countWord = 0;
+    collisionObject->hitEdge = 0;
     setup->start.x = positionVector->vector.x;
     setup->start.y = positionVector->vector.y;
     setup->start.z = positionVector->vector.z;
@@ -1908,7 +1918,7 @@ MapRecordSet *mapSetupCollisionObject(Vector4 *position, const int *delta,
     setup->hitWord = 0;
     setup->radius = collisionObject->radius;
     setup->startY = positionVector->vector.y;
-    setup->flags = collisionObject->flags;
+    setup->flags = collisionObject->movingFloorKeepId;
     setup->probeStart = &setup->start;
     setup->originPointer = &setup->origin;
     if (delta != 0 && (delta[0] == 0x7FFFFFFF || delta[1] == 0x7FFFFFFF || delta[2] == 0x7FFFFFFF)) {
@@ -1958,23 +1968,23 @@ void mapSnapToNearestTriangle(Vector4 *position, MapCollisionObject *collisionOb
     snapped->vector.z = set->origin->vector.z + set->probeStart->vector.z;
 }
 
-typedef struct MapKeepOffMotion {
+typedef struct MapMovingFloorMotion {
     unsigned short recordCount; /* +0x00 */
     unsigned short keepId;      /* +0x02 */
     unsigned char unmodeled_04[0x2C];
     Vector4 basePosition; /* +0x30 */
     unsigned char unmodeled_40[0x10];
     Vector4 movedPosition; /* +0x50 */
-} MapKeepOffMotion;
+} MapMovingFloorMotion;
 
-/* Sets the moved position of the keep-off group with keep id keepId to its base position minus delta. */
-void mapSetKeepOffMoved(s32 keepId, Vector4 *delta) {
-    unsigned int groupCount = mapKeepOffGroupCount;
-    MapKeepOffMotion **groupTable = (MapKeepOffMotion **) mapKeepOffGroupTable;
+/* Sets the moved position of the moving floor mesh (group 0x05xx) with keep id keepId to its base position minus delta. */
+void mapMovingFloorSetOrigin(s32 keepId, Vector4 *delta) {
+    unsigned int groupCount = mapMovingFloorCount;
+    MapMovingFloorMotion **groupTable = (MapMovingFloorMotion **) mapMovingFloorTable;
     unsigned int groupIndex;
 
     for (groupIndex = 0; groupIndex < groupCount; groupIndex++) {
-        MapKeepOffMotion *group = groupTable[groupIndex];
+        MapMovingFloorMotion *group = groupTable[groupIndex];
 
         if (group->keepId == keepId) {
             Vu0SefSubVectorXYZ(&group->movedPosition, &group->basePosition, delta);
@@ -1983,8 +1993,8 @@ void mapSetKeepOffMoved(s32 keepId, Vector4 *delta) {
     }
 }
 
-/* Keep-off group entry: a record block with its moved position (the same first fields as MapRecordBlock). */
-typedef struct MapKeepOffGroup {
+/* Moving floor mesh entry (group 0x05xx): a record block with its moved position (the same first fields as MapRecordBlock). */
+typedef struct MapMovingFloorGroup {
     unsigned short recordCount; /* +0x00 */
     unsigned short keepId;      /* +0x02 */
     Vector4 *vertices;          /* +0x04 */
@@ -1996,48 +2006,48 @@ typedef struct MapKeepOffGroup {
     unsigned char unmodeled_40[0x10];
     Vector4 movedPosition; /* +0x50 */
     MapRecord records[1];  /* +0x60 */
-} MapKeepOffGroup;
+} MapMovingFloorGroup;
 
-s32 mapFlagTestBit2(s32 mapFlagIndex);
-void mapFlagRowWords(s32 mapFlagIndex, Vector4 *shift);
+s32 elevatorTestMoving(s32 elevatorIndex);
+void elevatorStepWords(s32 elevatorIndex, Vector4 *shift);
 
 /*
- * Keep-off probe: tests the keep-off groups against the probe position shifted by each group's moved position.
+ * Moving floor probe: tests the moving floor meshes (group 0x05xx) against the probe position shifted by the moved position of each mesh.
  * On a hit it runs the triangle probe and returns 1.
  */
-int mapKeepOffProbe(MapRecordSet *set) {
+int mapMovingFloorProbe(MapRecordSet *set) {
     MapRecordSetWorkState *view = (MapRecordSetWorkState *) set;
-    MapKeepOffGroup **groupTable = (MapKeepOffGroup **) mapKeepOffGroupTable;
-    unsigned int groupCount = mapKeepOffGroupCount;
+    MapMovingFloorGroup **groupTable = (MapMovingFloorGroup **) mapMovingFloorTable;
+    unsigned int groupCount = mapMovingFloorCount;
     unsigned int groupIndex;
     Vector4 shift;
     Vector4 *triangle[3];
-    MapKeepOffGroup *group;
+    MapMovingFloorGroup *group;
     MapRecord *record;
     MapRecord *firstRecord;
     Vector4 *vertices;
     int found;
     int triangleIndex;
-    int mapFlagIndex;
+    int elevatorIndex;
     int kind;
     f32 distance;
 
     kind = view->object->kind;
-    if ((kind & ~0xFF) == 0x200 && mapFlagTestBit2(mapFlagIndex = kind & 0xF) != 0) {
-        mapFlagRowWords(mapFlagIndex, &view->probeShift);
+    if ((kind & ~0xFF) == 0x200 && elevatorTestMoving(elevatorIndex = kind & 0xF) != 0) {
+        elevatorStepWords(elevatorIndex, &view->probeShift);
         view->probeStart->vector.x += view->probeShift.x;
         view->probeStart->vector.z += view->probeShift.z;
     }
     for (groupIndex = 0; groupIndex < groupCount; groupIndex++) {
         group = groupTable[groupIndex];
-        if (mapFlagTestBit0(group->keepId - 1) != 0) {
+        if (elevatorTestActive(group->keepId - 1) != 0) {
             continue;
         }
-        if (mapFlagTestBit1(group->keepId - 1) != 0) {
+        if (elevatorTestExitOpen(group->keepId - 1) != 0) {
             continue;
         }
         vertices = group->vertices;
-        mapFlagEntryWords(group->keepId - 1, (MapFloat *) &shift);
+        elevatorModelPositionWords(group->keepId - 1, (MapFloat *) &shift);
         Vu0SefAddVectorXYZ(&shift, &shift, &group->movedPosition);
         view->probeStart = (DoublewordVector4 *) &view->workStart;
         view->origin = (DoublewordVector4 *) &view->workOrigin;
@@ -2113,7 +2123,7 @@ int mapKeepOffProbe(MapRecordSet *set) {
             mapCheckSubHeightCheck(set, record, distance);
         }
         if ((view->object->bits & 0x100) != 0 && set->collisionRecord != 0) {
-            func_002A8FE0(set, view->object, set->collisionRecord);
+            mapPushOriginOutOfRecordEdges(set, view->object, set->collisionRecord);
         }
         view->origin->vector.x += shift.x;
         view->origin->vector.y += shift.y;
@@ -2132,6 +2142,7 @@ int mapKeepOffProbe(MapRecordSet *set) {
     return 0;
 }
 
+/* Sets up the collision object at position and, when a record set is found, snaps position to the nearest triangle. */
 void mapBindAndSnapObject(Vector4 *position, MapCollisionObject *collisionObject) {
     if (mapSetupCollisionObject(position, 0, collisionObject) != 0) {
         mapSnapToNearestTriangle(position, collisionObject);
@@ -2176,7 +2187,7 @@ f32 UnduCheck(Vector4 *position, const Vector4 *delta, MapCollisionObject *objec
         return MAP_HEIGHT_NONE;
     } while (0);
 start:
-    if (D_0055159C == 0 || (object->bits & 0x8000) != 0) {
+    if (sCurrentFixupBlock == 0 || (object->bits & 0x8000) != 0) {
         if (delta != 0) {
             position->x += delta->x;
             position->y += delta->y;
@@ -2201,22 +2212,22 @@ start:
             object->missCount = 0;
         }
     }
-    if ((object->bits & 0x2000) != 0 && mapKeepOffProbe(set) != 0) {
-        return func_002A9920(set, object, position);
+    if ((object->bits & 0x2000) != 0 && mapMovingFloorProbe(set) != 0) {
+        return UnduCheckResultCheck(set, object, position);
     }
-    if (object->record == 0 || (*(unsigned int *) &object->flags & 0x50000000) != 0 ||
+    if (object->record == 0 || (*(unsigned int *) &object->movingFloorKeepId & 0x50000000) != 0 ||
         (object->kind & ~0xff) == 0x200) {
         unitWeight = MAP_HEIGHT_NONE;
         view->origin->vector.x = view->probeStart->x;
         view->origin->vector.y = view->probeStart->y;
         view->origin->vector.z = view->probeStart->z;
         mapCheckAll(set);
-        distance = func_002A9920(set, object, position);
+        distance = UnduCheckResultCheck(set, object, position);
         if (distance == unitWeight) {
             if ((view->object->bits & 0x20) != 0) {
                 mapCheckAllByProbeDistance(set);
             }
-            distance = func_002A9920(set, object, position);
+            distance = UnduCheckResultCheck(set, object, position);
             if (distance == unitWeight) {
                 return distance;
             }
@@ -2252,32 +2263,34 @@ start:
         UnduCheckSubCrossCheck((MapRecordSetProbeState *) set, object, record);
     }
     if ((view->object->bits & 0x800) == 0) {
-        func_002A78E0((MapRecordSetProbeState *) set, record);
+        mapSweepBlockList((MapRecordSetProbeState *) set, record);
     }
     if ((view->object->bits & 0x100) != 0 && set->collisionRecord != 0) {
-        func_002A8FE0(set, view->object, set->collisionRecord);
+        mapPushOriginOutOfRecordEdges(set, view->object, set->collisionRecord);
     }
     if ((view->object->bits & 0x400) != 0) {
-        distance = func_002A9920(set, object, position);
-        func_002A7AF8(set);
+        distance = UnduCheckResultCheck(set, object, position);
+        mapSetKindFromCameraAreas(set);
         return distance;
     }
-    return func_002A9920(set, object, position);
+    return UnduCheckResultCheck(set, object, position);
 }
 
 /* Resets the scratchpad probe at 0x70000000, points its record set at 0x70000030 and runs the move check on it. */
 f32 mapProbeScratchMove(Vector4 *position) {
     MapCollisionObject *probe = &SEF_SCRATCHPAD(MapCollisionObject, 0x0);
 
-    func_002A70E8(probe);
+    mapCollisionObjectInit(probe);
     probe->recordSet = &SEF_SCRATCHPAD(MapRecordSet, 0x30);
     return UnduCheck(position, 0, probe);
 }
 
+/* Does nothing. */
 void mapHookNoop(void) {
 
 }
 
+/* Returns 0. */
 s32 mapHookReturnZero(void) {
     return 0;
 }
@@ -2303,8 +2316,8 @@ typedef struct MapBlockIndex {
     unsigned int dataBase;       /* +0x14 */
 } MapBlockIndex;
 
-/* Address of the current map block (mapCheckFilterEnabled holds the block pointer as an integer). */
-#define MAP_BLOCK_BASE ((unsigned int) mapCheckFilterEnabled)
+/* Address of the grid index (mapGridIndex holds it as an integer, 0 when the map has none). */
+#define MAP_BLOCK_BASE ((unsigned int) mapGridIndex)
 
 /*
  * Walks the grid of the record set's block (through its sub-grids) and tests the records of the cell the probe is in.
@@ -2328,7 +2341,7 @@ int mapCheckGridCells(MapRecordSet *set, int flag) {
     int listIndex;
     int kind;
 
-    block = (MapBlockIndex *) mapCheckFilterEnabled;
+    block = (MapBlockIndex *) mapGridIndex;
     for (setIndex = 0; setIndex < block->recordSetCount; setIndex++) {
         if (set->records == block->recordTables[setIndex]) {
             grid = block->gridTables[setIndex];
@@ -2371,7 +2384,7 @@ int mapCheckGridCells(MapRecordSet *set, int flag) {
                     if (flag != 0) {
                         for (listIndex = 0; listIndex < cellKind; listIndex++, list++) {
                             record = set->records + *list;
-                            distance = func_002A7E98(set, record);
+                            distance = UnduCheckSub(set, record);
                             if (distance != MAP_HEIGHT_NONE) {
                                 kind = record->kind;
                                 if (set->kindTable != 0) {
@@ -2405,7 +2418,7 @@ int mapCheckGridCells(MapRecordSet *set, int flag) {
     return 0;
 }
 
-MapCollisionObject mapStaticCollisionObject;
+MapCollisionObject gMapSoundAreaObject;
 u64 sbBaseBlockStorage[1296];
 
 /* .sdata: the words read by the asm functions, then the flag and the module name. */
@@ -2413,18 +2426,18 @@ s32 mapSweepBlockCount = 0;
 
 s32 mapSweepBlockEntries = 0;
 
-s32 mapStaticGroupCount = 0;
+s32 mapCameraAreaCount = 0;
 
-s32 mapStaticGroupTable = 0;
+s32 mapCameraAreaTable = 0;
 
-s32 mapKeepOffGroupCount = 0;
+s32 mapMovingFloorCount = 0;
 
-s32 mapKeepOffGroupTable = 0;
+s32 mapMovingFloorTable = 0;
 
-int mapCheckFilterEnabled = 0;
+int mapGridIndex = 0;
 
-char idModuleName[4] = "id";
+char gIdModuleName[4] = "id";
 
 /* .sbss, autobss: the uninitialized data of this file, in address order. */
 
-s32 undulateFlagMask;
+s32 gCameraAreaMask;

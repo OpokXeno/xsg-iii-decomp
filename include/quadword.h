@@ -61,7 +61,7 @@
         : "memory")
 
 /*
- * Through the $8..$11 (t0-t3) scratch: all loads first, then all stores.
+ * Through the $8..$11 (t0-t3) scratch: the single vector copies use $8; the matrix copies load all four rows first, then store all four.
  *
  *   QuadwordCopyT0(d, v)                  *d = *v
  *   QuadwordCopyMatrixT0(d, v)            d[0..3] = v[0..3]

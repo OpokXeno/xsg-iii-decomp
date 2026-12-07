@@ -24,7 +24,7 @@ typedef struct XenoSubPack {
 
 extern XenoMatrix *gXenoActorMatrixTable[];
 void pxyUnscrambleHeader(void *header);
-XenoMatrix *func_0028D350(s32 count);
+XenoMatrix *XenoActorAllocMatrixBlock(s32 count);
 
 typedef unsigned int u32;
 
@@ -52,7 +52,7 @@ void xenoActorMatrixTableLoad(XenoActor *actor, s32 index) {
     subPack = (XenoSubPack *) ((u8 *) rsrcHeader + rsrcHeader->subPackOffset);
     pxyUnscrambleHeader(subPack);
     matrixSource = (u32) subPack + subPack->matrixOffset;
-    gXenoActorMatrixTable[index] = func_0028D350(subPack->matrixCount);
+    gXenoActorMatrixTable[index] = XenoActorAllocMatrixBlock(subPack->matrixCount);
     for (i = 0; i < subPack->matrixCount; i++) {
         QuadwordCopyMatrix(gXenoActorMatrixTable[index] + i, (u8 *) (i * 64 + matrixSource));
     }
@@ -86,7 +86,7 @@ void xenoActorMatrixTableStore(XenoActor *actor, s32 index) {
     }
 }
 
-typedef struct XglCdBlockStreamView {
+typedef struct XevDescView {
     u8 unk_0000[0x1850];
     u8 cachedFilePath[0x84];
     XenoActorTable *currentActorRecord;
@@ -100,9 +100,9 @@ typedef struct XglCdBlockStreamView {
     s32 unk_3F38;
     u8 unk_3F3C[0x21C];
     s32 cachedFileSize;
-} XglCdBlockStreamView;
+} XevDescView;
 
-#define gXglCdBlockStreamView (*(XglCdBlockStreamView *)&gXglCdBlockStreamStorage)
+#define gXevDescView (*(XevDescView *)&gXevDesc)
 
 /* Returns the slot of the actor table whose refA id (or refB id, kind 1) is id, or 0 when none matches. */
 XenoCdActorSlot *xenoCdActorSlotFind(s32 id) {
@@ -113,8 +113,8 @@ XenoCdActorSlot *xenoCdActorSlotFind(s32 id) {
         return 0;
     }
     i = 0;
-    while (i < gXglCdBlockStreamView.actorEntryCount) {
-        slot = gXglCdBlockStreamView.actorEntries[i];
+    while (i < gXevDescView.actorEntryCount) {
+        slot = gXevDescView.actorEntries[i];
         if (slot->refA != 0) {
             if (slot->refA->id == id) {
                 return slot;
@@ -147,14 +147,15 @@ typedef struct XenoActorRange {
 } XenoActorRange;
 
 s32 pxySetSyncMode(s32 mode);
-s32 pxySetHeaderScanEnabled(s32 mode);
-s32 xglCdDriveReadyStatusLowBitSet(void);
+s32 pxySetFieldMode(s32 mode);
+s32 xevFrameStatusLowBitSet(void);
 
+/* Enables header scanning only when frame status bit 0x1 is clear, then sets sync mode 2. */
 void xenoActorEventSetSyncMode(void) {
-    if (xglCdDriveReadyStatusLowBitSet() != 0) {
-        pxySetHeaderScanEnabled(0);
+    if (xevFrameStatusLowBitSet() != 0) {
+        pxySetFieldMode(0);
     } else {
-        pxySetHeaderScanEnabled(1);
+        pxySetFieldMode(1);
     }
     pxySetSyncMode(2);
 }
@@ -283,36 +284,36 @@ s32 xenoActorEventDepthOfPoint(XenoUnalignedVec4 *worldPoint) {
     return depth;
 }
 
-u8 *xenoActorEventAddOffset(s32 baseAddress, s32 displacement) {
-    return (u8 *) (baseAddress + displacement);
+/* Returns actorBlockPointer advanced by displacementBytes, as a byte pointer. */
+u8 *xenoActorEventAddOffset(s32 actorBlockPointer, s32 displacementBytes) {
+    return (u8 *) (actorBlockPointer + displacementBytes);
 }
 
-s32 xenoActorEntryAt(XenoActorTable *table, u32 index);
-s32 func_002A1B30(s32 entry, s32 value);
+s32 eventRecordAt144(XenoActorTable *table, u32 index);
+s32 tiWindApplySetEntries(s32 entry, s32 value);
 
-void xenoActorEventApplyEntries(void)
-{
-  u32 actorCount;
-  XglCdBlockStream *loopBlockStream;
-  XglCdBlockStream *blockStream;
-  u32 actorIndex;
-  u32 visitedCount;
-  s32 actorEntry;
-  visitedCount = 0;
-  blockStream = &gXglCdBlockStream;
-  if (blockStream->currentActorRecord->actorCount != 0)
-  {
-    do
-    {
-      actorIndex = visitedCount;
-      visitedCount += 1;
-      loopBlockStream = &gXglCdBlockStream;
-      actorEntry = xenoActorEntryAt(loopBlockStream->currentActorRecord, actorIndex);
-      func_002A1B30(actorEntry, loopBlockStream->unk_3F20);
-      actorCount = loopBlockStream->currentActorRecord->actorCount;
+/* Wind pass: runs tiWindApplySetEntries for every wind record of the current actor record, with the global frame. */
+void xevApplyWind(void) {
+    u32 actorCount;
+    XevDesc *loopEventDesc;
+    XevDesc *eventDesc;
+    u32 actorIndex;
+    u32 visitedCount;
+    s32 actorEntry;
+
+    visitedCount = 0;
+    eventDesc = &gEventDesc;
+    if (eventDesc->currentActorRecord->windCount != 0) {
+        do {
+            actorIndex = visitedCount;
+            visitedCount += 1;
+            /* kept: the loop re-reads the stream through its own pointer, as the original does */
+            loopEventDesc = &gEventDesc;
+            actorEntry = eventRecordAt144(loopEventDesc->currentActorRecord, actorIndex);
+            tiWindApplySetEntries(actorEntry, loopEventDesc->unk_3F20);
+            actorCount = loopEventDesc->currentActorRecord->windCount;
+        } while (visitedCount < actorCount);
     }
-    while (visitedCount < actorCount);
-  }
 }
 
 typedef struct XenoActorRefAView {
@@ -332,7 +333,7 @@ typedef struct XenoCdActorSlotView {
     XenoActorRefBView *refB;
 } XenoCdActorSlotView;
 
-typedef struct XglCdBlockStreamAlt {
+typedef struct XevDescAlt {
     u8 unk_0000[0x1850];
     u8 cachedFilePath[0x84];
     XenoActorTable *currentActorRecord;
@@ -346,11 +347,11 @@ typedef struct XglCdBlockStreamAlt {
     s32 unk_3F38;
     u8 unk_3F3C[0x21C];
     s32 cachedFileSize;
-} XglCdBlockStreamAlt;
+} XevDescAlt;
 
-#define gXglCdBlockStreamAlt (*(XglCdBlockStreamAlt *)&gXglCdBlockStreamStorage)
+#define gXevDescAlt (*(XevDescAlt *)&gXevDesc)
 
-s32 func_0024E380(XenoActorTable *table, u32 index);
+s32 xenoActorEntryAt336(XenoActorTable *table, u32 index);
 void tiGlobalCollBuildTables(s32 entry, s32 value);
 
 typedef struct XenoActorTableCount58 {
@@ -358,30 +359,30 @@ typedef struct XenoActorTableCount58 {
     u32 entryCount;
 } XenoActorTableCount58;
 
-/* Resets the entry list, then runs tiGlobalCollBuildTables for every entry of the current actor record (assert on a missing entry). */
-void xenoActorEventReloadEntries(void) {
+/* Collision pass: clears the collision tables, then runs tiGlobalCollBuildTables for every collision record of the current actor record (assert on a missing record). */
+void xevApplyCollision(void) {
     u32 index;
     s32 actorEntry;
 
     tiGlobalCollBuildTables(0, 0);
     for (index = 0;
-         index < ((XenoActorTableCount58 *) gXglCdBlockStreamAlt.currentActorRecord)->entryCount;
+         index < ((XenoActorTableCount58 *) gXevDescAlt.currentActorRecord)->entryCount;
          index++) {
-        actorEntry = func_0024E380(gXglCdBlockStreamAlt.currentActorRecord, index);
+        actorEntry = xenoActorEntryAt336(gXevDescAlt.currentActorRecord, index);
         if (actorEntry == 0) {
             assertFailed("pColl", "XenoActorEvent.euc.c", 533);
         }
-        tiGlobalCollBuildTables(actorEntry, gXglCdBlockStreamAlt.unk_3F20);
+        tiGlobalCollBuildTables(actorEntry, gXevDescAlt.unk_3F20);
     }
 }
 
-static s32 D_005A6C58[2];
+static s32 sSlotCommandWords[2];
 void *actorRecordsEnd(XenoActorTable *table, u32 index);
 void slotReleaseAllPools(void);
-void slotSetAllEnableBits(s32 enable);
+void slotSetAllPaused(s32 enable);
 void slotSetupMode0(s32 slot, s32 mode, void *payload);
 void slotFixedRecordSetPayload(void *payload);
-void scratchpadSendCmd0A(void *command);
+void filterCrossFadeStart(void *command);
 void *memset(void *dest, s32 value, u32 size);
 
 typedef struct XenoActorBlock {
@@ -474,8 +475,8 @@ typedef union XenoFloatBits {
 
 const char gAssertElemHeaderName[24] = "pElemHeader";
 
-/* Sends one slot-setup packet per entry of every actor block (the packet kind is the entry kind, the slot is entryIndex + 0xA0); enableSlots == 1 enables all slots, else they are cleared. Assert when a block is missing. */
-void xenoActorEventSendSlotPackets(s32 enableSlots) {
+/* Screen-filter pass: for every filter record of the current actor record, reads each animated element at the current frame and sends it to the filter slot entryIndex + 0xA0 (or to the fixed-record or command setters); enableSlots == 1 enables all filter slots, else they are cleared. Assert when a record is missing. */
+void xevApplyScreenFilters(s32 enableSlots) {
     XenoStreamRecord8 kind0Record;
     XenoPackedRecord8 kind0Payload;
     XenoStreamRecord5 kind1Record;
@@ -505,14 +506,14 @@ void xenoActorEventSendSlotPackets(s32 enableSlots) {
     s32 entryIndex;
     s32 commandWord;
     XenoFloatBits floatBits;
-    XglCdBlockStreamAlt *blockStream;
+    XevDescAlt *eventDesc;
 
     slotReleaseAllPools();
     actorIndex = 0;
-    while (actorIndex < ((XenoActorTableCount48 *) gXglCdBlockStreamAlt
+    while (actorIndex < ((XenoActorTableCount48 *) gXevDescAlt
                              .currentActorRecord)
                             ->entryCount) {
-        actorBlock = actorRecordsEnd(gXglCdBlockStreamAlt.currentActorRecord,
+        actorBlock = actorRecordsEnd(gXevDescAlt.currentActorRecord,
                                 (u32) actorIndex);
         if (actorBlock == 0) {
             assertFailed(gAssertElemHeaderName, "XenoActorEvent.euc.c", 0x229);
@@ -523,7 +524,7 @@ void xenoActorEventSendSlotPackets(s32 enableSlots) {
             case 0:
                 kind0Cursor = xenoActorEventAddOffset((s32) actorBlock, actorBlock->entryOffset[entryIndex]);
                 tiMotionReadAnimatedValues(&kind0Record.field0, &kind0Cursor,
-                              gXglCdBlockStreamAlt.unk_3F20, 8);
+                              gXevDescAlt.unk_3F20, 8);
                 kind0Payload.field0 = (s32) kind0Record.field0;
                 kind0Payload.field4 = (s32) kind0Record.field4;
                 kind0Payload.field8 = (s32) kind0Record.field8;
@@ -537,7 +538,7 @@ void xenoActorEventSendSlotPackets(s32 enableSlots) {
             case 1:
                 kind1Cursor = xenoActorEventAddOffset((s32) actorBlock, actorBlock->entryOffset[entryIndex]);
                 tiMotionReadAnimatedValues(&kind1Record.field0, &kind1Cursor,
-                              gXglCdBlockStreamAlt.unk_3F20, 5);
+                              gXevDescAlt.unk_3F20, 5);
                 kind1Payload.field14 = 0x80;
                 kind1Payload.field8 = (s32) (kind1Record.field0 * 255.0f);
                 kind1Payload.fieldC = (s32) (kind1Record.field4 * 255.0f);
@@ -549,7 +550,7 @@ void xenoActorEventSendSlotPackets(s32 enableSlots) {
             case 2:
                 kind2Cursor = xenoActorEventAddOffset((s32) actorBlock, actorBlock->entryOffset[entryIndex]);
                 tiMotionReadAnimatedValues(&kind2Record.field0, &kind2Cursor,
-                              gXglCdBlockStreamAlt.unk_3F20, 3);
+                              gXevDescAlt.unk_3F20, 3);
                 kind2Payload.field0 = (s32) kind2Record.field0;
                 kind2Payload.field4 = (s32) kind2Record.field4;
                 kind2Payload.field8 = (s32) kind2Record.field8;
@@ -558,7 +559,7 @@ void xenoActorEventSendSlotPackets(s32 enableSlots) {
             case 3:
                 kind3Cursor = xenoActorEventAddOffset((s32) actorBlock, actorBlock->entryOffset[entryIndex]);
                 tiMotionReadAnimatedValues(&kind3Record.field0, &kind3Cursor,
-                              gXglCdBlockStreamAlt.unk_3F20, 3);
+                              gXevDescAlt.unk_3F20, 3);
                 kind3Payload.fieldC = 0;
                 kind3Payload.field0 = (s32) kind3Record.field0;
                 kind4Record.field0 = 0.0f;
@@ -569,7 +570,7 @@ void xenoActorEventSendSlotPackets(s32 enableSlots) {
             case 4:
                 kind4Cursor = xenoActorEventAddOffset((s32) actorBlock, actorBlock->entryOffset[entryIndex]);
                 tiMotionReadAnimatedValues(&kind4Record.field0, &kind4Cursor,
-                              gXglCdBlockStreamAlt.unk_3F20, 5);
+                              gXevDescAlt.unk_3F20, 5);
                 kind4Payload.field0 = (s32) kind4Record.field0;
                 kind4Payload.fieldC = (s32) kind4Record.fieldC;
                 kind4Payload.field4 = (s32) (kind4Record.field4 * 255.0f);
@@ -580,10 +581,10 @@ void xenoActorEventSendSlotPackets(s32 enableSlots) {
             case 6:
                 kind6Cursor = xenoActorEventAddOffset((s32) actorBlock, actorBlock->entryOffset[entryIndex]);
                 memset(kind6Point, 0, 0x10);
-                blockStream = &gXglCdBlockStreamAlt;
+                eventDesc = &gXevDescAlt;
                 kind6Point[3] = 1.0f;
                 tiMotionReadAnimatedValues(&kind6Record.field0, &kind6Cursor,
-                              blockStream->unk_3F20, 5);
+                              eventDesc->unk_3F20, 5);
                 kind6Point[2] = -kind6Record.fieldC;
                 kind6Payload.field0 = xenoActorEventDepthOfPoint((XenoUnalignedVec4 *) kind6Point);
                 kind6Payload.field4 = (u32) kind6Record.field0;
@@ -595,7 +596,7 @@ void xenoActorEventSendSlotPackets(s32 enableSlots) {
             case 7:
                 kind7Cursor = xenoActorEventAddOffset((s32) actorBlock, actorBlock->entryOffset[entryIndex]);
                 tiMotionReadAnimatedValues(&kind7Record.field0, &kind7Cursor,
-                              gXglCdBlockStreamAlt.unk_3F20, 3);
+                              gXevDescAlt.unk_3F20, 3);
                 kind7Payload.field0 = 0xFFFFFF;
                 kind7Payload.field4 = (u32) kind7Record.field0;
                 kind7Payload.field8 = (u32) (kind7Record.field8 * 128.0f);
@@ -607,12 +608,12 @@ void xenoActorEventSendSlotPackets(s32 enableSlots) {
             case 5:
                 kind5Cursor = xenoActorEventAddOffset((s32) actorBlock, actorBlock->entryOffset[entryIndex]);
                 tiMotionReadAnimatedValues(&kind5Pair.field0, &kind5Cursor,
-                              gXglCdBlockStreamAlt.unk_3F20, 2);
+                              gXevDescAlt.unk_3F20, 2);
                 if (0.9999f <= kind5Pair.field0) {
                     commandWord = (s32) kind5Pair.field4;
-                    D_005A6C58[0] = commandWord;
-                    D_005A6C58[1] = 1;
-                    scratchpadSendCmd0A(D_005A6C58);
+                    sSlotCommandWords[0] = commandWord;
+                    sSlotCommandWords[1] = 1;
+                    filterCrossFadeStart(sSlotCommandWords);
                 }
                 break;
             }
@@ -621,10 +622,10 @@ void xenoActorEventSendSlotPackets(s32 enableSlots) {
         actorIndex += 1;
     }
     if (enableSlots != 1) {
-        slotSetAllEnableBits(0);
+        slotSetAllPaused(0);
         return;
     }
-    slotSetAllEnableBits(1);
+    slotSetAllPaused(1);
 }
 
 typedef struct XenoActorTableView {
@@ -658,7 +659,7 @@ typedef struct XenoActorSlot {
     u8 *entry644;
 } XenoActorSlot;
 
-typedef struct XglCdBlockStreamLocal {
+typedef struct XevDescLocal {
     u8 unk_0000[0x1810];
     u8 pathBuffer[0x40];
     u8 cachedFilePath[0x84];
@@ -680,23 +681,23 @@ typedef struct XglCdBlockStreamLocal {
     u8 unk_3F3C[0x21C];
     s32 cachedFileSize;
     s32 unk_415C;
-} XglCdBlockStreamLocal;
+} XevDescLocal;
 
-#define gXglCdBlockStreamLocal (*(XglCdBlockStreamLocal *) gXglCdBlockStreamStorage)
+#define gXevDescLocal (*(XevDescLocal *) gXevDesc)
 
 char *strcpy();
 void sprintf();
 void strcat();
 s32 strlen(char *name);
 
-/* Opens the event file path: strips its extension, plays evt\<name> through sprintf, then resets the block-stream state and cached path for the .xev file. */
+/* Opens the event path: strips its extension, builds evt\<name>.xev with sprintf, then resets the descriptor counters and sets the cached path of the pack file. */
 void xenoActorEventOpenFile(char *path) {
     char *eventFileName;
     char *charCursor;
     s32 pathLength;
 
-    eventFileName = (char *) gXglCdBlockStreamLocal.pathBuffer;
-    charCursor = (char *) gXglCdBlockStreamLocal.cachedFilePath + 0x40;
+    eventFileName = (char *) gXevDescLocal.pathBuffer;
+    charCursor = (char *) gXevDescLocal.cachedFilePath + 0x40;
     strcpy(charCursor, path);
     while (*charCursor != '.' && *charCursor != 0) {
         charCursor++;
@@ -714,33 +715,36 @@ void xenoActorEventOpenFile(char *path) {
     }
     strcat(eventFileName, ".xev");
     pathLength = strlen(eventFileName);
-    gXglCdBlockStreamLocal.unk_3F1C = 1;
-    gXglCdBlockStreamLocal.readOffset = 0;
-    gXglCdBlockStreamLocal.unk_3F20 = 0;
-    gXglCdBlockStreamLocal.matchValue = 0;
-    gXglCdBlockStreamLocal.readIndex = 0;
-    gXglCdBlockStreamLocal.entryIndex = 0;
-    ((void *(*) ()) memset)(gXglCdBlockStreamLocal.cachedFilePath, 0, 0x40);
-    strcpy((char *) gXglCdBlockStreamLocal.cachedFilePath, (char *) gXglCdBlockStreamLocal.pathBuffer);
-    gXglCdBlockStreamLocal.cachedFilePath[pathLength - 1] = 'p';
-    gXglCdBlockStreamLocal.cachedFileSize = -1;
-    gXglCdBlockStreamLocal.unk_415C = -1;
+    gXevDescLocal.unk_3F1C = 1;
+    gXevDescLocal.readOffset = 0;
+    gXevDescLocal.unk_3F20 = 0;
+    gXevDescLocal.matchValue = 0;
+    gXevDescLocal.readIndex = 0;
+    gXevDescLocal.entryIndex = 0;
+    ((void *(*) ()) memset)(gXevDescLocal.cachedFilePath, 0, 0x40);
+    strcpy((char *) gXevDescLocal.cachedFilePath, (char *) gXevDescLocal.pathBuffer);
+    gXevDescLocal.cachedFilePath[pathLength - 1] = 'p';
+    gXevDescLocal.cachedFileSize = -1;
+    gXevDescLocal.unk_415C = -1;
 }
 
-extern unsigned char D_003E8B10[];
+extern unsigned char gXenoActorBufferA[];
 
+/* Returns the address of gXenoActorBufferA, the 64-byte ADX sound path buffer that xenoActorPlayBufferedAdx (xenoActorAdxSound.c) passes to xenoActorPlayAdxSound. */
 u8 *xenoActorEventGetBufferA(void) {
-    return D_003E8B10;
+    return gXenoActorBufferA;
 }
 
 extern unsigned char gXenoActorBufferB[];
 
+/* Returns the address of the 64-byte buffer gXenoActorBufferB. */
 u8 *xenoActorEventGetBufferB(void) {
     return gXenoActorBufferB;
 }
 
 extern unsigned char gXenoActorBufferC[];
 
+/* Returns the address of the 64-byte buffer gXenoActorBufferC. */
 u8 *xenoActorEventGetBufferC(void) {
     return gXenoActorBufferC;
 }
@@ -750,7 +754,7 @@ typedef struct XenoActorSlotEntry {
     s32 activeFlag;
 } XenoActorSlotEntry;
 
-typedef struct XglCdBlockStreamOther {
+typedef struct XevDescOther {
     u8 unk_0000[0x1800];
     s32 unk_1800;
     u8 unk_1804[0xC];
@@ -772,9 +776,9 @@ typedef struct XglCdBlockStreamOther {
     s32 unk_3F50;
     u8 unk_3F54[0x204];
     s32 cachedFileSize;
-} XglCdBlockStreamOther;
+} XevDescOther;
 
-#define gXglCdBlockStreamOther (*(XglCdBlockStreamOther *) gXglCdBlockStreamStorage)
+#define gXevDescOther (*(XevDescOther *) gXevDesc)
 
 s32 xglCdServiceIfPending(void);
 void xglCdReadFilePart();
@@ -782,60 +786,64 @@ void xglCdRingReadNoNotify();
 
 /* When a pending prefetch is flagged, reads 0x1800 bytes into the stream buffer and points the two buffer cursors at it. */
 void xenoActorEventPrefetchBlock(void) {
-    if (gXglCdBlockStreamOther.unk_1800 != 0) {
+    if (gXevDescOther.unk_1800 != 0) {
         while (xglCdServiceIfPending() != 0) {
         }
-        xglCdReadFilePart(gXglCdBlockStreamOther.unk_1810, &gXglCdBlockStreamOther, 0,
+        xglCdReadFilePart(gXevDescOther.unk_1810, &gXevDescOther, 0,
                           xglCdRingReadNoNotify, 0, 0x1800);
         while (xglCdServiceIfPending() != 0) {
         }
-        gXglCdBlockStreamOther.unk_3F28 = (u8 *) &gXglCdBlockStreamOther + 0x1000;
-        gXglCdBlockStreamOther.unk_3F2C = (u8 *) &gXglCdBlockStreamOther + 0x1004;
-        gXglCdBlockStreamOther.unk_18D0 = &gXglCdBlockStreamOther;
+        gXevDescOther.unk_3F28 = (u8 *) &gXevDescOther + 0x1000;
+        gXevDescOther.unk_3F2C = (u8 *) &gXevDescOther + 0x1004;
+        gXevDescOther.unk_18D0 = &gXevDescOther;
     }
 }
 
 s32 xglCdGetFileSize();
 
-s32 xglCdGetCachedFileSize(void)
-{
-    XglCdBlockStream *blockStream = &gXglCdBlockStream;
+/* Returns the cached size of the current CD file; a negative cache means it is not known yet, so xglCdGetFileSize fills it in. */
+s32 xglCdGetCachedFileSize(void) {
+    XevDesc *eventDesc = &gEventDesc;
     s32 cachedSize;
-    cachedSize = blockStream->cachedFileSize;
-    if (cachedSize < 0)
-    {
-        cachedSize = xglCdGetFileSize(blockStream->cachedFilePath);
-        blockStream->cachedFileSize = cachedSize;
+
+    cachedSize = eventDesc->cachedFileSize;
+    if (cachedSize < 0) {
+        cachedSize = xglCdGetFileSize(eventDesc->cachedFilePath);
+        eventDesc->cachedFileSize = cachedSize;
     }
     return cachedSize;
 }
 
 s32 xglCdGetCachedFileSize();
 
+#define XGL_CD_SECTOR_SIZE 0x800
+
+/* Returns the cached CD file size rounded up to whole sectors of XGL_CD_SECTOR_SIZE bytes. */
 s32 xglCdGetSectorAlignedFileSize(void) {
-    return (xglCdGetCachedFileSize() + 0x7FF) & ~0x7FF;
+    return (xglCdGetCachedFileSize() + (XGL_CD_SECTOR_SIZE - 1)) & ~(XGL_CD_SECTOR_SIZE - 1);
 }
 
-extern s32 D_003EB45C[];
+extern s32 gXenoActorEventStatusTable[];
 
+/* Returns the first word of the nine-word table gXenoActorEventStatusTable (copied into the item status of the event descriptor at +0x3F48 by the resource loader). */
 s32 xenoActorEventGetStatus45C(void) {
-    return D_003EB45C[0];
+    return gXenoActorEventStatusTable[0];
 }
 
-s32 xglCdDriveStatusLowBitSet(void);
-s32 xglCdDriveStatusFifthBitSet(void);
-s32 itemSourceResolveIndex();
-s32 xenoActorLoadEventItemList();
+s32 xevModeIsGame(void);
+s32 xevModeLooseFiles(void);
+s32 xevResourceIndexResolve();
+s32 xevResourceListLoad();
 extern XenoActorRange *gXenoCurrentActorRange[];
 
-/* Runs the drive-status reader for request: itemSourceResolveIndex when only the low status bit is set, xenoActorLoadEventItemList otherwise. */
+/* Picks the resource list loader by the mode word: xevResourceIndexResolve (the pack resolver) when only mode bit 0x1 is set, xevResourceListLoad (loose files) when bit 0x20 is set or bit 0x1 is clear. */
 s32 xenoActorEventReadDispatch(s32 request) {
-    if (xglCdDriveStatusFifthBitSet() != 0) {
-        request = xenoActorLoadEventItemList(request, (u8 *) gXenoCurrentActorRange[0] + 0x50);
-    } else if (xglCdDriveStatusLowBitSet() != 0) {
-        request = itemSourceResolveIndex(request, (u8 *) gXenoCurrentActorRange[0] + 0x50);
+    if (xevModeLooseFiles() != 0) {
+        request = xevResourceListLoad(request, (u8 *) gXenoCurrentActorRange[0] + 0x50);
+    } else if (xevModeIsGame() != 0) {
+        request = xevResourceIndexResolve(request, (u8 *) gXenoCurrentActorRange[0] + 0x50);
     } else {
-        request = xenoActorLoadEventItemList(request, (u8 *) gXenoCurrentActorRange[0] + 0x50);
+        request = xevResourceListLoad(request, (u8 *) gXenoCurrentActorRange[0] + 0x50);
     }
     return request;
 }
@@ -847,7 +855,7 @@ typedef struct XenoActorTableAlt {
     u32 actorCount;
 } XenoActorTableAlt;
 
-typedef struct XglCdBlockStreamSecond {
+typedef struct XevDescSecond {
     u8 unk_0000[0x1800];
     XenoActorTableAlt *ringEntry[4];
     u8 pathBuffer[0x40];
@@ -866,9 +874,9 @@ typedef struct XglCdBlockStreamSecond {
     s32 unk_3F38;
     u8 unk_3F3C[0x21C];
     s32 cachedFileSize;
-} XglCdBlockStreamSecond;
+} XevDescSecond;
 
-#define gXglCdBlockStreamSecond (*(XglCdBlockStreamSecond *) gXglCdBlockStreamStorage)
+#define gXevDescSecond (*(XevDescSecond *) gXevDesc)
 
 /* Reads the next 0x800-byte chunk of the stream, then the record of the current ring entry, and advances readOffset past it. */
 void xenoActorEventReadNextChunk(void) {
@@ -876,19 +884,19 @@ void xenoActorEventReadNextChunk(void) {
     XenoActorTableAlt *readBuffer;
     s32 dataSize;
 
-    gXglCdBlockStreamSecond.readOffset += 0x1800;
-    xglCdReadFilePart(gXglCdBlockStreamSecond.pathBuffer,
-                      gXglCdBlockStreamSecond.ringEntry[gXglCdBlockStreamSecond.readIndex], 0,
-                      xglCdRingReadNoNotify, gXglCdBlockStreamSecond.readOffset, 0x800);
+    gXevDescSecond.readOffset += 0x1800;
+    xglCdReadFilePart(gXevDescSecond.pathBuffer,
+                      gXevDescSecond.ringEntry[gXevDescSecond.readIndex], 0,
+                      xglCdRingReadNoNotify, gXevDescSecond.readOffset, 0x800);
     while (xglCdServiceIfPending() != 0) {
     }
-    currentEntry = gXglCdBlockStreamSecond.ringEntry[gXglCdBlockStreamSecond.entryIndex];
-    readBuffer = gXglCdBlockStreamSecond.ringEntry[gXglCdBlockStreamSecond.readIndex];
+    currentEntry = gXevDescSecond.ringEntry[gXevDescSecond.entryIndex];
+    readBuffer = gXevDescSecond.ringEntry[gXevDescSecond.readIndex];
     dataSize = currentEntry->dataSize;
-    gXglCdBlockStreamSecond.currentActorRecord = currentEntry;
-    xglCdReadFilePart(gXglCdBlockStreamSecond.pathBuffer, readBuffer, 0, xglCdRingReadNoNotify,
-                      gXglCdBlockStreamSecond.readOffset, dataSize + 0xB0);
-    gXglCdBlockStreamSecond.readOffset += gXglCdBlockStreamSecond.currentActorRecord->dataSize + 0xB0;
+    gXevDescSecond.currentActorRecord = currentEntry;
+    xglCdReadFilePart(gXevDescSecond.pathBuffer, readBuffer, 0, xglCdRingReadNoNotify,
+                      gXevDescSecond.readOffset, dataSize + 0xB0);
+    gXevDescSecond.readOffset += gXevDescSecond.currentActorRecord->dataSize + 0xB0;
     while (xglCdServiceIfPending() != 0) {
     }
 }
@@ -925,7 +933,7 @@ typedef struct XenoActorSlotView {
     s32 slotKey648;
 } XenoActorSlotView;
 
-typedef struct XglCdBlockStreamThird {
+typedef struct XevDescThird {
     u8 unk_0000[0x1800];
     XenoActorTableLocal *ringEntry[4];
     u8 pathBuffer[0x40];
@@ -952,14 +960,13 @@ typedef struct XglCdBlockStreamThird {
     u8 unk_3F54[0x204];
     s32 cachedFileSize;
     s32 unk_415C;
-} XglCdBlockStreamThird;
+} XevDescThird;
 
-#define gXglCdBlockStreamThird (*(XglCdBlockStreamThird *) gXglCdBlockStreamStorage)
+#define gXevDescThird (*(XevDescThird *) gXevDesc)
 
 u8 *tiSlotTableEnd(void *base, s32 unused_arg1, u32 slotSteps);
 void xglEulerFromRotation(Vector4 *euler, Vector4 *rotation);
 
-/* Sets the camera travel position, rotation and field of view from each record of the current actor table (fixed clip range). */
 /* Sets the camera travel position, rotation and field of view from each record of the current actor table (fixed clip range). */
 void xenoActorEventApplyCamera(XglCamera *camera) {
     Vector4 rotation;
@@ -968,14 +975,14 @@ void xenoActorEventApplyCamera(XglCamera *camera) {
     u32 i;
     u8 *cameraRecord;
 
-    for (i = 0; i < gXglCdBlockStreamThird.currentActorRecord->unk_10; i++) {
+    for (i = 0; i < gXevDescThird.currentActorRecord->unk_10; i++) {
         cameraRecord =
-            tiSlotTableEnd(gXglCdBlockStreamThird.currentActorRecord, gXglCdBlockStreamThird.unk_3F20, i);
+            tiSlotTableEnd(gXevDescThird.currentActorRecord, gXevDescThird.unk_3F20, i);
         if (cameraRecord == 0) {
             assertFailed("pElemCamera", "XenoActorEvent.euc.c", 1048);
         }
         recordCursor = cameraRecord + 32;
-        tiMotionReadAnimatedValues(values, &recordCursor, gXglCdBlockStreamThird.unk_3F20, 6);
+        tiMotionReadAnimatedValues(values, &recordCursor, gXevDescThird.unk_3F20, 6);
         camera->travel.position.x = values[0];
         camera->travel.position.y = values[1];
         camera->travel.position.z = values[2];
@@ -983,7 +990,7 @@ void xenoActorEventApplyCamera(XglCamera *camera) {
         rotation.y = values[4];
         rotation.z = values[5];
         xglEulerFromRotation(&camera->travel.rotation, &rotation);
-        tiMotionReadAnimatedValues(values, &recordCursor, gXglCdBlockStreamThird.unk_3F20, 1);
+        tiMotionReadAnimatedValues(values, &recordCursor, gXevDescThird.unk_3F20, 1);
         camera->screen.clipRange.vector.x = 0.08f;
         camera->screen.clipRange.vector.y = 15000.0f;
         camera->travel.fov = values[0];
@@ -1020,7 +1027,7 @@ typedef struct XenoActorSlotAlt {
     s32 slotKey648;
 } XenoActorSlotAlt;
 
-typedef struct XglCdBlockStreamFourth {
+typedef struct XevDescFourth {
     u8 unk_0000[0x1800];
     XenoActorTableOther *ringEntry[4];
     u8 pathBuffer[0x40];
@@ -1047,36 +1054,36 @@ typedef struct XglCdBlockStreamFourth {
     u8 unk_3F54[0x204];
     s32 cachedFileSize;
     s32 unk_415C;
-} XglCdBlockStreamFourth;
+} XevDescFourth;
 
-#define gXglCdBlockStreamFourth (*(XglCdBlockStreamFourth *) gXglCdBlockStreamStorage)
+#define gXevDescFourth (*(XevDescFourth *) gXevDesc)
 
-u8 *func_0024E3F0(XenoActorTableOther *table, u32 index);
+u8 *xenoActorEntryAt96(XenoActorTableOther *table, u32 index);
 void gifStateSetTimings(s32 a, s32 b, s32 c);
 
-extern const char D_00550CB8[];
+extern const char gAssertPRgName[];
 
-/* Applies the 36-float camera records of the current actor table: clip range, two camera flags and the gifState timings. */
-void xenoActorEventApplyCameraTimings(XglCamera *camera) {
+/* Applies the render global records (36 floats each) of the current actor record: camera clip range, two frame status flags (texture drop, model flag) and the gifState filter timings. */
+void xevApplyRenderGlobals(XglCamera *camera) {
     float values[36];
     u8 *recordCursor;
     u8 *cameraRecord;
     u32 i;
 
-    for (i = 0; i < gXglCdBlockStreamFourth.currentActorRecord->unk_40; i++) {
-        cameraRecord = func_0024E3F0(gXglCdBlockStreamFourth.currentActorRecord, i);
+    for (i = 0; i < gXevDescFourth.currentActorRecord->unk_40; i++) {
+        cameraRecord = xenoActorEntryAt96(gXevDescFourth.currentActorRecord, i);
         if (cameraRecord == 0) {
-            assertFailed(D_00550CB8, "XenoActorEvent.euc.c", 1088);
+            assertFailed(gAssertPRgName, "XenoActorEvent.euc.c", 1088);
         }
         recordCursor = cameraRecord + 96;
-        tiMotionReadAnimatedValues(values, &recordCursor, gXglCdBlockStreamFourth.unk_3F20, 36);
+        tiMotionReadAnimatedValues(values, &recordCursor, gXevDescFourth.unk_3F20, 36);
         camera->screen.clipRange.vector.x = values[0];
         camera->screen.clipRange.vector.y = values[1];
         if (0.9999899864f <= values[2]) {
-            gXglCdBlockStreamFourth.flags3F50 |= 8;
+            gXevDescFourth.flags3F50 |= 8;
         }
         if (values[3] < 9.999999747e-06f) {
-            gXglCdBlockStreamFourth.flags3F50 |= 0x10;
+            gXevDescFourth.flags3F50 |= 0x10;
         }
         gifStateSetTimings((s32) values[4], (s32) (values[5] * 128.0f), (s32) values[6]);
     }
@@ -1114,7 +1121,7 @@ typedef struct XenoActorSlotLocal {
     s32 slotKey648;
 } XenoActorSlotLocal;
 
-typedef struct XglCdBlockStreamFifth {
+typedef struct XevDescFifth {
     u8 unk_0000[0x1800];
     XenoActorTableSecond *ringEntry[4];
     u8 pathBuffer[0x40];
@@ -1141,12 +1148,12 @@ typedef struct XglCdBlockStreamFifth {
     u8 unk_3F54[0x204];
     s32 cachedFileSize;
     s32 unk_415C;
-} XglCdBlockStreamFifth;
+} XevDescFifth;
 
-#define gXglCdBlockStreamFifth (*(XglCdBlockStreamFifth *) gXglCdBlockStreamStorage)
+#define gXevDescFifth (*(XevDescFifth *) gXevDesc)
 
-u8 *xenoActorItemAt(XenoActorTableSecond *table, u32 index);
-void func_00292A70(u8 *entry, s32 unk_3F20);
+u8 *xevResourceAt(XenoActorTableSecond *table, u32 index);
+void xenoActorLightLoadPrimaryFrame(u8 *entry, s32 unk_3F20);
 void xenoActorLightLoadElement(u32 index, u8 *entry, u8 *field, s32 unk_3F20);
 void xglLightPrepare(u8 *light);
 s32 pxyModelRenderStateLoadLight(u8 *light);
@@ -1161,20 +1168,20 @@ s32 xenoActorEventSetupLights(void) {
     s32 lightIndex;
 
     xenoActorLightFlagsClear();
-    gXglCdBlockStreamFifth.flags3F50 &= ~1;
+    gXevDescFifth.flags3F50 &= ~1;
     xglLightPrepare(xenoActorLightTableGet());
-    for (i = 0; i < gXglCdBlockStreamFifth.currentActorRecord->unk_20; i++) {
-        lightRecord = xenoActorItemAt(gXglCdBlockStreamFifth.currentActorRecord, i);
+    for (i = 0; i < gXevDescFifth.currentActorRecord->unk_20; i++) {
+        lightRecord = xevResourceAt(gXevDescFifth.currentActorRecord, i);
         if (lightRecord == 0) {
             assertFailed("pLight", "XenoActorEvent.euc.c", 1124);
         }
-        func_00292A70(lightRecord, gXglCdBlockStreamFifth.unk_3F20);
+        xenoActorLightLoadPrimaryFrame(lightRecord, gXevDescFifth.unk_3F20);
         for (lightIndex = 0; lightIndex < *(u32 *) (lightRecord + 0x90) && lightIndex < 0x21; lightIndex++) {
-            xenoActorLightLoadElement(lightIndex, lightRecord, lightRecord + ((u32 *) (lightRecord + 0x94))[lightIndex], gXglCdBlockStreamFifth.unk_3F20);
+            xenoActorLightLoadElement(lightIndex, lightRecord, lightRecord + ((u32 *) (lightRecord + 0x94))[lightIndex], gXevDescFifth.unk_3F20);
         }
     }
     if (xenoActorLightFlagIsSet() != 0) {
-        gXglCdBlockStreamFifth.flags3F50 |= 1;
+        gXevDescFifth.flags3F50 |= 1;
     }
     return pxyModelRenderStateLoadLight(xenoActorLightTableGet());
 }
@@ -1191,7 +1198,7 @@ typedef struct XenoActorSlotEntryView {
     s32 unk_644;
 } XenoActorSlotEntryView;
 
-typedef struct XglCdBlockStreamSixth {
+typedef struct XevDescSixth {
     u8 unk_0000[0x1800];
     s32 unk_1800;
     u8 unk_1804[0xC];
@@ -1213,9 +1220,9 @@ typedef struct XglCdBlockStreamSixth {
     s32 unk_3F50;
     u8 unk_3F54[0x204];
     s32 cachedFileSize;
-} XglCdBlockStreamSixth;
+} XevDescSixth;
 
-#define gXglCdBlockStreamSixth (*(XglCdBlockStreamSixth *) gXglCdBlockStreamStorage)
+#define gXevDescSixth (*(XevDescSixth *) gXevDesc)
 
 /* Clears the slot flags and fields (unk_FC, unk_640, unk_644, flags bits) of every slot entry of the block. */
 void xenoActorSlotEntriesReset(void) {
@@ -1224,9 +1231,9 @@ void xenoActorSlotEntriesReset(void) {
     s32 flags;
 
     i = 0;
-    if (gXglCdBlockStreamSixth.entryCount != 0) {
+    if (gXevDescSixth.entryCount != 0) {
         do {
-            slotEntry = gXglCdBlockStreamSixth.entries[i];
+            slotEntry = gXevDescSixth.entries[i];
             i++;
             flags = slotEntry->flags;
             slotEntry->unk_FC = 0;
@@ -1240,11 +1247,11 @@ void xenoActorSlotEntriesReset(void) {
             flags = flags & ~0x10000;
             flags = flags & ~1;
             slotEntry->flags = flags;
-        } while (i < gXglCdBlockStreamSixth.entryCount);
+        } while (i < gXevDescSixth.entryCount);
     }
 }
 
-typedef struct XglCdBlockStream_24FCB0 {
+typedef struct XevDescSeventh {
     u8 unk_0000[0x1850];
     u8 cachedFilePath[0x84];
     XenoActorTableView *currentActorRecord;
@@ -1263,13 +1270,12 @@ typedef struct XglCdBlockStream_24FCB0 {
     s32 unk_3F38;
     u8 unk_3F3C[0x21C];
     s32 cachedFileSize;
-} XglCdBlockStream_24FCB0;
+} XevDescSeventh;
 
-#define gXglCdBlockStream_24FCB0 (*(XglCdBlockStream_24FCB0 *) gXglCdBlockStreamStorage)
+#define gXevDescSeventh (*(XevDescSeventh *) gXevDesc)
 
-u8 *func_0024E460(XenoActorTableView *table, s32 unk_3F20, u32 index);
+u8 *xenoActorCountedEntryAt96(XenoActorTableView *table, s32 unk_3F20, u32 index);
 
-/* For each actor record whose slot index is valid: loads the 9 slot values, rebuilds the slot's matrices, sets its flags and, when present, loads the 15-float extra block into unk_94. */
 /* For each actor record whose slot index is valid: loads the 9 slot values, rebuilds the slot's matrices, sets its flags and, when present, loads the 15-float extra block into unk_94. */
 void xenoActorEventUpdateSlots(void) {
     float slotValues[9];
@@ -1281,14 +1287,14 @@ void xenoActorEventUpdateSlots(void) {
     u32 i;
     u32 flags;
 
-    for (i = 0; i < gXglCdBlockStream_24FCB0.currentActorRecord->unk_38; i++) {
+    for (i = 0; i < gXevDescSeventh.currentActorRecord->unk_38; i++) {
         actorSlotRecord =
-            func_0024E460(gXglCdBlockStream_24FCB0.currentActorRecord, gXglCdBlockStream_24FCB0.unk_3F20, i);
+            xenoActorCountedEntryAt96(gXevDescSeventh.currentActorRecord, gXevDescSeventh.unk_3F20, i);
         if (actorSlotRecord != 0) {
-            if (*(u32 *) (actorSlotRecord + 0xC) < gXglCdBlockStream_24FCB0.slotCount) {
-                slot = gXglCdBlockStream_24FCB0.slots[*(u32 *) (actorSlotRecord + 0xC)];
+            if (*(u32 *) (actorSlotRecord + 0xC) < gXevDescSeventh.slotCount) {
+                slot = gXevDescSeventh.slots[*(u32 *) (actorSlotRecord + 0xC)];
                 recordCursor = actorSlotRecord + 0x60;
-                tiMotionReadAnimatedValues(slotValues, &recordCursor, gXglCdBlockStream_24FCB0.unk_3F20,
+                tiMotionReadAnimatedValues(slotValues, &recordCursor, gXevDescSeventh.unk_3F20,
                                                            9);
                 flags = slot->flags;
                 slot->unk_20 = slotValues[0];
@@ -1306,7 +1312,7 @@ void xenoActorEventUpdateSlots(void) {
                 xenoActorMatrixTableStore((XenoActor *) slot, *(u32 *) (actorSlotRecord + 0xC));
                 /* kept: the actor slot record is also the XenoPlacement header (count, dataOffset) */
                 xenoActorSubPackApplyPlacements(
-                    (XenoActor *) slot, (XenoPlacement *) actorSlotRecord, gXglCdBlockStream_24FCB0.unk_3F20);
+                    (XenoActor *) slot, (XenoPlacement *) actorSlotRecord, gXevDescSeventh.unk_3F20);
                 slot->flags |= 0x18;
                 slot->flags &= ~0x1000;
                 slot->flags &= ~0x10000;
@@ -1314,7 +1320,7 @@ void xenoActorEventUpdateSlots(void) {
                 if (*(s32 *) (actorSlotRecord + 0x1C) != 0) {
                     recordCursor = actorSlotRecord + *(s32 *) (actorSlotRecord + 0x20);
                     tiMotionReadAnimatedValues(slotExtraValues, &recordCursor,
-                                                               gXglCdBlockStream_24FCB0.unk_3F20, 15);
+                                                               gXevDescSeventh.unk_3F20, 15);
                     slotUnk94 = slotExtraValues[0];
                     slot->unk_94 = slotUnk94;
                     if (slotUnk94 < 0.999f) {
@@ -1357,7 +1363,7 @@ typedef struct XenoActorSlotOther {
     s32 slotKey648;
 } XenoActorSlotOther;
 
-typedef struct XglCdBlockStream_24FE78 {
+typedef struct XevDescEighth {
     u8 unk_0000[0x1800];
     XenoActorTableThird *ringEntry[4];
     u8 pathBuffer[0x40];
@@ -1384,11 +1390,11 @@ typedef struct XglCdBlockStream_24FE78 {
     u8 unk_3F54[0x204];
     s32 cachedFileSize;
     s32 unk_415C;
-} XglCdBlockStream_24FE78;
+} XevDescEighth;
 
-#define gXglCdBlockStream_24FE78 (*(XglCdBlockStream_24FE78 *) gXglCdBlockStreamStorage)
+#define gXevDescEighth (*(XevDescEighth *) gXevDesc)
 
-XenoActorEntryOther *func_0024E4A8(XenoActorTableThird *table, s32 value, u32 index);
+XenoActorEntryOther *xenoActorCountedEntryAt128(XenoActorTableThird *table, s32 value, u32 index);
 
 /* Links every actor-table entry with a valid slot index to its slot: slot->entry640 and slotKey648 are set and the slot flags get bits 0x18. */
 void xenoActorEventLinkSlots(void) {
@@ -1398,21 +1404,21 @@ void xenoActorEventLinkSlots(void) {
     s32 flags;
     s32 slotKey;
 
-    for (i = 0; i < gXglCdBlockStream_24FE78.currentActorRecord->entryCount; i++) {
-        if (gXglCdBlockStream_24FE78.currentActorRecord == 0) {
+    for (i = 0; i < gXevDescEighth.currentActorRecord->entryCount; i++) {
+        if (gXevDescEighth.currentActorRecord == 0) {
             assertFailed("sXevDesc.pCluster", "XenoActorEvent.euc.c", 1266);
         }
         actorTableEntry =
-            func_0024E4A8(gXglCdBlockStream_24FE78.currentActorRecord, gXglCdBlockStream_24FE78.unk_3F20, i);
+            xenoActorCountedEntryAt128(gXevDescEighth.currentActorRecord, gXevDescEighth.unk_3F20, i);
         if (actorTableEntry != 0) {
-            if (actorTableEntry->slotIndex < gXglCdBlockStream_24FE78.slotCount) {
-                slot = gXglCdBlockStream_24FE78.slots[actorTableEntry->slotIndex];
+            if (actorTableEntry->slotIndex < gXevDescEighth.slotCount) {
+                slot = gXevDescEighth.slots[actorTableEntry->slotIndex];
                 flags = slot->flags;
                 slot->entry640 = actorTableEntry;
                 flags &= ~4;
                 slot->flags = flags;
                 flags |= 0x18;
-                slotKey = gXglCdBlockStream_24FE78.unk_3F20;
+                slotKey = gXevDescEighth.unk_3F20;
                 slot->flags = flags;
                 slot->slotKey648 = slotKey;
             }
@@ -1425,7 +1431,7 @@ typedef struct XenoActorSlotSecond {
     s32 slotField640;
 } XenoActorSlotSecond;
 
-typedef struct XglCdBlockStream_24FF78 {
+typedef struct XevDescNinth {
     u8 unk_0000[0x1800];
     XenoActorTableAlt *ringEntry[4];
     u8 pathBuffer[0x40];
@@ -1448,31 +1454,31 @@ typedef struct XglCdBlockStream_24FF78 {
     s32 unk_3F38;
     u8 unk_3F3C[0x21C];
     s32 cachedFileSize;
-} XglCdBlockStream_24FF78;
+} XevDescNinth;
 
-#define gXglCdBlockStream_24FF78 (*(XglCdBlockStream_24FF78 *) gXglCdBlockStreamStorage)
+#define gXevDescNinth (*(XevDescNinth *) gXevDesc)
 
 void xenoActorEventResetEffects(void);
-void XenoActorSetFirstWord(XenoActorSlotSecond *slot, s32 mode);
+void XenoActorSetSolverPasses(XenoActorSlotSecond *slot, s32 mode);
 
-/* For each value-list entry equal to matchValue: runs xenoActorEventResetEffects, then sends mode 30 to every slot with slotField640 set. */
-void xenoActorEventNotifySlots(void) {
+/* Cut handler: for each cut frame of the value list equal to matchValue (the global frame), resets the event effects, then sends command 30 to every slot with slotField640 set. */
+void xevHandleCut(void) {
     s32 i;
     s32 j;
 
-    for (i = 0; i < gXglCdBlockStream_24FF78.countList->count; i++) {
-        if (gXglCdBlockStream_24FF78.valueList[i] == gXglCdBlockStream_24FF78.matchValue) {
+    for (i = 0; i < gXevDescNinth.countList->count; i++) {
+        if (gXevDescNinth.valueList[i] == gXevDescNinth.matchValue) {
             xenoActorEventResetEffects();
-            for (j = 0; j < gXglCdBlockStream_24FF78.slotCount; j++) {
-                if (gXglCdBlockStream_24FF78.slots[j]->slotField640 != 0) {
-                    XenoActorSetFirstWord(gXglCdBlockStream_24FF78.slots[j], 30);
+            for (j = 0; j < gXevDescNinth.slotCount; j++) {
+                if (gXevDescNinth.slots[j]->slotField640 != 0) {
+                    XenoActorSetSolverPasses(gXevDescNinth.slots[j], 30);
                 }
             }
         }
     }
 }
 
-typedef struct XglCdBlockStream_250060 {
+typedef struct XevDescTenth {
     u8 unk_0000[0x1850];
     u8 cachedFilePath[0x84];
     XenoActorTable *currentActorRecord;
@@ -1489,9 +1495,9 @@ typedef struct XglCdBlockStream_250060 {
     s32 unk_3F50;
     u8 unk_3F54[0x204];
     s32 cachedFileSize;
-} XglCdBlockStream_250060;
+} XevDescTenth;
 
-#define gXglCdBlockStream_250060 (*(XglCdBlockStream_250060 *) gXglCdBlockStreamStorage)
+#define gXevDescTenth (*(XevDescTenth *) gXevDesc)
 
 /* Advances the two frame counters (unk_3F20, unk_3F24; both jump by 6 when flag 4 is set) unless mode is 1; every 30 ticks latches unk_3F30 into unk_3F34. */
 void xenoActorEventAdvanceFrame(s32 mode) {
@@ -1499,18 +1505,18 @@ void xenoActorEventAdvanceFrame(s32 mode) {
     s32 savedTick;
 
     if (mode != 1) {
-        savedCounter = gXglCdBlockStream_250060.unk_3F20;
-        savedTick = gXglCdBlockStream_250060.unk_3F24;
-        gXglCdBlockStream_250060.unk_3F24 = savedTick + 1;
-        gXglCdBlockStream_250060.unk_3F20 = savedCounter + 1;
-        if ((gXglCdBlockStream_250060.unk_3F50 & 4) != 0) {
-            gXglCdBlockStream_250060.unk_3F20 = savedCounter + 6;
-            gXglCdBlockStream_250060.unk_3F24 = savedTick + 6;
+        savedCounter = gXevDescTenth.unk_3F20;
+        savedTick = gXevDescTenth.unk_3F24;
+        gXevDescTenth.unk_3F24 = savedTick + 1;
+        gXevDescTenth.unk_3F20 = savedCounter + 1;
+        if ((gXevDescTenth.unk_3F50 & 4) != 0) {
+            gXevDescTenth.unk_3F20 = savedCounter + 6;
+            gXevDescTenth.unk_3F24 = savedTick + 6;
         }
     }
-    if ((u32) gXglCdBlockStream_250060.unk_3F24 % 30 == 0) {
-        gXglCdBlockStream_250060.unk_3F34 = gXglCdBlockStream_250060.unk_3F30;
-        gXglCdBlockStream_250060.unk_3F30 = 0;
+    if ((u32) gXevDescTenth.unk_3F24 % 30 == 0) {
+        gXevDescTenth.unk_3F34 = gXevDescTenth.unk_3F30;
+        gXevDescTenth.unk_3F30 = 0;
     }
 }
 
@@ -1542,7 +1548,7 @@ typedef struct XenoActorSlotThird {
     s32 slotKey648;
 } XenoActorSlotThird;
 
-typedef struct XglCdBlockStream_2500E0 {
+typedef struct XevDescEleventh {
     u8 unk_0000[0x1800];
     XenoActorTableFourth *ringEntry[4];
     u8 pathBuffer[0x40];
@@ -1568,9 +1574,9 @@ typedef struct XglCdBlockStream_2500E0 {
     s32 flags3F50;
     u8 unk_3F54[0x204];
     s32 cachedFileSize;
-} XglCdBlockStream_2500E0;
+} XevDescEleventh;
 
-#define gXglCdBlockStream_2500E0 (*(XglCdBlockStream_2500E0 *) gXglCdBlockStreamStorage)
+#define gXevDescEleventh (*(XevDescEleventh *) gXevDesc)
 
 s32 xglCdGetServicePending(void);
 void xglCdServiceSlotRead(void);
@@ -1585,40 +1591,40 @@ void xenoActorEventAdvanceRing(void) {
     u32 nextEntryIndex;
     s32 nextMatchValue;
 
-    currentRecord = gXglCdBlockStream_2500E0.currentActorRecord;
-    consumedInRecord = gXglCdBlockStream_2500E0.unk_3F20;
+    currentRecord = gXevDescEleventh.currentActorRecord;
+    consumedInRecord = gXevDescEleventh.unk_3F20;
     recordSpan = currentRecord->unk_08 - currentRecord->unk_04;
     if (recordSpan < (u32) consumedInRecord) {
-        gXglCdBlockStream_2500E0.unk_3F1C++;
-        nextMatchValue = gXglCdBlockStream_2500E0.matchValue + (currentRecord->unk_08 - currentRecord->unk_04 - consumedInRecord) + 1;
-        nextEntryIndex = gXglCdBlockStream_2500E0.entryIndex + 1;
-        gXglCdBlockStream_2500E0.unk_3F20 = 0;
-        gXglCdBlockStream_2500E0.entryIndex = nextEntryIndex;
-        gXglCdBlockStream_2500E0.matchValue = nextMatchValue;
+        gXevDescEleventh.unk_3F1C++;
+        nextMatchValue = gXevDescEleventh.matchValue + (currentRecord->unk_08 - currentRecord->unk_04 - consumedInRecord) + 1;
+        nextEntryIndex = gXevDescEleventh.entryIndex + 1;
+        gXevDescEleventh.unk_3F20 = 0;
+        gXevDescEleventh.entryIndex = nextEntryIndex;
+        gXevDescEleventh.matchValue = nextMatchValue;
         if (nextEntryIndex >= 4) {
-            gXglCdBlockStream_2500E0.entryIndex = 0;
+            gXevDescEleventh.entryIndex = 0;
         }
         if (xglCdGetServicePending() != 0) {
-            if (gXglCdBlockStream_2500E0.entryIndex == gXglCdBlockStream_2500E0.readIndex) {
+            if (gXevDescEleventh.entryIndex == gXevDescEleventh.readIndex) {
                 do {
                 } while (xglCdServiceIfPending() != 0);
-                if (gXglCdBlockStream_2500E0.unk_3F08 != 0) {
+                if (gXevDescEleventh.unk_3F08 != 0) {
                     xglCdServiceSlotRead();
                     do {
                     } while (xglCdServiceIfPending() != 0);
                 }
             }
         }
-        pendingRecord = gXglCdBlockStream_2500E0.pendingRecord;
-        nextRecord = gXglCdBlockStream_2500E0.ringEntry[gXglCdBlockStream_2500E0.entryIndex];
-        gXglCdBlockStream_2500E0.currentActorRecord = nextRecord;
-        if (!((u32) gXglCdBlockStream_2500E0.matchValue < (u32) (pendingRecord->unk_10 - pendingRecord->dataSize - 1))) {
-            gXglCdBlockStream_2500E0.flags3F50 |= 2;
+        pendingRecord = gXevDescEleventh.pendingRecord;
+        nextRecord = gXevDescEleventh.ringEntry[gXevDescEleventh.entryIndex];
+        gXevDescEleventh.currentActorRecord = nextRecord;
+        if (!((u32) gXevDescEleventh.matchValue < (u32) (pendingRecord->unk_10 - pendingRecord->dataSize - 1))) {
+            gXevDescEleventh.flags3F50 |= 2;
         }
     }
 }
 
-typedef struct XglCdBlockStream_250210 {
+typedef struct XevDescTwelfth {
     u8 unk_0000[0x1850];
     u8 cachedFilePath[0x84];
     XenoActorTable *currentActorRecord;
@@ -1630,44 +1636,44 @@ typedef struct XglCdBlockStream_250210 {
     u8 unk_3F34[0x4];
     s32 unk_3F38;
     u8 unk_3F3C[0x10];
-    s32 cdDriveStatus;
-    s32 cdDriveReadyStatus;
+    s32 modeWord;
+    s32 frameStatus;
     u8 unk_3F54[0x204];
     s32 cachedFileSize;
-} XglCdBlockStream_250210;
+} XevDescTwelfth;
 
-#define gXglCdBlockStream_250210 (*(XglCdBlockStream_250210 *) gXglCdBlockStreamStorage)
+#define gXevDescTwelfth (*(XevDescTwelfth *) gXevDesc)
 
-s32 func_0018F6E0(s32 soundSlotNumber);
+s32 soundSlotPositionFrames(s32 soundSlotNumber);
 s32 soundSlotStatus(s32 soundSlotNumber);
 
-/* Polls the CD drive ready bits against sound slot 1: a drift of more than 2 from unk_3F24 holds the read back; otherwise advances the event (xenoActorEventAdvanceFrame, xenoActorEventAdvanceRing) and sets ready bit 0x100. */
-void xenoActorEventPollCdDrive(s32 eventContext) {
+/* Per-step audio sync and frame advance: compares the position of sound slot 1 with the frame counter unk_3F24 and sets frame status bit 0x40 (audio ahead) or 0x80 (audio more than 2 frames behind, which holds the frame); otherwise advances the frame counters and the ring and sets frame status bit 0x100. */
+void xenoActorEventAudioSyncStep(s32 eventContext) {
     s32 mayProceed;
     s32 soundSlotValue;
-    s32 cdReadyBits;
+    s32 frameStatusBits;
     s32 slotDrift;
 
     mayProceed = 1;
-    soundSlotValue = func_0018F6E0(1);
-    cdReadyBits = gXglCdBlockStream_250210.cdDriveReadyStatus;
-    if ((cdReadyBits & 4) != 0) {
-        gXglCdBlockStream_250210.cdDriveStatus &= ~4;
+    soundSlotValue = soundSlotPositionFrames(1);
+    frameStatusBits = gXevDescTwelfth.frameStatus;
+    if ((frameStatusBits & 4) != 0) {
+        gXevDescTwelfth.modeWord &= ~4;
     }
-    gXglCdBlockStream_250210.cdDriveReadyStatus = cdReadyBits & ~0xC0;
-    if ((gXglCdBlockStream_250210.cdDriveStatus & 4) != 0) {
+    gXevDescTwelfth.frameStatus = frameStatusBits & ~0xC0;
+    if ((gXevDescTwelfth.modeWord & 4) != 0) {
         if (soundSlotStatus(1) != 5) {
-            slotDrift = soundSlotValue - gXglCdBlockStream_250210.unk_3F24;
+            slotDrift = soundSlotValue - gXevDescTwelfth.unk_3F24;
             if (slotDrift != 0) {
                 if (slotDrift > 0) {
                     if (slotDrift < 5) {
-                        gXglCdBlockStream_250210.cdDriveReadyStatus |= 0x40;
+                        gXevDescTwelfth.frameStatus |= 0x40;
                     } else {
-                        gXglCdBlockStream_250210.cdDriveReadyStatus |= 0x40;
+                        gXevDescTwelfth.frameStatus |= 0x40;
                     }
                 } else if (slotDrift < 0) {
                     if (slotDrift < -2) {
-                        gXglCdBlockStream_250210.cdDriveReadyStatus |= 0x80;
+                        gXevDescTwelfth.frameStatus |= 0x80;
                         mayProceed = 0;
                     }
                 }
@@ -1677,11 +1683,11 @@ void xenoActorEventPollCdDrive(s32 eventContext) {
     if (mayProceed != 0) {
         xenoActorEventAdvanceFrame(eventContext);
         ((void (*)(s32 eventContext)) xenoActorEventAdvanceRing)(eventContext);
-        gXglCdBlockStream_250210.cdDriveReadyStatus |= 0x100;
+        gXevDescTwelfth.frameStatus |= 0x100;
     }
 }
 
-typedef struct XglCdBlockStream_250330 {
+typedef struct XevDescThirteenth {
     u8 unk_0000[0x1850];
     u8 cachedFilePath[0x84];
     XenoActorTable *currentActorRecord;
@@ -1689,62 +1695,62 @@ typedef struct XglCdBlockStream_250330 {
     s32 unk_3F0C;
     u8 unk_3F10[0x10];
     s32 unk_3F20;
-    s32 status224;
+    s32 globalFrame;
     u8 unk_3F28[0x8];
     s32 unk_3F30;
     u8 unk_3F34[0x4];
     s32 unk_3F38;
     u8 unk_3F3C[0x10];
-    s32 cdDriveStatus;
-    s32 cdDriveReadyStatus;
+    s32 modeWord;
+    s32 frameStatus;
     u8 unk_3F54[0x204];
     s32 cachedFileSize;
-} XglCdBlockStream_250330;
+} XevDescThirteenth;
 
-#define gXglCdBlockStream_250330 (*(XglCdBlockStream_250330 *) gXglCdBlockStreamStorage)
+#define gXevDescThirteenth (*(XevDescThirteenth *) gXevDesc)
 
 void xglStudioMove(void);
-void pxySetTexMapDropAll(void);
+void pxySetTranslucentFirstAll(void);
 void pxyEnableFlag8(void);
 void xglCdPollRead(void);
 void xenoActorEventSpawnEffects(s32 mode);
 void xenoActorEventEmptyHookB(void);
 
-/* Per-frame update: when unk_3F0C is set, runs the camera, light, slot, entry, sync and CD steps in order, then polls the drive; finally sets the texture and enable flags from the ready bits. */
+/* Per-frame update: when unk_3F0C is set, runs the camera, light, slot, entry, sync and CD steps in order, then runs the audio sync; finally sets the texture and enable flags from the frame status bits. */
 void xenoActorEventFrameUpdate(s32 eventContext) {
     struct XglCamera *camera;
 
     camera = xglStudioSelectGetActiveCamera(0);
-    if (gXglCdBlockStream_250330.unk_3F0C == 0) {
+    if (gXevDescThirteenth.unk_3F0C == 0) {
         return;
     }
-    gXglCdBlockStream_250330.cdDriveReadyStatus = 0;
+    gXevDescThirteenth.frameStatus = 0;
     ((void (*)(struct XglCamera *camera, s32 eventContext)) xenoActorEventApplyCamera)(camera, eventContext);
-    ((void (*)(struct XglCamera *camera, s32 eventContext)) xenoActorEventApplyCameraTimings)(camera, eventContext);
+    ((void (*)(struct XglCamera *camera, s32 eventContext)) xevApplyRenderGlobals)(camera, eventContext);
     xglStudioMove();
     ((void (*)(s32 eventContext)) xenoActorEventSetupLights)(eventContext);
     xenoActorSlotEntriesReset();
     ((void (*)(s32 eventContext)) xenoActorEventUpdateSlots)(eventContext);
     ((void (*)(s32 eventContext)) xenoActorEventLinkSlots)(eventContext);
-    xenoActorEventApplyEntries();
-    xenoActorEventReloadEntries();
-    ((void (*)(s32 eventContext)) xenoActorEventNotifySlots)(eventContext);
+    xevApplyWind();
+    xevApplyCollision();
+    ((void (*)(s32 eventContext)) xevHandleCut)(eventContext);
     xenoActorEventSpawnEffects(eventContext);
     xenoActorEventSetSyncMode();
-    xenoActorEventSendSlotPackets(eventContext);
+    xevApplyScreenFilters(eventContext);
     xglCdServiceSlotRead();
     xglCdPollRead();
     xenoActorEventEmptyHookB();
-    xenoActorEventPollCdDrive(eventContext);
-    if ((gXglCdBlockStream_250330.cdDriveReadyStatus & 8) != 0) {
-        pxySetTexMapDropAll();
+    xenoActorEventAudioSyncStep(eventContext);
+    if ((gXevDescThirteenth.frameStatus & 8) != 0) {
+        pxySetTranslucentFirstAll();
     }
-    if ((gXglCdBlockStream_250330.cdDriveReadyStatus & 0x10) == 0) {
+    if ((gXevDescThirteenth.frameStatus & 0x10) == 0) {
         pxyEnableFlag8();
     }
 }
 
-typedef struct XglCdBlockStream_250440 {
+typedef struct XevDescFourteenth {
     u8 unk_0000[0x1850];
     u8 cachedFilePath[0x84];
     XenoActorTable *currentActorRecord;
@@ -1758,13 +1764,13 @@ typedef struct XglCdBlockStream_250440 {
     s32 unk_3F38;
     u8 unk_3F3C[0x21C];
     s32 cachedFileSize;
-} XglCdBlockStream_250440;
+} XevDescFourteenth;
 
-#define gXglCdBlockStream_250440 (*(XglCdBlockStream_250440 *) gXglCdBlockStreamStorage)
+#define gXevDescFourteenth (*(XevDescFourteenth *) gXevDesc)
 
 /* Counts the slot entries whose activeFlag is set. */
 s32 xenoActorEventCountActive(void) {
-    XglCdBlockStream_250440 *blockStream = &gXglCdBlockStream_250440;
+    XevDescFourteenth *eventDesc = &gXevDescFourteenth;
     XenoActorSlotEntry **entryList;
     XenoActorSlotEntry *slotEntry;
     u32 i;
@@ -1772,20 +1778,20 @@ s32 xenoActorEventCountActive(void) {
 
     i = 0;
     activeCount = 0;
-    if (blockStream->entryCount != 0) {
-        entryList = blockStream->entries;
+    if (eventDesc->entryCount != 0) {
+        entryList = eventDesc->entries;
         do {
             slotEntry = entryList[i];
             i++;
             if (slotEntry->activeFlag != 0) {
                 activeCount++;
             }
-        } while (i < blockStream->entryCount);
+        } while (i < eventDesc->entryCount);
     }
     return activeCount;
 }
 
-typedef struct XglCdBlockStream_250488 {
+typedef struct XevDescFifteenth {
     u8 unk_0000[0x1850];
     u8 cachedFilePath[0x84];
     XenoActorTable *currentActorRecord;
@@ -1799,13 +1805,13 @@ typedef struct XglCdBlockStream_250488 {
     s32 unk_3F38;
     u8 unk_3F3C[0x21C];
     s32 cachedFileSize;
-} XglCdBlockStream_250488;
+} XevDescFifteenth;
 
-#define gXglCdBlockStream_250488 (*(XglCdBlockStream_250488 *) gXglCdBlockStreamStorage)
+#define gXevDescFifteenth (*(XevDescFifteenth *) gXevDesc)
 
 /* Counts the slot entries whose activeFlag is clear. */
 s32 xenoActorEventCountInactive(void) {
-    XglCdBlockStream_250488 *blockStream = &gXglCdBlockStream_250488;
+    XevDescFifteenth *eventDesc = &gXevDescFifteenth;
     XenoActorSlotEntry **entryList;
     XenoActorSlotEntry *slotEntry;
     u32 i;
@@ -1813,27 +1819,29 @@ s32 xenoActorEventCountInactive(void) {
 
     i = 0;
     activeCount = 0;
-    if (blockStream->entryCount != 0) {
-        entryList = blockStream->entries;
+    if (eventDesc->entryCount != 0) {
+        entryList = eventDesc->entries;
         do {
             slotEntry = entryList[i];
             i++;
             if (slotEntry->activeFlag == 0) {
                 activeCount++;
             }
-        } while (i < blockStream->entryCount);
+        } while (i < eventDesc->entryCount);
     }
     return activeCount;
 }
 
-extern s32 D_003EB210[];
+extern s32 gXenoActorStatus210[];
 
-s32 xenoActorEventGetStatus210(void) {
-    return D_003EB210[0];
+/* Returns the first word of the table gXenoActorStatus210: the effect capacity shown as "EFF used / capacity" by the event viewer HUD. */
+s32 xenoActorEventGetEffectCapacity(void) {
+    return gXenoActorStatus210[0];
 }
 
 extern XenoActorRecord *gXenoCurrentActorRecord[];
 
+/* Returns unk_38 of the current actor record, 0 when no record is set. */
 s32 xenoActorEventGetCurrentField38(void) {
     if (!(gXenoCurrentActorRecord[0] != 0)) {
         return 0;
@@ -1841,6 +1849,7 @@ s32 xenoActorEventGetCurrentField38(void) {
     return gXenoCurrentActorRecord[0]->unk_38;
 }
 
+/* Returns unk_18 of the current actor record, 0 when no record is set. */
 s32 xenoActorEventGetCurrentField18(void) {
     if (!(gXenoCurrentActorRecord[0] != 0)) {
         return 0;
@@ -1848,6 +1857,7 @@ s32 xenoActorEventGetCurrentField18(void) {
     return gXenoCurrentActorRecord[0]->unk_18;
 }
 
+/* Returns unk_30 of the current actor record, 0 when no record is set. */
 s32 xenoActorEventGetCurrentField30(void) {
     if (!(gXenoCurrentActorRecord[0] != 0)) {
         return 0;
@@ -1867,7 +1877,7 @@ typedef struct XenoActorSlotEntryAlt {
     s32 unk_644;
 } XenoActorSlotEntryAlt;
 
-typedef struct XglCdBlockStream_250540 {
+typedef struct XevDescSixteenth {
     u8 unk_0000[0x1800];
     s32 unk_1800;
     u8 unk_1804[0xC];
@@ -1889,22 +1899,22 @@ typedef struct XglCdBlockStream_250540 {
     s32 unk_3F50;
     u8 unk_3F54[0x204];
     s32 cachedFileSize;
-} XglCdBlockStream_250540;
+} XevDescSixteenth;
 
-#define gXglCdBlockStream_250540 (*(XglCdBlockStream_250540 *) gXglCdBlockStreamStorage)
+#define gXevDescSixteenth (*(XevDescSixteenth *) gXevDesc)
 
-/* Returns 1 + the index of the boundary interval (unk_3F2C table) that holds unk_3F24; -1 when the table is empty. */
-s32 xenoActorEventFindTableInterval(void) {
+/* Returns the current cut number: 1 + the index of the cut interval (boundary table unk_3F2C) that holds the global frame unk_3F24; -1 when the table is empty. */
+s32 xevCurrentCut(void) {
     s32 i;
     u32 *boundaryTable;
     u32 position;
 
-    if (gXglCdBlockStream_250540.entryCount == 0 || gXglCdBlockStream_250540.unk_3F28 == 0) {
+    if (gXevDescSixteenth.entryCount == 0 || gXevDescSixteenth.unk_3F28 == 0) {
         return -1;
     }
-    for (i = 0; i < *(s32 *) gXglCdBlockStream_250540.unk_3F28 - 1; i++) {
-        boundaryTable = (u32 *) gXglCdBlockStream_250540.unk_3F2C;
-        position = gXglCdBlockStream_250540.unk_3F24;
+    for (i = 0; i < *(s32 *) gXevDescSixteenth.unk_3F28 - 1; i++) {
+        boundaryTable = (u32 *) gXevDescSixteenth.unk_3F2C;
+        position = gXevDescSixteenth.unk_3F24;
         if (position >= boundaryTable[i] && position < boundaryTable[i + 1]) {
             return i + 1;
         }
@@ -1912,22 +1922,25 @@ s32 xenoActorEventFindTableInterval(void) {
     return i + 1;
 }
 
-extern s32 gXglCdDriveReadyStatus[];
-extern u8 D_004C8414[];
+extern s32 gXevFrameStatus[];
+extern u8 gRenderStateBlockTail[];
 
-s32 xenoActorEventIsReadyFlagSet(void) {
-    if (!(!(gXglCdDriveReadyStatus[0] & 0x80))) {
+/* Four-blank pacing test: returns 0 when frame status bit 0x80 (audio behind) is set, otherwise whether the render state byte gRenderStateBlockTail[0] (+0x84) is non-zero. */
+s32 xevHalfRateMode(void) {
+    if (!(!(gXevFrameStatus[0] & 0x80))) {
         return 0;
     }
-    return D_004C8414[0] != 0;
+    return gRenderStateBlockTail[0] != 0;
 }
 
-extern s32 D_003EB224[];
+extern s32 gXenoActorStatus224[];
 
-s32 xenoActorEventGetStatus224(void) {
-    return D_003EB224[0];
+/* Returns the global frame of the event: the first word of gXenoActorStatus224 (+0x3F24 of the descriptor). */
+s32 xevGetGlobalFrame(void) {
+    return gXenoActorStatus224[0];
 }
 
+/* Returns rangeEnd - rangeBegin of the current actor range, 0 when no range is set. */
 s32 xenoActorEventGetCurrentRangeLength(void) {
     if (!(gXenoCurrentActorRange[0] != 0)) {
         return 0;
@@ -1935,71 +1948,83 @@ s32 xenoActorEventGetCurrentRangeLength(void) {
     return gXenoCurrentActorRange[0]->rangeEnd - gXenoCurrentActorRange[0]->rangeBegin;
 }
 
-void xenoActorEventAdvanceCounters(void)
-{
-    XglCdBlockStream *blockStream = &gXglCdBlockStream;
-    s32 nextA;
-    s32 nextB;
-    nextA = blockStream->unk_3F30 + 1;
-    nextB = blockStream->unk_3F38 + 1;
-    blockStream->unk_3F38 = nextB;
-    blockStream->unk_3F30 = nextA;
+/* Increments the two extra-update counters unk_3F30 and unk_3F38 of the event descriptor by one each. */
+void xenoActorEventAdvanceCounters(void) {
+    XevDesc *eventDesc = &gEventDesc;
+    s32 advancedCounter30;
+    s32 advancedCounter38;
+
+    advancedCounter30 = eventDesc->unk_3F30 + 1;
+    advancedCounter38 = eventDesc->unk_3F38 + 1;
+    eventDesc->unk_3F38 = advancedCounter38;
+    eventDesc->unk_3F30 = advancedCounter30;
 }
 
-extern s32 D_003EB234[];
+extern s32 gXenoActorStatus234[];
 
-s32 xenoActorEventGetStatus234(void) {
-    return D_003EB234[0];
+/* Returns the descriptor counter word gXenoActorStatus234 (the DISP counter of the debug HUD). */
+s32 xevGetDisplayCounter(void) {
+    return gXenoActorStatus234[0];
 }
 
-extern s32 D_003EB238[];
+extern s32 gXenoActorStatus238[];
 
+/* Returns the word gXenoActorStatus238 (no caller reads it). */
 s32 xenoActorEventGetStatus238(void) {
-    return D_003EB238[0];
+    return gXenoActorStatus238[0];
 }
 
-extern s32 D_003EB23C[];
+extern s32 gXenoActorEventStatusWord[];
 
-s32 xenoActorEventGetStatus23C(void) {
-    return D_003EB23C[0];
+/* Returns the word gXenoActorEventStatusWord, a size in bytes that the event viewer HUD shows in megabytes (one of the three terms of its MEM line). */
+s32 xenoActorEventGetMemorySizeA(void) {
+    return gXenoActorEventStatusWord[0];
 }
 
-extern s32 D_003EB240[];
+extern s32 gXenoActorStatus240[];
 
-s32 xenoActorEventGetStatus240(void) {
-    return D_003EB240[0];
+/* Returns the word gXenoActorStatus240, a size in bytes that the event viewer HUD shows in megabytes (second term of its MEM line). */
+s32 xenoActorEventGetMemorySizeB(void) {
+    return gXenoActorStatus240[0];
 }
 
-extern s32 D_003EB244[];
+extern s32 gXenoActorStatus244[];
 
-s32 xenoActorEventGetStatus244(void) {
-    return D_003EB244[0];
+/* Returns the word gXenoActorStatus244, a size in bytes that the event viewer HUD shows in megabytes (third term of its MEM line). */
+s32 xenoActorEventGetMemorySizeC(void) {
+    return gXenoActorStatus244[0];
 }
 
-extern s32 D_003EB248[];
+extern s32 gXenoActorStatus248[];
 
-s32 xenoActorEventGetStatus248(void) {
-    return D_003EB248[0];
+/* Returns the word gXenoActorStatus248, the memory size in bytes that the event viewer HUD shows in megabytes in game mode. */
+s32 xenoActorEventGetGameModeMemorySize(void) {
+    return gXenoActorStatus248[0];
 }
 
-extern s32 gXglCdDriveStatus[];
+extern s32 gXevMode[];
 
-s32 xglCdDriveStatusLowBitSet(void) {
-    return gXglCdDriveStatus[0] & 1;
+/* Returns bit 0x1 of the event mode word gXevMode (game mode; non-zero when set). */
+s32 xevModeIsGame(void) {
+    return gXevMode[0] & 1;
 }
 
-s32 xglCdDriveStatusFifthBitSet(void) {
-    return gXglCdDriveStatus[0] & 0x20;
+/* Returns bit 0x20 of the event mode word gXevMode (loose files; non-zero when set). */
+s32 xevModeLooseFiles(void) {
+    return gXevMode[0] & 0x20;
 }
 
+/* Empty hook (no body). */
 void xenoActorEventEmptyHookA(void) {
 
 }
 
-s32 xglCdDriveReadyStatusLowBitSet(void) {
-    return gXglCdDriveReadyStatus[0] & 1;
+/* Returns bit 0x1 of the frame status word gXevFrameStatus (non-zero when set). */
+s32 xevFrameStatusLowBitSet(void) {
+    return gXevFrameStatus[0] & 1;
 }
 
+/* Returns the current actor record data address plus 0xB0, 0 when no record is set. */
 s32 xenoActorEventGetCurrentDataBase(void) {
     if (!(gXenoCurrentActorRecord[0] != 0)) {
         return 0;
@@ -2007,12 +2032,14 @@ s32 xenoActorEventGetCurrentDataBase(void) {
     return gXenoCurrentActorRecord[0]->actorDataAddress + 0xB0;
 }
 
+/* Empty hook (no body). */
 void xenoActorEventEmptyHookB(void) {
 
 }
 
 s32 strcmp();
 
+/* Classifies an event id string: 1 for "ee200_000", 2 for "ee200_001", 0 otherwise. */
 s32 xenoActorEventClassifyId(s32 id) {
     if (strcmp(id, "ee200_000") == 0) {
         return 1;
@@ -2039,30 +2066,32 @@ void xenoActorEventResetEffects(void) {
     }
 }
 
-void xenoActorEventRunStep(void) {
+/* Only resets the event effects (xenoActorEventResetEffects); there is no event step in it. */
+void xevResetEffectsOnReset(void) {
     xenoActorEventResetEffects();
 }
 
 
-const char D_00550CB8[8] = "pRg";
+const char gAssertPRgName[8] = "pRg";
 
-unsigned char gXglCdBlockStreamStorage[6160] = { 0 };
-unsigned char D_003E8B10[64] = { 0 };
+unsigned char gXevDesc[6160] = { 0 };
+unsigned char gXenoActorBufferA[64] = { 0 };
 unsigned char gXenoActorBufferB[64] = { 0 };
 unsigned char gXenoActorBufferC[64] = { 0 };
 XenoActorRange *gXenoCurrentActorRange[] = { 0 };
 XenoActorRecord *gXenoCurrentActorRecord[139] = { 0 };
 unsigned char gXenoActorEffectRecords[9224] = { 0 };
 s32 xglCdPendingReadStage[2] = { 0 };
-s32 D_003EB210[5] = { 0 };
-s32 D_003EB224[4] = { 0 };
-s32 D_003EB234[] = { 0 };
-s32 D_003EB238[] = { 0 };
-s32 D_003EB23C[] = { 0 };
-s32 D_003EB240[] = { 0 };
-s32 D_003EB244[] = { 0 };
-s32 D_003EB248[] = { 0 };
-s32 gXglCdDriveStatus[] = { 0 };
-s32 gXglCdDriveReadyStatus[] = { 0 };
+s32 gXenoActorStatus210[5] = { 0 };
+s32 gXenoActorStatus224[4] = { 0 };
+s32 gXenoActorStatus234[] = { 0 };
+s32 gXenoActorStatus238[] = { 0 };
+s32 gXenoActorEventStatusWord[] = { 0 };
+s32 gXenoActorStatus240[] = { 0 };
+s32 gXenoActorStatus244[] = { 0 };
+s32 gXenoActorStatus248[] = { 0 };
+s32 gXevMode[] = { 0 };
+s32 gXevFrameStatus[] = { 0 };
+/* One matrix table pointer per resource source; only the first 128 entries are cleared and used. */
 XenoMatrix *gXenoActorMatrixTable[130] = { 0 };
-s32 D_003EB45C[9] = { 0 };
+s32 gXenoActorEventStatusTable[9] = { 0 };

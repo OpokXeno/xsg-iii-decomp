@@ -16,32 +16,32 @@
 /* Entry numbers and strides of the text tables. */
 #define UNIT_NAME_OFFSET 0x16           /* s16 name offset of a unit record; BattleStats leaves it unmodeled */
 #define COMMAND_TEXT_SIZE 0x20
+#define ARTS_TEXT_SIZE 0x28
+#define ETHER_TEXT_SIZE 0x20
+#define SPECIAL_TEXT_SIZE 0x28
 #define ITEM_TEXT_SIZE 0x28
-#define SLOT_TEXT_SIZE 0x20
-#define ACTION_TEXT_SIZE 0x28
-#define BATTLE_SLOT_TEXT_SIZE 0x28
 #define POOL_TEXT_SIZE 0x14
-#define TARGET_TEXT_SIZE 0x14
-#define TEMPLATE_TEXT_SIZE 0x1C
-#define PROFILE_TEXT_SIZE 0x18
-#define DEF_TEXT_SIZE 0x14
-#define SEQUENCE_TEXT_SIZE 0x14
-#define EFFECT_TEXT_SIZE 0x14
-#define MOTION_TEXT_SIZE 0x18
+#define ACCESSORY_TEXT_SIZE 0x14
+#define WEAPON_TEXT_SIZE 0x1C
+#define ARMOR_TEXT_SIZE 0x18
+#define ES_FRAME_TEXT_SIZE 0x14
+#define ES_GENERATOR_TEXT_SIZE 0x14
+#define ES_CPU_TEXT_SIZE 0x14
+#define ES_DISK_TEXT_SIZE 0x18
 
 /* Kinds of battleCommandNameByKind and battleRecordNameByKind. */
-#define COMMAND_KIND_SLOT 1
-#define COMMAND_KIND_ITEM 2
-#define COMMAND_KIND_ACTION 3
+#define COMMAND_KIND_ETHER 1
+#define COMMAND_KIND_ARTS 2
+#define COMMAND_KIND_SPECIAL 3
 #define COMMAND_KIND_POOL 4
-#define RECORD_KIND_BATTLE_SLOT 1
-#define RECORD_KIND_TEMPLATE 2
-#define RECORD_KIND_PROFILE 3
-#define RECORD_KIND_TARGET 4
-#define RECORD_KIND_DEF 5
-#define RECORD_KIND_SEQUENCE 6
-#define RECORD_KIND_EFFECT 7
-#define RECORD_KIND_MOTION 8
+#define RECORD_KIND_ITEM 1
+#define RECORD_KIND_WEAPON 2
+#define RECORD_KIND_ARMOR 3
+#define RECORD_KIND_ACCESSORY 4
+#define RECORD_KIND_ES_FRAME 5
+#define RECORD_KIND_ES_GENERATOR 6
+#define RECORD_KIND_ES_CPU 7
+#define RECORD_KIND_ES_DISK 8
 #define RECORD_KIND_SMALL 9
 
 /* A pool text record: the name and description offsets, then the unmodeled rest of the 0x14 bytes. */
@@ -102,55 +102,55 @@ char *battleChunkedEntryTextGet(s32 entryNumber, s32 textField)
     return battleNameOrHelpGet(sectionTable, (s16 *) (sectionTable + entryNumber * COMMAND_TEXT_SIZE), textField);
 }
 
-/* The name or description of an item. */
-char *battleItemEntryTextGet(s32 entryNumber, s32 textField)
+/* The name or description of an Arts record (section 0x24). */
+char *battleArtsEntryTextGet(s32 entryNumber, s32 textField)
 {
     u8 *sectionTable;
 
     if (entryNumber == 0) {
         return 0;
     }
-    sectionTable = battleDataSectionGet(SECTION_ITEM);
+    sectionTable = battleDataSectionGet(SECTION_ARTS);
+    return battleNameOrHelpGet(sectionTable, (s16 *) (sectionTable + (entryNumber - 1) * ARTS_TEXT_SIZE), textField);
+}
+
+/* The name or description of an Ether record (section 0x20). */
+char *battleEtherEntryTextGet(s32 entryNumber, s32 textField)
+{
+    u8 *sectionTable;
+
+    if (entryNumber == 0) {
+        return 0;
+    }
+    sectionTable = battleDataSectionGet(SECTION_ETHER);
+    return battleNameOrHelpGet(sectionTable, (s16 *) (sectionTable + (entryNumber - 1) * ETHER_TEXT_SIZE), textField);
+}
+
+/* The name or description of a special move record (section 0x28). */
+char *battleSpecialEntryTextGet(s32 entryNumber, s32 textField)
+{
+    u8 *sectionTable;
+
+    if (entryNumber == 0) {
+        return 0;
+    }
+    sectionTable = battleDataSectionGet(SECTION_SPECIAL);
+    return battleNameOrHelpGet(sectionTable, (s16 *) (sectionTable + (entryNumber - 1) * SPECIAL_TEXT_SIZE), textField);
+}
+
+/* The name or description of an item record (section 0x2C). */
+char *battleItemRecordTextGet(s32 entryNumber, s32 textField)
+{
+    u8 *sectionTable;
+
+    if (entryNumber == 0) {
+        return 0;
+    }
+    sectionTable = battleDataSectionGet(SECTION_BATTLE_ITEM);
     return battleNameOrHelpGet(sectionTable, (s16 *) (sectionTable + (entryNumber - 1) * ITEM_TEXT_SIZE), textField);
 }
 
-/* The name or description of a slot. */
-char *battleSlotEntryTextGet(s32 entryNumber, s32 textField)
-{
-    u8 *sectionTable;
-
-    if (entryNumber == 0) {
-        return 0;
-    }
-    sectionTable = battleDataSectionGet(SECTION_SLOT);
-    return battleNameOrHelpGet(sectionTable, (s16 *) (sectionTable + (entryNumber - 1) * SLOT_TEXT_SIZE), textField);
-}
-
-/* The name or description of an action. */
-char *battleActionEntryTextGet(s32 entryNumber, s32 textField)
-{
-    u8 *sectionTable;
-
-    if (entryNumber == 0) {
-        return 0;
-    }
-    sectionTable = battleDataSectionGet(SECTION_ACTION);
-    return battleNameOrHelpGet(sectionTable, (s16 *) (sectionTable + (entryNumber - 1) * ACTION_TEXT_SIZE), textField);
-}
-
-/* The name or description of a battle slot. */
-char *battleSlotTextGet(s32 entryNumber, s32 textField)
-{
-    u8 *sectionTable;
-
-    if (entryNumber == 0) {
-        return 0;
-    }
-    sectionTable = battleDataSectionGet(SECTION_BATTLE_SLOT);
-    return battleNameOrHelpGet(sectionTable, (s16 *) (sectionTable + (entryNumber - 1) * BATTLE_SLOT_TEXT_SIZE), textField);
-}
-
-/* The name or description of a pool entry (the 0x14-byte text records). */
+/* The name or description of a passive skill, the "pool item" of the code (the 0x14-byte text records). */
 char *battlePoolEntryTextGet(s32 entryNumber, s32 textField)
 {
     u8 *sectionTable;
@@ -165,88 +165,88 @@ char *battlePoolEntryTextGet(s32 entryNumber, s32 textField)
     return (char *) sectionTable + ((PoolTextRecord *) sectionTable)[entryNumber - 1].nameOffset;
 }
 
-/* The name or description of a target entry. */
-char *battleTargetEntryTextGet(s32 entryNumber, s32 textField)
+/* The name or description of an accessory record. */
+char *battleAccessoryEntryTextGet(s32 entryNumber, s32 textField)
 {
     u8 *sectionTable;
 
     if (entryNumber == 0) {
         return 0;
     }
-    sectionTable = battleDataSectionGet(SECTION_TARGET);
-    return battleNameOrHelpGetB(sectionTable, (s16 *) (sectionTable + (entryNumber - 1) * TARGET_TEXT_SIZE), textField);
+    sectionTable = battleDataSectionGet(SECTION_ACCESSORY);
+    return battleNameOrHelpGetB(sectionTable, (s16 *) (sectionTable + (entryNumber - 1) * ACCESSORY_TEXT_SIZE), textField);
 }
 
-/* The name or description of a template entry. */
-char *battleTemplateEntryTextGet(s32 entryNumber, s32 textField)
+/* The name or description of a weapon record. */
+char *battleWeaponEntryTextGet(s32 entryNumber, s32 textField)
 {
     u8 *sectionTable;
 
     if (entryNumber == 0) {
         return 0;
     }
-    sectionTable = battleDataSectionGet(SECTION_TEMPLATE);
-    return battleNameOrHelpGetB(sectionTable, (s16 *) (sectionTable + (entryNumber - 1) * TEMPLATE_TEXT_SIZE), textField);
+    sectionTable = battleDataSectionGet(SECTION_WEAPON);
+    return battleNameOrHelpGetB(sectionTable, (s16 *) (sectionTable + (entryNumber - 1) * WEAPON_TEXT_SIZE), textField);
 }
 
-/* The name or description of a profile entry. */
-char *battleProfileEntryTextGet(s32 entryNumber, s32 textField)
+/* The name or description of an armor record. */
+char *battleArmorEntryTextGet(s32 entryNumber, s32 textField)
 {
     u8 *sectionTable;
 
     if (entryNumber == 0) {
         return 0;
     }
-    sectionTable = battleDataSectionGet(SECTION_PROFILE);
-    return battleNameOrHelpGetB(sectionTable, (s16 *) (sectionTable + (entryNumber - 1) * PROFILE_TEXT_SIZE), textField);
+    sectionTable = battleDataSectionGet(SECTION_ARMOR);
+    return battleNameOrHelpGetB(sectionTable, (s16 *) (sectionTable + (entryNumber - 1) * ARMOR_TEXT_SIZE), textField);
 }
 
-/* The name or description of a def entry. */
-char *battleDefEntryTextGet(s32 entryNumber, s32 textField)
+/* The name or description of an E.S. frame record. */
+char *battleEsFrameEntryTextGet(s32 entryNumber, s32 textField)
 {
     u8 *sectionTable;
 
     if (entryNumber == 0) {
         return 0;
     }
-    sectionTable = battleDataSectionGet(SECTION_DEF);
-    return battleNameOrHelpGetB(sectionTable, (s16 *) (sectionTable + (entryNumber - 1) * DEF_TEXT_SIZE), textField);
+    sectionTable = battleDataSectionGet(SECTION_ES_FRAME);
+    return battleNameOrHelpGetB(sectionTable, (s16 *) (sectionTable + (entryNumber - 1) * ES_FRAME_TEXT_SIZE), textField);
 }
 
-/* The name or description of a sequence entry. */
-char *battleSequenceEntryTextGet(s32 entryNumber, s32 textField)
+/* The name or description of an E.S. generator record. */
+char *battleEsGeneratorEntryTextGet(s32 entryNumber, s32 textField)
 {
     u8 *sectionTable;
 
     if (entryNumber == 0) {
         return 0;
     }
-    sectionTable = battleDataSectionGet(SECTION_SEQUENCE);
-    return battleNameOrHelpGetB(sectionTable, (s16 *) (sectionTable + (entryNumber - 1) * SEQUENCE_TEXT_SIZE), textField);
+    sectionTable = battleDataSectionGet(SECTION_ES_GENERATOR);
+    return battleNameOrHelpGetB(sectionTable, (s16 *) (sectionTable + (entryNumber - 1) * ES_GENERATOR_TEXT_SIZE), textField);
 }
 
-/* The name or description of an effect entry. */
-char *battleEffectEntryTextGet(s32 entryNumber, s32 textField)
+/* The name or description of an E.S. CPU record. */
+char *battleEsCpuEntryTextGet(s32 entryNumber, s32 textField)
 {
     u8 *sectionTable;
 
     if (entryNumber == 0) {
         return 0;
     }
-    sectionTable = battleDataSectionGet(SECTION_EFFECT);
-    return battleNameOrHelpGetB(sectionTable, (s16 *) (sectionTable + (entryNumber - 1) * EFFECT_TEXT_SIZE), textField);
+    sectionTable = battleDataSectionGet(SECTION_ES_CPU);
+    return battleNameOrHelpGetB(sectionTable, (s16 *) (sectionTable + (entryNumber - 1) * ES_CPU_TEXT_SIZE), textField);
 }
 
-/* The name or description of a motion entry. */
-char *battleMotionEntryTextGet(s32 entryNumber, s32 textField)
+/* The name or description of an E.S. disk record. */
+char *battleEsDiskEntryTextGet(s32 entryNumber, s32 textField)
 {
     u8 *sectionTable;
 
     if (entryNumber == 0) {
         return 0;
     }
-    sectionTable = battleDataSectionGet(SECTION_MOTION);
-    return battleNameOrHelpGetB(sectionTable, (s16 *) (sectionTable + (entryNumber - 1) * MOTION_TEXT_SIZE), textField);
+    sectionTable = battleDataSectionGet(SECTION_ES_DISK);
+    return battleNameOrHelpGetB(sectionTable, (s16 *) (sectionTable + (entryNumber - 1) * ES_DISK_TEXT_SIZE), textField);
 }
 
 /* Returns the string with the given id (0 for id 0); the sectionTable of s16 offsets sits at base + id * 2 - 2. */
@@ -276,8 +276,8 @@ char *battlePairEntryTextGet(s32 pairSet, s32 entryNumber, s32 textField)
     return (char *) sectionTable + ((TextPairRecord *) sectionTable)[entryNumber].nameOffset;
 }
 
-/* The name or description of a small entry. */
-char *battleSmallEntryTextGet(s32 entryNumber, s32 textField)
+/* The name or description of a key item (section 0x74). */
+char *battleKeyItemTextGet(s32 entryNumber, s32 textField)
 {
     u8 *sectionTable;
 
@@ -297,14 +297,14 @@ char *battleCommandNameByKind(s32 textKind, s32 entryNumber)
     char *text;
 
     switch (textKind) {
-    case COMMAND_KIND_SLOT:
-        text = battleSlotEntryTextGet(entryNumber, 0);
+    case COMMAND_KIND_ETHER:
+        text = battleEtherEntryTextGet(entryNumber, 0);
         break;
-    case COMMAND_KIND_ITEM:
-        text = battleItemEntryTextGet(entryNumber, 0);
+    case COMMAND_KIND_ARTS:
+        text = battleArtsEntryTextGet(entryNumber, 0);
         break;
-    case COMMAND_KIND_ACTION:
-        text = battleActionEntryTextGet(entryNumber, 0);
+    case COMMAND_KIND_SPECIAL:
+        text = battleSpecialEntryTextGet(entryNumber, 0);
         break;
     case COMMAND_KIND_POOL:
         text = battlePoolEntryTextGet(entryNumber, 0);
@@ -322,32 +322,32 @@ char *battleRecordNameByKind(s32 textKind, s32 entryNumber)
     char *text;
 
     switch (textKind) {
-    case RECORD_KIND_BATTLE_SLOT:
-        text = battleSlotTextGet(entryNumber, 0);
+    case RECORD_KIND_ITEM:
+        text = battleItemRecordTextGet(entryNumber, 0);
         break;
-    case RECORD_KIND_TEMPLATE:
-        text = battleTemplateEntryTextGet(entryNumber, 0);
+    case RECORD_KIND_WEAPON:
+        text = battleWeaponEntryTextGet(entryNumber, 0);
         break;
-    case RECORD_KIND_PROFILE:
-        text = battleProfileEntryTextGet(entryNumber, 0);
+    case RECORD_KIND_ARMOR:
+        text = battleArmorEntryTextGet(entryNumber, 0);
         break;
-    case RECORD_KIND_TARGET:
-        text = battleTargetEntryTextGet(entryNumber, 0);
+    case RECORD_KIND_ACCESSORY:
+        text = battleAccessoryEntryTextGet(entryNumber, 0);
         break;
-    case RECORD_KIND_DEF:
-        text = battleDefEntryTextGet(entryNumber, 0);
+    case RECORD_KIND_ES_FRAME:
+        text = battleEsFrameEntryTextGet(entryNumber, 0);
         break;
-    case RECORD_KIND_SEQUENCE:
-        text = battleSequenceEntryTextGet(entryNumber, 0);
+    case RECORD_KIND_ES_GENERATOR:
+        text = battleEsGeneratorEntryTextGet(entryNumber, 0);
         break;
-    case RECORD_KIND_EFFECT:
-        text = battleEffectEntryTextGet(entryNumber, 0);
+    case RECORD_KIND_ES_CPU:
+        text = battleEsCpuEntryTextGet(entryNumber, 0);
         break;
-    case RECORD_KIND_MOTION:
-        text = battleMotionEntryTextGet(entryNumber, 0);
+    case RECORD_KIND_ES_DISK:
+        text = battleEsDiskEntryTextGet(entryNumber, 0);
         break;
     case RECORD_KIND_SMALL:
-        text = battleSmallEntryTextGet(entryNumber, 0);
+        text = battleKeyItemTextGet(entryNumber, 0);
         break;
     default:
         text = 0;

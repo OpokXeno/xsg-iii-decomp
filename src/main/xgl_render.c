@@ -22,6 +22,7 @@ typedef int s32;
 extern u8 gStateExchangeEnabled;
 extern s8 gStateExchangeOverride;
 
+/* Turns the state exchange off and clears its override; returns whether it was on. */
 u8 stateExchangeOff(void) {
     s32 wasEnabled;
 
@@ -31,6 +32,7 @@ u8 stateExchangeOff(void) {
     return wasEnabled;
 }
 
+/* Turns the state exchange on and sets its override; returns whether it was on before. */
 u8 stateExchangeOn(void) {
     s32 wasEnabled;
 
@@ -40,16 +42,19 @@ u8 stateExchangeOn(void) {
     return wasEnabled;
 }
 
+/* Clears the state exchange override flag. */
 void stateExchangeOverrideClear(void) {
     gStateExchangeOverride = 0;
 }
 
+/* Sets the state exchange override flag. */
 void stateExchangeOverrideSet(void) {
     gStateExchangeOverride = 1;
 }
 
-s32 xglRenderMovieIsActive(void) {
-    return gRenderStateBlock.movieMode != 0;
+/* Nonzero while the render state is in the scaled display mode (scaledDisplayMode set by xglRenderScaledBegin or the mode switch). */
+s32 xglRenderScaledModeIsOn(void) {
+    return gRenderStateBlock.scaledDisplayMode != 0;
 }
 
 int FlushCache(int);
@@ -374,7 +379,7 @@ unsigned char xglRenderLocked = 0;
 unsigned char xglRenderClearSkip = 0;
 s8 gStateExchangeOverride = 0;
 unsigned char xglRenderHeld = 0;
-static unsigned char sMovieFrameParity = 0;
+static unsigned char sStretchFrameParity = 0;
 signed char gVsyncsPerFrame = 0;
 int xglRenderMoveCount = 0;
 int LoopCount = 0;
@@ -384,12 +389,12 @@ volatile unsigned int gVsyncsSinceFlip = 0;
 s32 xglRenderIoActive = 0;
 
 /* .data of xgl_render (0x004C7E40..0x004C83A8, the GS packet templates and the render state), in address order. */
-u64 D_004C7E40[12] = {
+u64 gXglRenderCopyDisplayPacket[12] = {
     0x1000000000008004ULL, 14, 0x80E0000081C00ULL, 80, 0, 81, 0x1C000000200ULL, 82,
     2, 83, 0, 0
 };
-/* The movie TEX0 packet (13 quadwords): xglRenderMovieTex0Send sends the first 4, then 7 from quadword 6. */
-u64 xglRenderMovieTex0Packet[13][2] = {
+/* The line-blend TEX0 packet (13 quadwords): xglRenderLineBlendSend sends the first 4, then 7 from quadword 6. */
+u64 gXglRenderLineBlendPacket[13][2] = {
     { 0xB0AB400000008001ULL, 0x53531EEEEEEULL },
     { 0, 63 },
     { 0x6FC007FC00AULL, 8 },
@@ -464,6 +469,7 @@ int xglRenderVSyncCallback(void) {
 extern volatile unsigned int gVsyncsSinceFlip;
 /* VSync INTC callback: increments the flip and tick counters, records whether the GIF/VIF1 path * is still busy once the frame interval has elapsed, advances ADXM VInt, and exits the handler. */ int xglRenderVSyncCallback(void);
 
+/* Installs xglRenderVSyncCallback as the VSync callback and clears the VSync flip counter. */
 void xglRenderSyncInit(void) {
     sceGsSyncVCallback(xglRenderVSyncCallback);
     gVsyncsSinceFlip = 0;
@@ -471,11 +477,14 @@ void xglRenderSyncInit(void) {
 
 extern signed char gVsyncsPerFrame;
 /* Scaffold labels of the callees (config has no name for them). */
-void func_001337B8(void);
-void func_002F32B8(void);
-void func_002F3118(int, int, int, int);
+void mwPlyExecServer(void);
+void xglRenderResetPath(void);
+void xglRenderResetGraph(int, int, int, int);
 int sceGsSyncPath(int, int);
 
+/* Waits for the render path to drain and for the VSync count to reach the frame interval. When the path is still busy
+ * after the poll limit, it resets the DMAC channels and the path, sends a 7-quadword GIF packet built in the scratchpad
+ * (display base, previous display base, PSM), then clears the VSync count. */
 void xglRenderSyncWait(void)
 {
     u64 *packet;
@@ -503,7 +512,7 @@ void xglRenderSyncWait(void)
                 break;
             }
         }
-        func_001337B8();
+        mwPlyExecServer();
     }
 
     if (pathBusy != 0) {
@@ -511,8 +520,8 @@ void xglRenderSyncWait(void)
         *D1_CHCR = 0;
         *D2_CHCR = 0;
         *D_ENABLEW = 0;
-        func_002F32B8();
-        func_002F3118(1, 0, 0, 0);
+        xglRenderResetPath();
+        xglRenderResetGraph(1, 0, 0, 0);
         sceGsSyncPath(0, 0);
 
         packet = (u64 *) SCRATCHPAD_BASE;
@@ -605,42 +614,47 @@ void xglRenderBuildDrawEnv(void) {
 }
 
 /* Scaffold labels of the two callees (config has no name for them, and the sync and put calls keep them). */
-void func_002E7348(void *start, void *end);
-void func_002F3808(GsDrawEnv *env);
+void cacheWritebackRange(void *start, void *end);
+void xglRenderPutDrawEnv(GsDrawEnv *env);
 
+/* Points both draw contexts at the previous display base and the z-buffer base, then syncs the data cache over the
+ * packet and sends it with sceGsPutDrawEnv. */
 void xglRenderDrawEnvMove(void)
 {
     gXglRenderDrawPacket.env.firstFrame.fbp = gRenderStateBlock.prev_dispfb_base;
     gXglRenderDrawPacket.env.secondFrame.fbp = gRenderStateBlock.prev_dispfb_base;
     gXglRenderDrawPacket.env.firstZbuf.zbp = gRenderStateBlock.zbuf_base;
     gXglRenderDrawPacket.env.secondZbuf.zbp = gRenderStateBlock.zbuf_base;
-    func_002E7348(&gXglRenderDrawPacket, &gXglRenderDrawPacket + 1);
-    func_002F3808(&gXglRenderDrawPacket.env);
+    cacheWritebackRange(&gXglRenderDrawPacket, &gXglRenderDrawPacket + 1);
+    xglRenderPutDrawEnv(&gXglRenderDrawPacket.env);
 }
 
-/* The movie display mode: 640x448 (NTSC) or 640x512 (PAL) in PSMCT16. */
+/* The scaled display mode, the normal mode of the game: 640x448 (NTSC) or 640x512 (PAL) in PSMCT16. */
 
-#define RENDER_MOVIE_DISPLAY_WIDTH 0x280
+#define RENDER_SCALED_DISPLAY_WIDTH 0x280
 #define RENDER_PAGE_TEXTURE 0x1C0
+#define RENDER_DISPLAY_HEIGHT 0x1C0
+#define GS_PSMCT16 2
+#define RENDER_DEFAULT_VSYNCS 2
 
-#define RENDER_MOVIE_DISPLAY_HEIGHT_PAL 0x200
+#define RENDER_SCALED_DISPLAY_HEIGHT_PAL 0x200
 /* PMODE bits cleared after the default setup: the second circuit and the blend source (ALP from PMODE). */
 #define RENDER_PMODE_SECOND_CIRCUIT 0x2
 #define RENDER_PMODE_ALPHA_FROM_PMODE 0x40
 /* 480p moves the picture down by 16 scan lines. */
 #define RENDER_PROGRESSIVE_DISPLAY_DY 0x10
 
-/* Sets up the display environment from the render state (or the movie mode),
+/* Sets up the display environment from the render state (or the scaled mode),
  * enables only the first circuit, and copies its DISPFB/DISPLAY into the second circuit and the base display. */
 void xglRenderDispEnvInit(void)
 {
-    if (gRenderStateBlock.movieMode) {
+    if (gRenderStateBlock.scaledDisplayMode) {
         if (gRenderStateBlock.palMode == 0) {
-            sceGsSetDefDispEnv(&xglRenderDispEnvBlock, XGL_DMA_CHANNEL_GIF, RENDER_MOVIE_DISPLAY_WIDTH,
-                               RENDER_PAGE_TEXTURE, 0, 0);
+            sceGsSetDefDispEnv(&xglRenderDispEnvBlock, GS_PSMCT16, RENDER_SCALED_DISPLAY_WIDTH,
+                               RENDER_DISPLAY_HEIGHT, 0, 0);
         } else {
-            sceGsSetDefDispEnv(&xglRenderDispEnvBlock, XGL_DMA_CHANNEL_GIF, RENDER_MOVIE_DISPLAY_WIDTH,
-                               RENDER_MOVIE_DISPLAY_HEIGHT_PAL, 0, 0);
+            sceGsSetDefDispEnv(&xglRenderDispEnvBlock, GS_PSMCT16, RENDER_SCALED_DISPLAY_WIDTH,
+                               RENDER_SCALED_DISPLAY_HEIGHT_PAL, 0, 0);
         }
     } else {
         sceGsSetDefDispEnv(&xglRenderDispEnvBlock, gRenderStateBlock.psm, gRenderStateBlock.frame_width, gRenderStateBlock.frame_height,
@@ -659,8 +673,10 @@ void xglRenderDispEnvInit(void)
     xglRenderDispEnvBlock.extwrite = 0;
 }
 
-void func_002F3748(GsDispEnv *env);
+void xglRenderPutDispEnv(GsDispEnv *env);
 
+/* Points the first display frame at the flip base, applies the ScanLineInterpolate mode to the second circuit, then syncs
+ * the display environment, puts it and writes the display registers (DISPFB1 to EXTWRITE, then CSR). */
 void xglRenderDispEnvMove(void)
 {
     xglRenderDispEnvBlock.firstDispfb.dispfbFields.fbp = sRender.vram.flip_base;
@@ -678,8 +694,8 @@ void xglRenderDispEnvMove(void)
     case 2:
         break;
     }
-    func_002E7348(&xglRenderDispEnvBlock, (u8 *) &xglRenderDispEnvBlock + 88);
-    func_002F3748(&xglRenderDispEnvBlock);
+    cacheWritebackRange(&xglRenderDispEnvBlock, (u8 *) &xglRenderDispEnvBlock + 88);
+    xglRenderPutDispEnv(&xglRenderDispEnvBlock);
     GS_REG(GS_DISPFB1) = xglRenderDispEnvBlock.secondDispfb.packed;
     GS_REG(GS_DISPLAY1) = xglRenderDispEnvBlock.secondDisplay.packed;
     GS_REG(GS_EXTBUF) = xglRenderDispEnvBlock.extbuf;
@@ -688,16 +704,19 @@ void xglRenderDispEnvMove(void)
     GS_REG(GS_CSR) = 16;
 }
 
+/* Selects the depth-clear test in the clear environment. */
 void xglRenderClearDepth(void)
 {
     gEnvFlags.test = GS_TEST_CLEAR_DEPTH;
 }
 
+/* Selects the frame-clear test in the clear environment. */
 void xglRenderClearFrame(void)
 {
     gEnvFlags.test = GS_TEST_CLEAR_FRAME;
 }
 
+/* Sets the clear colour of the clear environment from one 0xAABBGGRR word, one byte per channel. */
 void xglRenderClearColor(u32 color)
 {
     gEnvFlags.color.red = color;
@@ -707,7 +726,7 @@ void xglRenderClearColor(u32 color)
 }
 
 /* VIF DIRECT code; its low half is the quadword count that follows. */
-#define VIF_DIRECT_CODE 0x51000000
+#define VIF_DIRECTHL_CODE 0x51000000
 /* The GIF part of the clear packet: the GIF tag and its 0x13 A+D writes. */
 #define RENDER_CLEAR_GIF_QWORDS 0x14
 /* GIF tag of the clear packet: NLOOP 0x13 A+D writes, end of packet, one register descriptor. */
@@ -732,7 +751,7 @@ void xglRenderClearEnvInit(void)
     int left;
     u64 right;
 
-    gEnvFlags.vifCodes[1] = VIF_DIRECT_CODE | RENDER_CLEAR_GIF_QWORDS;
+    gEnvFlags.vifCodes[1] = VIF_DIRECTHL_CODE | RENDER_CLEAR_GIF_QWORDS;
     gEnvFlags.gifTag[0] = GIF_TAG_CLEAR_PACKET;
     gEnvFlags.gifTag[1] = GIF_AD;
     gEnvFlags.vifCodes[0] = 0;
@@ -754,6 +773,8 @@ void xglRenderClearEnvInit(void)
 
 void xglRenderSyncInit();
 
+/* Sets up the scan line interpolation: ScanLineInterpolate becomes 1, the GS reset mode depends on the PAL and progressive
+ * modes, then the sync is initialised. */
 void xglRenderScanLineInit(void)
 {
   *((volatile s32 *) 0x10003820) = 0;
@@ -764,16 +785,16 @@ void xglRenderScanLineInit(void)
   {
     if (!(gRenderStateBlock.progressiveMode != 0))
     {
-      func_002F3118(0, 1, 2, 0);
+      xglRenderResetGraph(0, 1, 2, 0);
     }
     else
     {
-      func_002F3118(0, 0, 0x50, 1);
+      xglRenderResetGraph(0, 0, 0x50, 1);
     }
   }
   else
   {
-    func_002F3118(0, 1, 3, 0);
+    xglRenderResetGraph(0, 1, 3, 0);
   }
   xglRenderSyncInit();
 }
@@ -782,6 +803,8 @@ void xglRenderScanLineInit();
 void xglRenderDispEnvFlagSet();
 s32 xglIntcEnable();
 
+/* Starts rendering in the given progressive mode: sets the scan line setup, enables the interrupts, the display
+ * environment and its second-circuit flag. */
 void xglRenderStart(s32 renderStartMode) {
     gRenderStateBlock.progressiveMode = renderStartMode;
     xglRenderScanLineInit();
@@ -807,7 +830,7 @@ void xglStudioMainCameraInit(void);
 #define RENDER_PAGE_AUX2 0x1E0
 
 /* The XS3 xglRenderSetReso: one fixed geometry (resolution is not read); the display page is the second
- * frame in movie mode (movieMode), else the first. Then the environments and the studio cameras. */
+ * frame in the scaled mode (scaledDisplayMode), else the first. Then the environments and the studio cameras. */
 void xglRenderSetReso(int resolution)
 {
     gRenderStateBlock.depth_psm = RENDER_DEPTH_PSM;
@@ -821,7 +844,7 @@ void xglRenderSetReso(int resolution)
     gRenderStateBlock.aux_page = RENDER_PAGE_AUX;
     gRenderStateBlock.texture_base = RENDER_PAGE_TEXTURE;
     gRenderStateBlock.aux_page2 = RENDER_PAGE_AUX2;
-    if (gRenderStateBlock.movieMode != 0) {
+    if (gRenderStateBlock.scaledDisplayMode != 0) {
         gRenderStateBlock.display_buffer_base = RENDER_FRAME_PAGES * 2;
     } else {
         gRenderStateBlock.display_buffer_base = RENDER_FRAME_PAGES;
@@ -834,6 +857,7 @@ void xglRenderSetReso(int resolution)
     xglStudioMainCameraInit();
 }
 
+/* Fade alpha: the fade level times the fade gain (shift 7), clamped to 0xFF at the top. */
 s32 xglRenderFadeAlpha(void)
 {
   s32 scaled;
@@ -841,10 +865,10 @@ s32 xglRenderFadeAlpha(void)
   return (scaled >= 0x100) ? (0xFF) : (scaled);
 }
 
-/* Scratchpad A+D record union (alias set 0) used by the movie frame packet builder. */
+/* Scratchpad A+D record union (alias set 0) used by the stretch pass packet builder. */
 
-/* Builds the movie frame GS packet in the scratchpad and returns its quadword count. */
-int xglRenderBuildMovieFrame(void *scratch) {
+/* Builds the stretch pass GS packet (copies the 0xE0 page into the 0x70 display page) in the scratchpad and returns its quadword count. */
+int xglRenderBuildStretchPass(void *scratch) {
     GsAdRecord *start;
     GsAdRecord *cursor;
     s32 fadeAlpha;
@@ -860,20 +884,20 @@ int xglRenderBuildMovieFrame(void *scratch) {
     fadeAlpha = xglRenderFadeAlpha();
 
     start[0].pair.data = 0;
-    start[0].pair.reg = VIF_DIRECT_CODE;
+    start[0].pair.reg = VIF_DIRECTHL_CODE;
     start[1].pair.data = 0x1000000000008000ULL;
     start[1].pair.reg = GIF_AD;
     start[2].pair.data = 0;
     start[2].pair.reg = GS_TEXFLUSH;
-    if (gRenderStateBlock.movieFullColor != 0) {
+    if (gRenderStateBlock.stretchFullColor != 0) {
         start[3].pair.data = 0;
     } else {
         start[3].pair.data = 1;
     }
     start[3].pair.reg = GS_DTHE;
 
-    parity = sMovieFrameParity + 1;
-    sMovieFrameParity = parity;
+    parity = sStretchFrameParity + 1;
+    sStretchFrameParity = parity;
     if ((u8) parity & 1) {
         start[4].pair.data = 0x6071243571603524ULL;
     } else {
@@ -881,7 +905,7 @@ int xglRenderBuildMovieFrame(void *scratch) {
     }
     start[4].pair.reg = GS_DIMX;
 
-    if (gRenderStateBlock.movieFullColor != 0) {
+    if (gRenderStateBlock.stretchFullColor != 0) {
         start[5].pair.data = (u64) gRenderStateBlock.dispfb_base | 0xA0000;
     } else {
         start[5].pair.data = (u64) gRenderStateBlock.dispfb_base | 0x20A0000;
@@ -946,11 +970,11 @@ int xglRenderBuildMovieFrame(void *scratch) {
 }
 
 extern unsigned char xglRenderLocked;
-static unsigned char xglRenderMovieActive;
-/* Builds the movie frame GS packet in the scratchpad and returns its quadword count. */ int xglRenderBuildMovieFrame(void *scratch);
+static unsigned char sScaledModeRequested;
+/* Builds the stretch pass GS packet (copies the 0xE0 page into the 0x70 display page) in the scratchpad and returns its quadword count. */ int xglRenderBuildStretchPass(void *scratch);
 
 /* Swaps the display and flip pages and makes the old draw page the previous one;
- * in movie mode (movieMode set) the movie frame packet goes out instead, followed by the clear
+ * in the scaled mode (scaledDisplayMode set) the stretch pass packet goes out instead, followed by the clear
  * environment unless rendering is locked. Then clears the render status and advances the frame count. */
 void xglRenderSwapBase(void)
 {
@@ -958,10 +982,10 @@ void xglRenderSwapBase(void)
     int quadwords;
     unsigned short previousDisplayBase;
 
-    if (gRenderStateBlock.movieMode != 0) {
-        if (xglRenderMovieActive != 0) {
+    if (gRenderStateBlock.scaledDisplayMode != 0) {
+        if (sScaledModeRequested != 0) {
             packet = xglPacketGetCurrent();
-            quadwords = xglRenderBuildMovieFrame((void *) SCRATCHPAD_BASE);
+            quadwords = xglRenderBuildStretchPass((void *) SCRATCHPAD_BASE);
             sceVif1PkCnt(packet, 0);
             sceVif1PkOpenDirectHLCode(packet, 0);
             sceVif1PkAddDirectDataN(packet, (void *) SCRATCHPAD_BASE, quadwords);
@@ -986,62 +1010,69 @@ void xglRenderSwapBase(void)
     gRenderStateBlock.frame_count += gRenderStateBlock.frame_delta;
 }
 
+/* Clears PMODE bit RENDER_PMODE_SECOND_CIRCUIT of the display environment (the second circuit enable). */
 void xglRenderDispEnvFlagClear(void) {
-    xglRenderDispEnvBlock.pmodeWord &= ~2;
+    xglRenderDispEnvBlock.pmodeWord &= ~RENDER_PMODE_SECOND_CIRCUIT;
 }
 
+/* Sets PMODE bit RENDER_PMODE_SECOND_CIRCUIT of the display environment (the second circuit enable). */
 void xglRenderDispEnvFlagSet(void) {
-    xglRenderDispEnvBlock.pmodeWord |= 2;
+    xglRenderDispEnvBlock.pmodeWord |= RENDER_PMODE_SECOND_CIRCUIT;
 }
 
+/* Locks the frame: while xglRenderLocked is set the clear environment packet is not sent. */
 void xglRenderLockSet(void) {
     xglRenderLocked = 1;
 }
 
+/* Unlocks the frame: the clear environment packet is sent again. */
 void xglRenderLockClear(void) {
     xglRenderLocked = 0;
 }
 
 extern unsigned char xglRenderHeld;
 
+/* Releases the hold of the page swap (xglRenderHeld cleared). */
 void xglRenderHoldClear(void) {
     xglRenderHeld = 0;
 }
 
+/* Holds the page swap: while xglRenderHeld is set, xglRenderMove does not swap the display pages. */
 void xglRenderHoldSet(void) {
     xglRenderHeld = 1;
 }
 
-void func_0019AC80(s32 active)
+/* Sets the requested scaled-mode flag from the argument; PAL or progressive mode forces it on. */
+void xglRenderScaledModeSet(s32 active)
 {
-    /* GCC merges the two byte tests into one lhu of +0x80 */
+    /* kept: the two byte tests load as one lhu of +0x80; the emitted order depends on it. */
     if (gRenderStateBlock.palMode != 0 || gRenderStateBlock.progressiveMode != 0) {
         active = 1;
     }
-    xglRenderMovieActive = active;
+    sScaledModeRequested = active;
 }
 
-/* Switches the render page pair when the movie-active flag changes: a movie frame goes out through the frame packet,
+/* Switches the render page pair when the requested scaled-mode flag changes: entering sends the stretch pass packet,
  * otherwise a clear and a page swap are sent, then the display registers are copied to the second display. */
-void xglRenderMovieModeSwitch(void) {
-    u8 movieActive;
-    s32 movieActiveRaw;
+void xglRenderScaledModeSwitch(void) {
+    u8 scaledRequested;
+    s32 scaledRequestedRaw;
     s32 quadwords;
 
-    movieActiveRaw = xglRenderMovieActive;
-    movieActive = movieActiveRaw;
-    if (gRenderStateBlock.movieMode == movieActive) {
+    scaledRequestedRaw = sScaledModeRequested;
+    scaledRequested = scaledRequestedRaw;
+    if (gRenderStateBlock.scaledDisplayMode == scaledRequested) {
         return;
     }
-    if (gRenderStateBlock.movieMode == 0 && gRenderStateBlock.dispfb_base != RENDER_FRAME_PAGES) {
+    if (gRenderStateBlock.scaledDisplayMode == 0 && gRenderStateBlock.dispfb_base != RENDER_FRAME_PAGES) {
         return;
     }
-    gRenderStateBlock.movieMode = movieActiveRaw;
-    if (movieActive != 0) {
+    gRenderStateBlock.scaledDisplayMode = scaledRequestedRaw;
+    if (scaledRequested != 0) {
         *(u64 *) &xglRenderDispEnvBlock.firstDispfb = 0x11470;
         xglRenderDispEnvBlock.firstDisplay.packed =
             (xglRenderDispEnvBlock.firstDisplay.packed & 0xFFFFFFFFF87FFFFFULL) | 0x01800000ULL;
-        quadwords = xglRenderBuildMovieFrame((void *) SCRATCHPAD_BASE);
+        quadwords = xglRenderBuildStretchPass((void *) SCRATCHPAD_BASE);
         xglDmaDirectNormal(2, SCRATCHPAD_BASE, quadwords);
         gRenderStateBlock.dispfb_base = RENDER_FRAME_PAGES;
         gRenderStateBlock.prev_dispfb_base = RENDER_FRAME_PAGES * 2;
@@ -1049,7 +1080,7 @@ void xglRenderMovieModeSwitch(void) {
         *(u64 *) &xglRenderDispEnvBlock.firstDispfb = 4320;
         xglRenderDispEnvBlock.firstDisplay.packed =
             (xglRenderDispEnvBlock.firstDisplay.packed & 0xFFFFFFFFF87FFFFFULL) | 0x02000000ULL;
-        xglDmaDirectNormal(2, D_004C7E40, 6);
+        xglDmaDirectNormal(2, gXglRenderCopyDisplayPacket, 6);
         xglRenderClearSkip = 1;
         gRenderStateBlock.dispfb_base = RENDER_FRAME_PAGES * 2;
         gRenderStateBlock.prev_dispfb_base = RENDER_FRAME_PAGES;
@@ -1076,12 +1107,12 @@ void xglRenderInit(void)
     gRenderStateBlock.fade_level = RENDER_FADE_NEUTRAL;
     gRenderStateBlock.palMode = 0;
     gRenderStateBlock.progressiveMode = 0;
-    gRenderStateBlock.movieFullColor = 0;
+    gRenderStateBlock.stretchFullColor = 0;
     xglRenderScanLineInit();
     xglRenderSetReso(0);
     xglRenderMoveCount = 0;
     LoopCount = 0;
-    gVsyncsPerFrame = XGL_DMA_CHANNEL_GIF;
+    gVsyncsPerFrame = RENDER_DEFAULT_VSYNCS;
     gRenderStateBlock.render_status = 0;
     gRenderStateBlock.frame_count = 0;
     gRenderStateBlock.frame_delta = 0;
@@ -1117,19 +1148,24 @@ void xglRenderFinalPacket(void)
 
 extern s32 xglRenderGlobalFadeValue;
 
+/* Clears the global fade value and its callback. */
 void xglRenderGlobalFadeReset(void) {
     xglRenderGlobalFadeValue = 0;
     gRenderStateBlock.globalFadeCallback = 0;
 }
 
+/* Returns the packed global fade colour (0xAABBGGRR). */
 s32 xglRenderGlobalFadeValueGet(void) {
     return xglRenderGlobalFadeValue;
 }
 
+/* Sets the packed global fade colour (0xAABBGGRR). */
 void xglRenderGlobalFadeValueSet(s32 fadeValue) {
     xglRenderGlobalFadeValue = fadeValue;
 }
 
+/* Clamps the four components to 0..1, then packs red, green and blue (x255) and alpha (x128) bytes into
+ * xglRenderGlobalFadeValue as 0xAABBGGRR. */
 void xglRenderGlobalFadeSet(float red, float green, float blue, float alpha)
 {
     if (red < 0.0f) {
@@ -1161,7 +1197,7 @@ void xglRenderGlobalFadeSet(float red, float green, float blue, float alpha)
 
 /* Global fade draw: runs the fade callback, then queues a GIF packet in the scratchpad that draws the fade quad (colour
  * from xglRenderGlobalFadeValue while the fade is on, a fixed colour otherwise). */
-void func_0019B020(void) {
+void xglRenderGlobalFadeDraw(void) {
     int alpha;
     XglPacket *packet;
 
@@ -1171,71 +1207,71 @@ void func_0019B020(void) {
         gRenderStateBlock.globalFadeCallback(packet);
     }
     if (alpha != 0 && xglRenderGlobalFadeValue != 0) {
-        GsAdRecord *scratchRecords;
-        int count;
+        GsAdRecord *fadeRecords;
+        int fadeRecordCount;
         int i;
 
-        scratchRecords = (GsAdRecord *) SCRATCHPAD_BASE;
-        count = 0;
-        scratchRecords[count].pair.data = 0x1000000000008000ULL;
-        scratchRecords[count++].pair.reg = GIF_REG_AD;
-        scratchRecords[count].pair.data = gRenderStateBlock.zbuf_base | (0x8080ULL << 17);
-        scratchRecords[count++].pair.reg = GS_ZBUF_1;
-        scratchRecords[count].pair.data = ((u64) alpha << 32) | 0x64;
-        scratchRecords[count++].pair.reg = 0x42;
-        scratchRecords[count].pair.data = 0x30000;
-        scratchRecords[count++].pair.reg = SCE_GS_TEST_1;
-        scratchRecords[count].pair.data = ((u64) ((unsigned int) xglRenderGlobalFadeValue & 0xff)) |
+        fadeRecords = (GsAdRecord *) SCRATCHPAD_BASE;
+        fadeRecordCount = 0;
+        fadeRecords[fadeRecordCount].pair.data = 0x1000000000008000ULL;
+        fadeRecords[fadeRecordCount++].pair.reg = GIF_REG_AD;
+        fadeRecords[fadeRecordCount].pair.data = gRenderStateBlock.zbuf_base | (0x8080ULL << 17);
+        fadeRecords[fadeRecordCount++].pair.reg = GS_ZBUF_1;
+        fadeRecords[fadeRecordCount].pair.data = ((u64) alpha << 32) | 0x64;
+        fadeRecords[fadeRecordCount++].pair.reg = 0x42;
+        fadeRecords[fadeRecordCount].pair.data = 0x30000;
+        fadeRecords[fadeRecordCount++].pair.reg = SCE_GS_TEST_1;
+        fadeRecords[fadeRecordCount].pair.data = ((u64) ((unsigned int) xglRenderGlobalFadeValue & 0xff)) |
                                    ((u64) (((unsigned int) xglRenderGlobalFadeValue >> 8) & 0xff) << 8) |
                                    ((u64) (((unsigned int) xglRenderGlobalFadeValue >> 16) & 0xff) << 16) |
                                    (0xFE00ULL << 46);
-        scratchRecords[count++].pair.reg = GIF_REG_RGBAQ;
-        scratchRecords[count].pair.data = 0x46;
-        scratchRecords[count++].pair.reg = 0;
-        scratchRecords[count].pair.data = 0x72007000ULL;
-        scratchRecords[count++].pair.reg = 4;
-        scratchRecords[count].pair.data = 0x8E009000ULL;
-        scratchRecords[count++].pair.reg = 4;
+        fadeRecords[fadeRecordCount++].pair.reg = GIF_REG_RGBAQ;
+        fadeRecords[fadeRecordCount].pair.data = 0x46;
+        fadeRecords[fadeRecordCount++].pair.reg = 0;
+        fadeRecords[fadeRecordCount].pair.data = 0x72007000ULL;
+        fadeRecords[fadeRecordCount++].pair.reg = 4;
+        fadeRecords[fadeRecordCount].pair.data = 0x8E009000ULL;
+        fadeRecords[fadeRecordCount++].pair.reg = 4;
         for (i = 0; i < 80; i++) {
-            scratchRecords[count].pair.data = 0x68;
-            scratchRecords[count++].pair.reg = 0x42;
+            fadeRecords[fadeRecordCount].pair.data = 0x68;
+            fadeRecords[fadeRecordCount++].pair.reg = 0x42;
         }
-        scratchRecords[0].pair.data += count - 1;
+        fadeRecords[0].pair.data += fadeRecordCount - 1;
         sceVif1PkCnt(packet, 0);
         sceVif1PkOpenDirectHLCode(packet, 0);
-        sceVif1PkAddDirectDataN(packet, scratchRecords, count);
+        sceVif1PkAddDirectDataN(packet, fadeRecords, fadeRecordCount);
         sceVif1PkCloseDirectHLCode(packet);
     } else {
-        GsAdRecord *scratchRecords;
-        int count;
+        GsAdRecord *fadeRecords;
+        int fadeRecordCount;
         int i;
 
-        scratchRecords = (GsAdRecord *) SCRATCHPAD_BASE;
-        count = 0;
-        scratchRecords[count].pair.data = 0x1000000000008000ULL;
-        scratchRecords[count++].pair.reg = GIF_REG_AD;
-        scratchRecords[count].pair.data = gRenderStateBlock.zbuf_base | (0x8080ULL << 17);
-        scratchRecords[count++].pair.reg = GS_ZBUF_1;
-        scratchRecords[count].pair.data = 0x68;
-        scratchRecords[count++].pair.reg = 0x42;
-        scratchRecords[count].pair.data = 0x30000;
-        scratchRecords[count++].pair.reg = SCE_GS_TEST_1;
-        scratchRecords[count].pair.data = 0x3F80000080808500ULL;
-        scratchRecords[count++].pair.reg = GIF_REG_RGBAQ;
-        scratchRecords[count].pair.data = 0x46;
-        scratchRecords[count++].pair.reg = 0;
-        scratchRecords[count].pair.data = 0x72007000ULL;
-        scratchRecords[count++].pair.reg = 4;
-        scratchRecords[count].pair.data = 0x8E009000ULL;
-        scratchRecords[count++].pair.reg = 4;
+        fadeRecords = (GsAdRecord *) SCRATCHPAD_BASE;
+        fadeRecordCount = 0;
+        fadeRecords[fadeRecordCount].pair.data = 0x1000000000008000ULL;
+        fadeRecords[fadeRecordCount++].pair.reg = GIF_REG_AD;
+        fadeRecords[fadeRecordCount].pair.data = gRenderStateBlock.zbuf_base | (0x8080ULL << 17);
+        fadeRecords[fadeRecordCount++].pair.reg = GS_ZBUF_1;
+        fadeRecords[fadeRecordCount].pair.data = 0x68;
+        fadeRecords[fadeRecordCount++].pair.reg = 0x42;
+        fadeRecords[fadeRecordCount].pair.data = 0x30000;
+        fadeRecords[fadeRecordCount++].pair.reg = SCE_GS_TEST_1;
+        fadeRecords[fadeRecordCount].pair.data = 0x3F80000080808500ULL;
+        fadeRecords[fadeRecordCount++].pair.reg = GIF_REG_RGBAQ;
+        fadeRecords[fadeRecordCount].pair.data = 0x46;
+        fadeRecords[fadeRecordCount++].pair.reg = 0;
+        fadeRecords[fadeRecordCount].pair.data = 0x72007000ULL;
+        fadeRecords[fadeRecordCount++].pair.reg = 4;
+        fadeRecords[fadeRecordCount].pair.data = 0x8E009000ULL;
+        fadeRecords[fadeRecordCount++].pair.reg = 4;
         for (i = 0; i < 80; i++) {
-            scratchRecords[count].pair.data = 0x68;
-            scratchRecords[count++].pair.reg = 0x42;
+            fadeRecords[fadeRecordCount].pair.data = 0x68;
+            fadeRecords[fadeRecordCount++].pair.reg = 0x42;
         }
-        scratchRecords[0].pair.data += count - 1;
+        fadeRecords[0].pair.data += fadeRecordCount - 1;
         sceVif1PkCnt(packet, 0);
         sceVif1PkOpenDirectHLCode(packet, 0);
-        sceVif1PkAddDirectDataN(packet, scratchRecords, count);
+        sceVif1PkAddDirectDataN(packet, fadeRecords, fadeRecordCount);
         sceVif1PkCloseDirectHLCode(packet);
     }
 }
@@ -1244,12 +1280,12 @@ void func_0019B020(void) {
 
 void sceVif1PkAddCode(XglPacket *packet, unsigned int code);
 void sceVif1PkCloseDirectCode(XglPacket *packet);
-/* The packet template func_0019B3C0 sends: four quadwords, the TEX0 slot, then seven more from +0x60. */
-extern u64 xglRenderMovieTex0Packet[][2];
+/* The packet template xglRenderLineBlendSend (scan line mode 2 half-blend) sends: four quadwords, the TEX0 slot, then seven more from +0x60. */
+extern u64 gXglRenderLineBlendPacket[][2];
 
-/* Sends the xglRenderMovieTex0Packet packet with a TEX0 register that points at the display buffer page
- * (the movie frame buffer). */
-void func_0019B3C0(void)
+/* Scan line mode 2: sends the gXglRenderLineBlendPacket packet with a TEX0 register that points at the display buffer page,
+ * to blend the frame half onto itself one line down. */
+void xglRenderLineBlendSend(void)
 {
     XglPacket *packet = xglPacketGetCurrent();
     u64 *scratch;
@@ -1257,12 +1293,12 @@ void func_0019B3C0(void)
     sceVif1PkCnt(packet, 0);
     sceVif1PkAddCode(packet, VIF_CODE_FLUSH);
     sceVif1PkOpenDirectHLCode(packet, 0);
-    sceVif1PkAddDirectDataN(packet, xglRenderMovieTex0Packet, 4);
+    sceVif1PkAddDirectDataN(packet, gXglRenderLineBlendPacket, 4);
     scratch = (u64 *)SCRATCHPAD_BASE;
     scratch[0] = 0x24020000 | (gRenderStateBlock.display_buffer_base << 5) | ((u64)0xc800 << 19);
     scratch[1] = GS_TEX0_1;
     sceVif1PkAddDirectDataN(packet, (void *)SCRATCHPAD_BASE, 1);
-    sceVif1PkAddDirectDataN(packet, xglRenderMovieTex0Packet[6], 7);
+    sceVif1PkAddDirectDataN(packet, gXglRenderLineBlendPacket[6], 7);
     sceVif1PkCloseDirectCode(packet);
 }
 
@@ -1270,11 +1306,12 @@ extern s32 xglRenderFadeGifWord[];
 s32 xglRenderFadeAlpha();
 s32 sceVif1PkRef();
 
+/* Outside the scaled mode: stores the fade alpha in the FIX word of the fade packet and sends the 21-quadword fade packet. */
 void xglRenderGlobalFadeSend(void) {
     s32 alpha;
     XglPacket *packet;
 
-    if (gRenderStateBlock.movieMode == 0) {
+    if (gRenderStateBlock.scaledDisplayMode == 0) {
         alpha = xglRenderFadeAlpha();
         xglRenderFadeGifWord[0] = alpha;
         packet = xglPacketGetCurrent();
@@ -1301,9 +1338,9 @@ void xglRenderMove(void) {
     xglRenderFinalPacket();
     pxyStateConsumeDirty();
     xglFontUpdateState();
-    func_0019B020();
+    xglRenderGlobalFadeDraw();
     if (ScanLineInterpolate == 2) {
-        func_0019B3C0();
+        xglRenderLineBlendSend();
     }
     xglRenderGlobalFadeSend();
     pxyVif1EmptyPacketRestart();
@@ -1311,16 +1348,16 @@ void xglRenderMove(void) {
     xglRenderSyncWait();
     xglRenderMoveCount++;
     LoopCount++;
-    func_002F3118(1, 0, 0, 0);
+    xglRenderResetGraph(1, 0, 0, 0);
     if (xglRenderHeld == 0) {
         xglRenderSwapBase();
     }
-    xglRenderMovieModeSwitch();
+    xglRenderScaledModeSwitch();
     xglRenderDrawEnvMove();
     xglRenderDispEnvMove();
     if (xglRenderClearSkip == 0) {
-        if (gRenderStateBlock.movieMode == 0 && xglRenderLocked == 0) {
-            func_002E7348(&gEnvFlags, (u8 *) &gEnvFlags + 336);
+        if (gRenderStateBlock.scaledDisplayMode == 0 && xglRenderLocked == 0) {
+            cacheWritebackRange(&gEnvFlags, (u8 *) &gEnvFlags + 336);
             xglDmaDirectNormal(2, (unsigned int) &gEnvFlags + 16, 20);
         }
         xglPacketSend();
@@ -1338,13 +1375,15 @@ void xglRenderMove(void) {
 
 s32 moviePlayerInit();
 
-void xglRenderMovieBegin(void) {
-    gRenderStateBlock.movieMode = 1;
-    xglRenderMovieActive = 1;
+/* Enters the scaled mode (called at boot): sets scaledDisplayMode and the requested scaled-mode flag, then initialises the render state and starts the movie player (moviePlayerInit). */
+void xglRenderScaledBegin(void) {
+    gRenderStateBlock.scaledDisplayMode = 1;
+    sScaledModeRequested = 1;
     xglRenderInit();
     moviePlayerInit();
 }
 
+/* Renders one frame: the move, the sound settings, then the pad read. */
 void xglRenderFrame(void) {
     xglRenderMove();
     soundApplySettings();
@@ -1353,13 +1392,15 @@ void xglRenderFrame(void) {
 
 extern s32 xglRenderIoActive;
 
+/* Marks an I/O transfer as started (xglRenderIoActive set). */
 void xglRenderIoBegin(void) {
     xglRenderIoActive = 1;
 }
 
+/* Marks the I/O transfer as finished (xglRenderIoActive cleared). */
 void xglRenderIoEnd(void) {
     xglRenderIoActive = 0;
 }
 
 /* .sbss, autobss: the uninitialized data of this file, in address order. */
-static unsigned char xglRenderMovieActive;
+static unsigned char sScaledModeRequested;

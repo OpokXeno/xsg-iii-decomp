@@ -1,5 +1,6 @@
 /*
- * Battle TU 86: 0x00ab06c8..0x00ab0868 (5 functions). Sort key compare, the ready-value test and a battle stat store.
+ * Sort key compare, the test of the usable items of the battle (ready flags and item count), the check that an actor can be
+ * selected and the store of an item value in a battle actor.
  */
 #include "common.h"
 #include "ov02/battle_data_records.h"
@@ -37,13 +38,13 @@ s32 entryCompareKey(const struct SortKeyEntry *left, const struct SortKeyEntry *
     return 0;
 }
 
-/* Returns 1 when the battle slot entryNumber has both ready bits (0x12) set, and stores its item count in *readyValue. */
-s32 slotGetReadyValue(s32 entryNumber, s32 *readyValue) {
+/* Returns 1 when item itemNumber has both ready bits (0x12) set, and stores its count in *readyValue. */
+s32 itemReadyCountGet(s32 itemNumber, s32 *readyValue) {
     s32 isReady;
 
-    isReady = (battleSlotGet(entryNumber)->readyFlags & 0x12) == 0x12;
+    isReady = (battleItemRecordGet(itemNumber)->readyFlags & 0x12) == 0x12;
     if ((isReady != 0) && (readyValue != 0)) {
-        *readyValue = battleItemCountGet(entryNumber);
+        *readyValue = battleItemCountGet(itemNumber);
     }
     return isReady;
 }
@@ -51,23 +52,23 @@ s32 slotGetReadyValue(s32 entryNumber, s32 *readyValue) {
 #include "ov02/robo.h"
 #include "main/battle_shared.h"
 
-/* Returns 1 when some battle slot 1..64 is ready with a nonzero item count, else 0. */
-s32 battleAnyReadySlotHasItems(void) {
-    s32 slotNumber;
+/* Returns 1 when some item 1..64 is ready with a nonzero count, else 0. */
+s32 battleAnyItemReady(void) {
+    s32 itemNumber;
     s32 readyValue;
 
-    for (slotNumber = 1; slotNumber < 65; slotNumber++) {
-        if (slotGetReadyValue(slotNumber, &readyValue) && readyValue > 0) {
+    for (itemNumber = 1; itemNumber < 65; itemNumber++) {
+        if (itemReadyCountGet(itemNumber, &readyValue) && readyValue > 0) {
             return 1;
         }
     }
     return 0;
 }
 
-/* Returns 1 unless gSbThreadBlock.threadFlags has bit 0x2 set or the actor's battle unit faces away
+/* Returns 1 unless gBattleRequest.battleFlags has bit 0x2 set or the actor's battle unit faces away
  * (BATTLE_UNIT_FACING_AWAY). */
 s32 battleActorIsSelectable(BattleActor *actor) {
-    if (!(gSbThreadBlock.threadFlags & 2)) {
+    if (!(gBattleRequest.battleFlags & 2)) {
         if (!(actor->battleUnit->targetingFlags & BATTLE_UNIT_FACING_AWAY)) {
             return 1;
         }
@@ -77,11 +78,11 @@ s32 battleActorIsSelectable(BattleActor *actor) {
 
 void unitSetCommandTarget();
 
-/* Stores the stat value in the battle unit when the slot entry targets through commandArgA. unitSetCommandTarget
+/* Stores the value in the battle actor when the item targets through commandArgA. unitSetCommandTarget
  * always runs first. */
-void battleUnitSetStatValue(BattleActor *battleUnit, s32 battleStatIndex, s32 battleStatValue) {
+void battleUnitSetStatValue(BattleActor *battleUnit, s32 itemNumber, s32 battleStatValue) {
     unitSetCommandTarget();
-    if (battleSlotGet(battleStatIndex)->flags & BATTLE_SLOT_TARGETS_ARG_A) {
+    if (battleItemRecordGet(itemNumber)->flags & BATTLE_SLOT_TARGETS_ARG_A) {
         battleActorStoreAndRefresh(battleUnit, battleStatValue);
     }
 }

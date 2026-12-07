@@ -49,7 +49,8 @@ void cdReadSlotsUpdate(void) {
             }
             if (j == CD_READ_SLOT_COUNT) {
                 if (slotNumber != CD_READ_RECORD_SLOT) {
-                    /* kept: the null test on &fileEntry->load.buffer decides the call shape of the original. */
+                    /* kept: the test compares the address of the field, not its value, so it is always false and xcLoadToPool is
+                       never reached; the test decides the call shape of the original. */
                     if (&fileEntry->load.buffer == 0) {
                         fileEntry->result = xcLoadToPool(&fileEntry->load);
                     } else {

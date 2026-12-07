@@ -4,7 +4,7 @@
 
 #include "ov02/calc_hit.h"
 #include "shared.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 
 void combatSessionSetupChain(CombatSession *state);
 void battleStateEnterStep2(CombatSession *session);

@@ -7,7 +7,7 @@
 #include "ov04/main_calls.h"
 #include "gs.h"
 #include "main/xgl_render.h"
-#include "main/tu162.h"
+#include "main/fontQueue.h"
 #include "ov04/placed_record.h"
 #include "ov04/hud.h"
 #include "ov04/get.h"
@@ -123,53 +123,54 @@ void stageTextTemplatesInit(void)
 
 s32 XenoActorCheckMode(struct XenoActor *actor, int motionSlot);
 
-/* Starts a channel of the actor in slot actorIndex: channel value 5, channel enabled, the mode for actorSelector, and
- * the actor's state speed set to channelValue. */
-void actorTableStartChannelValue(s16 actorIndex, s16 actorSelector, f32 channelValue) {
+/* Starts body motion motionIndex on the actor in slot actorIndex: blend length 5, a local blend requested, the motion
+ * set only when it differs from the running one, and the body play speed set to playSpeed. */
+void actorTableStartBodyMotion(s16 actorIndex, s16 motionIndex, f32 playSpeed) {
     MovingActorSlot *actorSlot;
     f32 stateSpeed;
-    s16 selector;
+    s16 requestedMotion;
     struct XenoActor *actor;
 
-    selector = actorSelector;
+    requestedMotion = motionIndex;
     actorSlot = &gMovingActorSlots.slots[actorIndex];
-    stateSpeed = channelValue;
+    stateSpeed = playSpeed;
     actor = actorSlot->model;
-    XenoActorSetChannelValue(actor, 5.0f);
-    XenoActorEnableChannel(actor);
-    XenoActorCheckMode(actor, selector);
+    XenoActorSetBlendFrames(actor, 5.0f);
+    XenoActorRequestLocalBlend(actor);
+    XenoActorCheckMode(actor, requestedMotion);
     actor->stateSpeed = stateSpeed;
 }
 
-void XenoActorSetChannelValueB(struct XenoActor *actor, float channelValue);
-void XenoActorEnableChannelB(struct XenoActor *actor);
-void XenoActorSetSelector(struct XenoActor *actor, int actorSelector);
+void XenoActorSetFaceBlendFrames(struct XenoActor *actor, float playSpeed);
+void XenoActorRequestLocalBlendB(struct XenoActor *actor);
+void XenoActorSetFaceMode(struct XenoActor *actor, int faceEntry);
 
-/* Starts a channel of the actor in slot actorIndex with channel value 5 and the selector actorSelector. */
-void actorTableStartChannelSelector(s16 actorIndex, s16 actorSelector) {
+/* Starts face entry faceEntry on the actor in slot actorIndex: blend length 5 for the second (face) channel and a
+ * local blend requested. */
+void actorTableStartFaceEntry(s16 actorIndex, s16 faceEntry) {
     MovingActorSlot *actorSlot;
     struct XenoActor *actor;
 
     actorSlot = gMovingActorSlots.slots + actorIndex;
     actor = actorSlot->model;
-    XenoActorSetChannelValueB(actor, 5.0f);
-    XenoActorEnableChannelB(actor);
-    XenoActorSetSelector(actor, actorSelector);
+    XenoActorSetFaceBlendFrames(actor, 5.0f);
+    XenoActorRequestLocalBlendB(actor);
+    XenoActorSetFaceMode(actor, faceEntry);
 }
 
-/* Resets the channel of the actor in slot actorIndex: mode 0, channel value 4, state speed 1. */
-void actorTableResetChannel(s16 actorIndex) {
+/* Returns the actor in slot actorIndex to body motion 0 with blend length 4 and play speed 1 (no caller). */
+void actorTableResetBodyMotion(s16 actorIndex) {
     MovingActorSlot *actorSlot;
     struct XenoActor *actor;
 
     actorSlot = &gMovingActorSlots.slots[actorIndex];
     actor = actorSlot->model;
     XenoActorCheckMode(actor, 0);
-    XenoActorSetChannelValue(actor, 4.0f);
+    XenoActorSetBlendFrames(actor, 4.0f);
     actor->stateSpeed = 1.0f;
 }
 
-/* Resets all 277 transforms: hidden, at the origin, unrotated, unit scale, at rest, opaque, unit matrix. */
+/* Resets all 277 transform slots: hidden (kind -1), at the origin, unrotated, unit scale, at rest, opaque, unit matrix. */
 void transformPoolInit(void)
 {
     s32 i;
@@ -297,10 +298,10 @@ void placedRecordsDraw(void)
     f32 spriteWidth;
     f32 spriteHeight;
 
-    gsFadeBandDrawA();
-    gsFadeOverlayDrawB();
+    gsLetterboxFadeDraw();
+    gsMenuDimFadeDraw();
     xglRenderClearFrame();
-    backgroundGridUpdate();
+    backgroundNetUpdate();
     xglFontQueueTextureBind(gLoadedResources[1]);
     for (i = 0; i < PLACED_RECORD_COUNT; i++) {
         placedRecord = &gPlacedRecordTable[i];
@@ -337,7 +338,7 @@ void placedRecordsDraw(void)
         fontQueueDepthTest(0);
         xglFontSetAlphaScale((u8) placedRecord->alpha);
         fontQueueColorState(spriteColor);
-        xglFontSetColorIndex(-1);
+        xglFontSetDepthIndex(-1);
         xglFontSetColorScale(0x80);
         spriteWidth = sprite.width * placedRecord->pulseScale;
         spriteHeight = sprite.height * placedRecord->pulseScale;
@@ -348,9 +349,9 @@ void placedRecordsDraw(void)
         GS_PUT(packetCursor, GS_CLAMP_1, GS_SET_CLAMP(2, 2, sprite.u >> 4, ((sprite.u + sprite.width) >> 4) - 1, sprite.v >> 4,
                                      ((sprite.v + sprite.height) >> 4) - 1));
         GS_PUT(packetCursor, GS_UV, GS_SET_UV(sprite.u, sprite.v));
-        GS_PUT(packetCursor, GS_XYZ2, GS_SET_XYZ(sprite.x, sprite.y, xglFontGetColorIndex()));
+        GS_PUT(packetCursor, GS_XYZ2, GS_SET_XYZ(sprite.x, sprite.y, xglFontGetDepthIndex()));
         GS_PUT(packetCursor, GS_UV, GS_SET_UV(sprite.u + sprite.width, sprite.v + sprite.height));
-        GS_PUT(packetCursor, GS_XYZ2, GS_SET_XYZ(sprite.x + spriteWidth, sprite.y + spriteHeight, xglFontGetColorIndex()));
+        GS_PUT(packetCursor, GS_XYZ2, GS_SET_XYZ(sprite.x + spriteWidth, sprite.y + spriteHeight, xglFontGetDepthIndex()));
         xglDirectQueueCount += ((u32) packetCursor - (u32) packetStart) >> 4;
         xglDirectQueueSubmitRef();
         if (placedRecord->fadeFrames != -1) {
@@ -382,19 +383,19 @@ s16 gBackgroundColorPresets[10][3] = {
     { 96, 96, 96 },
 };
 
-/* gEdgeTripleTable: the seven EdgeTriple (three LineSegment) records read by edge_lights.c. */
-typedef struct LineSegment {
-    f32 startX;
-    f32 startY;
-    f32 startZ;
-    f32 endX;
-    f32 endY;
-    f32 endZ;
-} LineSegment;
-typedef struct EdgeTriple {
-    LineSegment lineSegments[3];
-} EdgeTriple;
-EdgeTriple gEdgeTripleTable[7] = {
+/* gBackgroundLightTable: the seven BackgroundLights (three DirectionalLight) records read by lights.c. */
+typedef struct DirectionalLight {
+    f32 directionX;
+    f32 directionY;
+    f32 directionZ;
+    f32 colorR;
+    f32 colorG;
+    f32 colorB;
+} DirectionalLight;
+typedef struct BackgroundLights {
+    DirectionalLight lights[3];
+} BackgroundLights;
+BackgroundLights gBackgroundLightTable[7] = {
     { { { 0.0f, 0.20000000298023224f, 0.0f, 1.0f, 1.0f, 1.0f }, { 0.0f, -0.5f, 1.0f, 0.0f, 1.0f, 1.0f }, { 1.0f, -0.5f, 0.0f, 0.25f, 0.25f, 1.0f } } },
     { { { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f }, { 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f }, { 0.0f, -1.0f, 0.0f, 0.5f, 0.5f, 0.5f } } },
     { { { 0.5f, 1.0f, 0.5f, 1.0f, 1.0f, 1.0f }, { 0.0f, 0.0f, 0.0f, 0.75f, 0.75f, 0.75f }, { 0.0f, -0.5f, 0.0f, 0.5f, 0.5f, 0.5f } } },

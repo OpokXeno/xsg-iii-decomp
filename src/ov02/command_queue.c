@@ -1,5 +1,6 @@
 /*
- * OV02 original TU 6: 0x00a83b80..0x00a83ce0 (6 functions)
+ * The command queue of a battle unit: an array of command entries with a cursor and a limit, filled by the unit commands and
+ * read one entry at a time.
  */
 #include "common.h"
 #include "shared.h"

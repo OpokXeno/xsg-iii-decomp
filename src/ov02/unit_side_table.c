@@ -3,7 +3,7 @@
 #include "ov02/battle_slot.h"
 #include "ov02/unit_side_table.h"
 #include "ov02/battle_task.h"
-#include "ov02/mons_slot_run.h"
+#include "ov02/battleMapRecords.h"
 
 void unitSideClearAll(void);
 void dataObjResetAll(void);
@@ -32,10 +32,11 @@ void battleSlotRelease();
 struct BattleUnit;
 
 /*
- * Releases one MonsActorRecord record (monsSlotReleaseRecord): the only caller is monsterRelease (mons_slot.c,
- * monsterRelease), which calls it before it releases the actor. Same body as the other release wrappers.
+ * Releases one battle map record slot (battleMapRecordRelease): the only caller is battleMapRelease (battleMapRecord.c), which calls it
+ * before it releases the actor. It takes no argument, so battleSlotRelease frees whatever slot the caller left in the argument
+ * register (the record being released). Same body as the other release wrappers.
  */
-void monsSlotReleaseRecord(void)
+void battleMapRecordRelease(void)
 {
     battleSlotRelease();
 }
@@ -108,18 +109,18 @@ BattleUnit *unitSideClaim(void)
     return 0;
 }
 
-/* Releases the unit side slot of a unit (unitRemove calls it; unit side slots). */
+/* Releases the unit side slot of a unit (unitRemove calls it). */
 void unitSideRelease(struct BattleUnit *battleUnit) {
     battleSlotRelease(battleUnit);
 }
 
 void unitSideClearAll(void);
 
-/* Clears the task table, the monster callback table and the unit side table. */
+/* Clears the task table, the battle map record table and the unit side table. */
 void battleClearTaskAndSlotTables(void)
 {
     battleTaskClearAll();
-    monsSlotClearAll();
+    battleMapRecordsClear();
     unitSideClearAll();
 }
 
@@ -132,23 +133,23 @@ void battleResetCallbacksAndTables(void) {
 void unitSideRunUpdate(void);
 
 /*
- * Per-frame update of every table, called once a frame by battleSceneLoop (mons_slot.c). The published name is
- * battleRunUpdateAll; the name the code proves is battleRunUpdateAll (report), the X2 homolog ov01UpdateAll.
+ * Per-frame update of every table (callback slots, tasks, map records and unit side slots), called once a frame by
+ * battleSceneLoop (battleMapRecord.c).
  */
 void battleRunUpdateAll(void)
 {
     battleCallbackSlotsRunUpdate();
     battleTaskRunUpdate();
-    monsSlotRunUpdate();
+    battleMapRecordsUpdate();
     unitSideRunUpdate();
 }
 
 void unitSideRunDraw(void);
 
-/* Draw pass over every table, in the order the monster, unit side and task sweeps run. */
+/* Draw pass over every table, in the order the map record, unit side and task sweeps run. */
 void battleRunDrawAll(void)
 {
-    monsSlotRunDraw();
+    battleMapRecordsDraw();
     unitSideRunDraw();
     battleTaskRunDraw();
 }

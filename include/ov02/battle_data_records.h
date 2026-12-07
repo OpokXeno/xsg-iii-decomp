@@ -10,8 +10,8 @@
 /* CombatCommand.flags */
 #define BATTLE_SLOT_OWNER_VOICE 0x01      /* unitCmdPlayOwnerSound plays the command's sound */
 #define BATTLE_SLOT_TARGETS_ARG_A 0x02    /* the command targets through commandArgA, not commandArgB */
-#define BATTLE_SLOT_REFRESH_ON_DONE 0x20  /* unitCmdStartSlotCode and unitCmdStartSlotCodeRefresh refresh when the actor is done */
-/* The target reacts once to the whole command (monsApplySefFlags), unitCmdShortStep skips the z move of its step 1, and only
+#define BATTLE_SLOT_SHOT 0x20  /* unitCmdStartSlotCode and unitCmdStartSlotCodeRefresh refresh when the actor is done */
+/* The target reacts once to the whole command (actionApplySefFlags), unitCmdShortStep skips the z move of its step 1, and only
  * a unit with motionFlags bit 0x10 that does not face away can be the target. */
 #define BATTLE_SLOT_SINGLE_REACTION 0x40
 
@@ -53,7 +53,7 @@ typedef struct StatDelta {
 } StatDelta;
 
 /* An equipment record. The tables have strides of 0x14 to 0x1C bytes; what +0x10 holds depends on the table. Main
- * reads the item records of categories 1..7 through ItemData (main/tu177.h) as ItemEquipRecord, a 2-aligned view, so
+ * reads the item records of categories 1..7 through ItemData (main/equipSkill.h) as ItemEquipRecord, a 2-aligned view, so
  * price reads there compile to lwl/lwr while ov02/battle_unit_equip still reads maxHp with lw. Category 6 entries are 0x14 bytes
  * and category 7 entries 0x18, so cost ends inside the entry: the unit-skill install test reads both with lh, the
  * skillCost sum adds the low byte of cost. */
@@ -106,12 +106,13 @@ typedef struct PartyGrowthEntry {
     } growth;
 } PartyGrowthEntry;
 
-/* The kinds of a group entry (LearnGroupEntry.kind), dispatched by groupEntryApply. */
+/* The kinds of a learn table entry (LearnGroupEntry.kind), dispatched by groupEntryApply: an ether, a tech attack, a special
+ * attack or a skill. */
 enum GroupEntryKind {
-    GROUP_KIND_SLOT_FLAG = 1,
-    GROUP_KIND_ITEM_FLAG = 2,
-    GROUP_KIND_ACTION_KEY = 3,
-    GROUP_KIND_EXP_FLAG = 4
+    GROUP_KIND_ETHER = 1,
+    GROUP_KIND_TECH_ATTACK = 2,
+    GROUP_KIND_SPECIAL_ATTACK = 3,
+    GROUP_KIND_SKILL = 4
 };
 
 /* An entry of a group: what a party member learns. */
@@ -133,22 +134,22 @@ typedef struct BlockEntry {
 
 /* A drop record (0x14 bytes) of an enemy unit. */
 typedef struct DropRecord {
-    s32 unk_00 __attribute__((packed));
-    s16 unk_04;
-    s16 unk_06;
+    s32 exp __attribute__((packed));    /* +0x00: experience */
+    s16 skillPoints;                    /* +0x04 */
+    s16 money;                          /* +0x06 */
     u8 chanceB;                         /* +0x08 */
     u8 chanceA;                         /* +0x09 */
     u8 unk_0A;
-    u8 itemB;                           /* +0x0B */
-    u8 itemA;                           /* +0x0C */
+    u8 categoryB;                           /* +0x0B */
+    u8 categoryA;                           /* +0x0C */
     u8 firstCategory;                   /* +0x0D: 0 when there is no first drop */
-    u8 countB;                          /* +0x0E */
-    u8 countA;                          /* +0x0F */
+    u8 itemNumberB;                          /* +0x0E */
+    u8 itemNumberA;                          /* +0x0F */
     u8 firstId;                         /* +0x10 */
     u8 unmodeled_11[0x14 - 0x11];
 } DropRecord;
 
-/* A packed word of the word table (battleWordEntryGet): the experience needed for one level. */
+/* A packed word of the word table (battleExpNeededGet): the experience needed for one level. */
 typedef struct PackedExpWord {
     s32 expForLevel;
 } __attribute__((packed)) PackedExpWord;
@@ -157,31 +158,31 @@ u8 *battleDataSectionGet(s32 sectionOffset);
 char *battleNameOrHelpGet(u8 *table, s16 *offsets, s32 field);
 char *battleNameOrHelpGetB(u8 *table, s16 *offsets, s32 field);
 BattleStats *batUnitRecordGet(s32 entryNumber);
-s16 *roboKeyTableGet(s32 entryNumber);
+s16 *unitCommandListGet(s32 entryNumber);
 
-/* The command record entryNumber of each table, 0 for entry 0. The records of battleChunkedEntryGet and battleSlotEntryGet are
+/* The command record entryNumber of each table, 0 for entry 0. The records of battleCommandEntryGet and battleEtherEntryGet are
  * 0x20 bytes: they end before CombatCommand.values. */
-CombatCommand *battleChunkedEntryGet(s32 entryNumber);
-CombatCommand *battleItemEntryGet(s32 entryNumber);
-CombatCommand *battleSlotEntryGet(s32 entryNumber);
-CombatCommand *battleActionEntryGet(s32 entryNumber);
-CombatCommand *battleSlotGet(s32 entryNumber);
+CombatCommand *battleCommandEntryGet(s32 entryNumber);
+CombatCommand *battleArtsEntryGet(s32 entryNumber);
+CombatCommand *battleEtherEntryGet(s32 entryNumber);
+CombatCommand *battleSpecialEntryGet(s32 entryNumber);
+CombatCommand *battleItemRecordGet(s32 entryNumber);
 
 StatRowRecord *battlePairEntryGet(s32 set, s32 entryNumber);
-ItemPoolEntry *battlePoolEntryGet(s32 entryNumber);
-EquipRecord *battleTargetEntryGet(s32 entryNumber);
-EquipRecord *battleTemplateEntryGet(s32 entryNumber);
-EquipRecord *battleProfileEntryGet(s32 entryNumber);
-EquipRecord *battleDefEntryGet(s32 entryNumber);
-EquipRecord *battleSequenceEntryGet(s32 entryNumber);
-EquipRecord *battleEffectEntryGet(s32 entryNumber);
-EquipRecord *battleMotionEntryGet(s32 entryNumber);
-u8 *battleWordEntryGet(s32 entryNumber);
-PartyGrowthEntry *battleFormEntryGet(s32 entryNumber);
+ItemPoolEntry *battleSkillEntryGet(s32 entryNumber);
+EquipRecord *battleAccessoryEntryGet(s32 entryNumber);
+EquipRecord *battleWeaponEntryGet(s32 entryNumber);
+EquipRecord *battleArmorEntryGet(s32 entryNumber);
+EquipRecord *battleEsFrameEntryGet(s32 entryNumber);
+EquipRecord *battleEsGeneratorEntryGet(s32 entryNumber);
+EquipRecord *battleEsCpuEntryGet(s32 entryNumber);
+EquipRecord *battleEsDiskEntryGet(s32 entryNumber);
+u8 *battleExpNeededGet(s32 entryNumber);
+PartyGrowthEntry *battleGrowthEntryGet(s32 entryNumber);
 DropRecord *battleDropRecordGet(s32 entryNumber);
-LearnGroup *battleGroupEntryGet(s32 entryNumber);
-s16 *battleShortEntryGet(s32 entryNumber);
-BlockEntry *battleBlockEntryGet(s32 entryNumber);
+LearnGroup *battleLevelLearnEntryGet(s32 entryNumber);
+s16 *battleEnemyFlagsGet(s32 entryNumber);
+BlockEntry *battleFormationEntryGet(s32 entryNumber);
 s32 battleEntryByteByKind(s32 kind, s32 entryNumber);
 
 /* Constants first named in ov02/target_queue.c. */
@@ -204,26 +205,26 @@ s32 battleEntryByteByKind(s32 kind, s32 entryNumber);
 #define POOL_STAT_MAX_BREAK 0x400
 #define POOL_STAT_GAUGE_PERCENT 0x800
 
-/* Section ids of battleDataSectionTable shared by the record accessors (tu009) and the text accessors (tu010), with
+/* Section ids of battleDataSectionTable shared by the record accessors (battle_data_records.c) and the text accessors (battle_text.c), with
  * the record size and entry ranges they use. */
 #define SECTION_UNIT_STATS_LOW 0x08     /* BattleStats of units 1..17 */
 #define SECTION_UNIT_STATS_HIGH 0x0C    /* BattleStats of units from BATTLE_UNIT_COUNT on */
 #define SECTION_COMMAND_LOW 0x18        /* CombatCommand records of entries 1..98 */
 #define SECTION_COMMAND_HIGH 0x1C       /* CombatCommand records of entries from 0x63 on */
-#define SECTION_SLOT 0x20
-#define SECTION_ITEM 0x24
-#define SECTION_ACTION 0x28
-#define SECTION_BATTLE_SLOT 0x2C
+#define SECTION_ETHER 0x20               /* Ether records */
+#define SECTION_ARTS 0x24               /* Arts records */
+#define SECTION_SPECIAL 0x28             /* special move records */
+#define SECTION_BATTLE_ITEM 0x2C        /* item records */
 #define SECTION_PAIR_A 0x30             /* StatRowRecord pairs, pairSet 0 */
 #define SECTION_PAIR_B 0x34             /* StatRowRecord pairs, pairSet 1 */
 #define SECTION_POOL 0x38
-#define SECTION_TARGET 0x3C
-#define SECTION_TEMPLATE 0x40
-#define SECTION_PROFILE 0x44
-#define SECTION_DEF 0x48
-#define SECTION_SEQUENCE 0x4C
-#define SECTION_EFFECT 0x50
-#define SECTION_MOTION 0x54
+#define SECTION_ACCESSORY 0x3C             /* accessory records */
+#define SECTION_WEAPON 0x40
+#define SECTION_ARMOR 0x44
+#define SECTION_ES_FRAME 0x48
+#define SECTION_ES_GENERATOR 0x4C
+#define SECTION_ES_CPU 0x50
+#define SECTION_ES_DISK 0x54
 #define UNIT_STATS_SIZE 0x38
 #define UNIT_RECORD_END 0xBB
 #define COMMAND_HIGH_FIRST 0x63

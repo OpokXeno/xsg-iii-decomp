@@ -5,7 +5,7 @@
 #include "ov04/board.h"
 
 /* Functions of ov04/password.c that other OV04 files call. */
-void boardPasswordTextBuild(s16 searchKey, char *text);
+void boardPasswordTextBuild(s16 boardIndex, char *text);
 extern char *gPasswordTextBuffer;
 extern s16 gLastPasswordSize;
 extern unsigned char *gPasswordData;             /* the encoded board: a stream of 2 to 12-bit fields */

@@ -4,7 +4,7 @@
 
 #include "shared.h"
 
-u16 battleGetU16Entry(s32 tableRow);
+u16 battleCharacterMaskGet(s32 tableRow);
 s32 battleItemCountGet(s32 itemId);
 void battleInventoryTakeOne(s32 category, s32 itemId);
 void battleInventoryAddOne(s32 category, s32 itemId);

@@ -1,5 +1,6 @@
 /*
- * OV02 original TU 68: 0x00a9ff28..0x00aa00f8 (3 functions)
+ * The E.S. battle state (robo table): the load of the battle data file, the reset of every battle subsystem for an E.S.
+ * battle and its shutdown.
  */
 #include "common.h"
 #include "ov02/robo_battle_table.h"
@@ -9,13 +10,13 @@
 #include "ov02/unit_side_table.h"
 #include "ov02/battle_turn_order.h"
 #include "ov02/boost_gauge.h"
-#include "ov02/mons_session.h"
-#include "ov02/mons_slot.h"
+#include "ov02/actionSession.h"
+#include "ov02/battleMapRecord.h"
 #include "ov02/target_queue.h"
 #include "ov02/battle_model_load.h"
 #include "ov02/battle_drops.h"
 #include "ov02/battle_sound_slots.h"
-#include "ov02/targeting_slot.h"
+#include "ov02/cursor_memory.h"
 #include "ov02/unit_tbl.h"
 #include "ov02/kaogura.h"
 #include "ov02/robo.h"
@@ -27,7 +28,7 @@ typedef int s32;
 s32 xglCdReadQueuedCount();
 void xcBlockClear(void *block);
 void xcLoadFile();
-s32 sbBaseBlockIdGet();
+s32 moveScriptBufferGet();
 void xglSleep();
 /* Command word of the file load (the command field of FileLoadCommandRecord). */
 #define FILE_LOAD_COMMAND_WORD 0x06020001
@@ -36,7 +37,7 @@ void xglSleep();
 typedef struct FileLoadCommandRecord {
     s32 commandHandle;    /* 0x00: written by xcBlockClear, cleared before the send */
     s32 command;          /* 0x04: command word, FILE_LOAD_COMMAND_WORD */
-    s32 soundTableBase;   /* 0x08: result of sbBaseBlockIdGet */
+    s32 soundTableBase;   /* 0x08: result of moveScriptBufferGet */
     s32 reserved;         /* 0x0C: always zero */
 } FileLoadCommandRecord;
 
@@ -50,18 +51,18 @@ void battleSendCommandAndWait(void) {
     commandRecord.commandHandle = 0;
     commandRecord.command = FILE_LOAD_COMMAND_WORD;
     commandRecord.reserved = 0;
-    commandRecord.soundTableBase = sbBaseBlockIdGet();
+    commandRecord.soundTableBase = moveScriptBufferGet();
     xcLoadFile(&commandRecord.commandHandle);
     while (xglCdReadQueuedCount(0) != 0) {
         xglSleep();
     }
 }
 
-void battleResultReset();
+void roboEffectRefsReset();
 void gifStateResetTimings();
 void roboUnitTableSerialBump();
 void roboOrderReset();
-void armedTriggerReset();
+void battleCameraShotReset();
 void unitCommandSlotsReset();
 void battleSourceTableInit();
 void seInitFlagClearThunk();
@@ -69,29 +70,29 @@ void seInitFlagClearThunk();
 /* Resets the battle state: the robo table, the sound, the callbacks, the entry pools and the scene tables. */
 void roboBattleStateReset(void) {
     memset(&gRoboBattleTable, 0, sizeof(RoboBattleTable));
-    soundSlotsInit();
+    faceCutInsInit();
     battleResetCallbacksAndTables();
-    monsReadyCountReset();
+    battleSceneFrameCountReset();
     battleVPadReset();
     soundSlotSystemReset();
     soundToggleReset();
-    battleRecordNoOp();
+    targetQueueNoOp();
     boostGaugeTableInit();
     battleEntryClearPools();
-    monsSlotsReset();
+    battleMapReset();
     unitInit();
     battleTablesReset();
     sbScriptImageInit();
     advanceInit();
-    monsCommandQueuesInit();
-    battleRecordQueueClear();
-    targetingSlotTablesReset();
-    sceneStateReset();
+    actionCommandQueuesInit();
+    targetQueueClear();
+    cursorMemoryReset();
+    battleSpoilsReset();
     seInitFlagClearThunk();
     roboBattleFlowInit();
-    battleResultReset();
+    roboEffectRefsReset();
     roboAttackSeqClear();
-    armedTriggerReset();
+    battleCameraShotReset();
     roboOrderReset();
     unitCommandSlotsReset();
     battleSourceTableInit();
@@ -101,8 +102,8 @@ void roboBattleStateReset(void) {
 
 extern XglRenderStateBlock gRenderStateBlock;      /* main render state block */
 void roboScriptReleaseThreads(void);
-void soundSlotsShutdown(void);
-void monsRecordDestroy(RoboBattleState *state);
+void faceCutInsShutdown(void);
+void roboMapDestroy(RoboBattleState *state);
 void battleSourceTableInitWithCallback(void);
 
 /* Stops the robo scripts, removes every battle unit and releases the sound and the battle records. */
@@ -115,7 +116,7 @@ void battleShutdown(void) {
     for (i = 0; i < ROBO_BATTLE_UNIT_COUNT; i++) {
         battleActorRemove(&gRoboBattleTable.units[i], 0);
     }
-    monsRecordDestroy(&gRoboBattleTable.state);
+    roboMapDestroy(&gRoboBattleTable.state);
     battleSourceTableInitWithCallback();
-    soundSlotsShutdown();
+    faceCutInsShutdown();
 }

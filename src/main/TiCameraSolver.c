@@ -6,7 +6,7 @@
 void assertFailed(const char *message, const char *file, int line);
 
 /* Camera animation record: the version float at +4 picks the layout of the curve data that starts at +0xC; the frame
- * range of its playback is at +8 and +0xA (the title scene steps through it). */
+ * range of its playback is at +8 and +0xA. */
 typedef struct TiCameraRecord {
     unsigned char unmodeled_00[4];
     f32 version;
@@ -117,19 +117,19 @@ void tiCameraReadRecord(XglCamera *camera, TiCameraRecord *cameraRecord, f32 cur
 }
 
 /* Assert strings read by tiCameraReadXstTrack (asm), in address order. */
-extern const char D_005426E8[24];
+extern const char gXstTagErrorText[24];
 
-extern const char D_00542700[32];
+extern const char gClusterTagErrorText[32];
 
-extern const char D_00542720[40];
+extern const char gXstCharErrorText[40];
 
-extern const char D_00542748[40];
+extern const char gElementTagErrorText[40];
 
 /* Little-endian four-cc tags of the XST camera file: "XST ", "CLST" and the element tag 0x4D414345 ("ECAM" in memory;
  * the assert text of tiCameraReadXstTrack says "ECHR", which the code does not test). */
 #define TI_CAMERA_TAG_XST 0x20545358
 #define TI_CAMERA_TAG_CLST 0x54534C43
-#define TI_CAMERA_TAG_ECHR 0x4D414345
+#define TI_CAMERA_TAG_ECAM 0x4D414345
 /* kept: 176 is added after cluster->stride in the cluster walk; its meaning is not proven. */
 #define TI_CAMERA_CLUSTER_HEADER_SIZE 176
 /* Byte address of a field offset counted from a header or cluster base. */
@@ -158,10 +158,10 @@ typedef struct TiCameraElement {
     unsigned char curveData[0]; /* +0x20 */
 } TiCameraElement;
 
-const char D_005426E8[24] = "*** Xst is not \"XST \"\n";
-const char D_00542700[32] = "*** Cluster is not \"CLST\"\n";
-const char D_00542720[40] = "*** Xst has illegal character %d\n";
-const char D_00542748[40] = "*** Element is not \"ECHR\" %c%c%c%c\n";
+const char gXstTagErrorText[24] = "*** Xst is not \"XST \"\n";
+const char gClusterTagErrorText[32] = "*** Cluster is not \"CLST\"\n";
+const char gXstCharErrorText[40] = "*** Xst has illegal character %d\n";
+const char gElementTagErrorText[40] = "*** Element is not \"ECHR\" %c%c%c%c\n";
 
 /* Plays the camera track of an XST file for curveParam: finds the cluster whose frame range holds it, checks the element
  * tag and reads six pose values and the field of view from that element. */
@@ -179,26 +179,26 @@ void tiCameraReadXstTrack(XglCamera *camera, TiCameraXst *xst, f32 curveParam) {
         return;
     }
     if (xst->tag != TI_CAMERA_TAG_XST) {
-        printf(D_005426E8);
+        printf(gXstTagErrorText);
         return;
     }
     curveElement = 0;
     cluster = xst->clusters;
     for (i = 0; i < xst->clusterCount; i++) {
         if (cluster->tag != TI_CAMERA_TAG_CLST) {
-            printf(D_00542700);
+            printf(gClusterTagErrorText);
             return;
         }
         if (cluster->clusterKind != 1) {
-            printf(D_00542720, cluster->clusterKind);
+            printf(gXstCharErrorText, cluster->clusterKind);
             return;
         }
         if ((f32) cluster->startFrame <= curveParam && curveParam <= (f32) cluster->endFrame) {
             frameOffset = (int) (curveParam - (f32) cluster->startFrame);
             curveElement = (TiCameraElement *) TI_CAMERA_BYTES_AT(xst, cluster->curveElementOffset);
-            if (curveElement->tag != TI_CAMERA_TAG_ECHR) {
+            if (curveElement->tag != TI_CAMERA_TAG_ECAM) {
                 tagBytes = (const u8 *) curveElement;
-                printf(D_00542748, tagBytes[0], tagBytes[1], tagBytes[2], tagBytes[3]);
+                printf(gElementTagErrorText, tagBytes[0], tagBytes[1], tagBytes[2], tagBytes[3]);
                 curveElement = 0;
             }
             break;

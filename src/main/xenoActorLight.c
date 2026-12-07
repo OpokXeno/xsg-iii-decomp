@@ -1,9 +1,10 @@
 #include "common.h"
-#include "main/tu141.h"
+#include "main/sv_get_image_item.h"
 
 #include "main/assert_fail.h"
 #include "main/xgl_2.h"
 #include "main/TiMotionSolver.h"
+#include "main/TiDynamicsColl.h"
 typedef unsigned char u8;
 
 typedef int s32;
@@ -16,7 +17,7 @@ typedef int s32;
 #define XAL_BLOCK_COUNT 33
 #define XAL_CLUSTER_HEAD_SIZE 176
 /* Loader and table layout: light blocks are XAL_BLOCK_SIZE apart (the first at XAL_BLOCK0_OFFSET in the loader),
-   each slot record is XAL_SLOT_SIZE bytes, and the table of D_004AE160 holds the slot states and shadow rows. */
+   each slot record is XAL_SLOT_SIZE bytes, and the table of gXenoActorLightSlotSets holds the 33 slot light sets, the slot states and the fog pairs. */
 #define XAL_BLOCK_SIZE 0x180
 #define XAL_BLOCK0_OFFSET 0x190
 #define XAL_SLOT_SIZE 0x20
@@ -37,13 +38,13 @@ typedef union XenoActorLightXstHeader {
 typedef struct XenoActorLightState {
     XenoActorLightXstHeader *xstHeader;       /* 0x00: header of the loaded XST file, 0 when none */
     XenoActorLightXstHeader *secondaryHeader; /* 0x04 */
-    s32 flags;                                /* 0x08: bit 0 disables the header scan */
+    s32 flags;                                /* 0x08: light flags; bit 0 is set by many lights (second ambient, more than three directionals, any point light) and only xenoActorLightApplyFlag reads it as the header-scan switch */
     s32 requestedCount;                       /* 0x0C */
 } XenoActorLightState;
 
-extern unsigned char D_004AE160[];
+extern unsigned char gXenoActorLightSlotSets[];
 extern XenoActorLightState xenoActorLightLoader[];
-extern unsigned char D_004ADFE0[];
+extern unsigned char gXenoActorLightTable[];
 
 typedef struct XenoActorLightSlot {
     s32 state;
@@ -53,7 +54,7 @@ typedef struct XenoActorLightSlot {
 extern XenoActorLightSlot xenoActorLightSlotStates[];
 void xenoActorLightSetDefaults(void *block);
 s32 printf(const char *format, ...);
-void pxySetHeaderScanEnabled(s32 mode);
+void pxySetFieldMode(s32 mode);
 void xenoActorLightLoadFrame(void);
 void xenoActorLightApplyFlag(void);
 
@@ -61,16 +62,17 @@ const char xenoActorLightAssertFunc[16] = "pLocalLight";
 
 const char xenoActorLightSourceFile[32] = "xenoActorLight.euc.c";
 
-const float D_0053FB00[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+const float gXenoActorLightDefaultAxisA[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
 
-const float D_0053FB10[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+const float gXenoActorLightDefaultScratchA[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
 
-const float D_0053FB20[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+const float gXenoActorLightDefaultAxisB[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
 
-const float D_0053FB30[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+const float gXenoActorLightDefaultScratchB[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
 
+/* Returns the base of the light table gXenoActorLightSlotSets (no caller in src or include). */
 u8 *xenoActorLightScratchGet(void) {
-    return D_004AE160;
+    return gXenoActorLightSlotSets;
 }
 
 /* Resets one light block to its defaults: colors and ambient terms cleared, the fixed (0, 0, 1, 1) directions and point data set. */
@@ -142,9 +144,9 @@ typedef struct XenoActorLightSlotState {
     DoublewordVector4 position;
 } XenoActorLightSlotState;
 
-typedef union XenoActorLightShadowRow {
+typedef union XenoActorLightFogRow {
     float value[8];
-} XenoActorLightShadowRow;
+} XenoActorLightFogRow;
 
 void tiVu0LoadIdentityMatrix(void);
 void xglCurMulRotateZ(float angle);
@@ -158,7 +160,7 @@ void pxySetColorScale(Vector4 *color);
 void xenoActorLightLoadElement(s32 lightIndex, void *file, const XenoActorLightElement *elementRecord, s32 frame) {
     XglLightSet *light;
     XenoActorLightSlotState *lightSlot;
-    XenoActorLightShadowRow *shadowRow;
+    XenoActorLightFogRow *fogRow;
     float rotation[9];
     float colorScale[4];
     DoublewordAlignedVector4 scratchVector;
@@ -172,9 +174,9 @@ void xenoActorLightLoadElement(s32 lightIndex, void *file, const XenoActorLightE
     u8 *cursor;
     u32 i;
 
-    light = (XglLightSet *) D_004AE160 + lightIndex;
-    lightSlot = (XenoActorLightSlotState *) (D_004AE160 + XAL_TABLE_SLOT_OFFSET) + lightIndex;
-    shadowRow = (XenoActorLightShadowRow *) (D_004AE160 + XAL_TABLE_SHADOW_OFFSET) + lightIndex;
+    light = (XglLightSet *) gXenoActorLightSlotSets + lightIndex;
+    lightSlot = (XenoActorLightSlotState *) (gXenoActorLightSlotSets + XAL_TABLE_SLOT_OFFSET) + lightIndex;
+    fogRow = (XenoActorLightFogRow *) (gXenoActorLightSlotSets + XAL_TABLE_SHADOW_OFFSET) + lightIndex;
     if (elementRecord == 0) {
         assertFailed(xenoActorLightAssertFunc, xenoActorLightSourceFile, 210);
     }
@@ -217,8 +219,8 @@ void xenoActorLightLoadElement(s32 lightIndex, void *file, const XenoActorLightE
     if (elementRecord->directionalCount != 0) {
         cursor = xenoActorLightAdd(file, elementRecord->directionalOffset);
         for (i = 0;
-             i < elementRecord->directionalCount && ((*(u64 *) &axis.x = *(const u64 *) &D_0053FB00[0],
-                                                         *(u64 *) &axis.z = *(const u64 *) &D_0053FB00[2]),
+             i < elementRecord->directionalCount && ((*(u64 *) &axis.x = *(const u64 *) &gXenoActorLightDefaultAxisA[0],
+                                                         *(u64 *) &axis.z = *(const u64 *) &gXenoActorLightDefaultAxisA[2]),
                                                i < 6);
              i++) {
             if (i >= 3) {
@@ -264,8 +266,8 @@ void xenoActorLightLoadElement(s32 lightIndex, void *file, const XenoActorLightE
     if (elementRecord->shadowCount != 0) {
         cursor = xenoActorLightAdd(file, elementRecord->shadowOffset);
         for (i = 0; i < elementRecord->shadowCount; i++) {
-            *(u64 *) &scratchVector.x = *(const u64 *) &D_0053FB10[0];
-            *(u64 *) &scratchVector.z = *(const u64 *) &D_0053FB10[2];
+            *(u64 *) &scratchVector.x = *(const u64 *) &gXenoActorLightDefaultScratchA[0];
+            *(u64 *) &scratchVector.z = *(const u64 *) &gXenoActorLightDefaultScratchA[2];
             if (i < 3) {
                 tiMotionReadAnimatedValues(rotation, &cursor, frame, 9);
                 tiVu0LoadIdentityMatrix();
@@ -304,14 +306,14 @@ void xenoActorLightLoadElement(s32 lightIndex, void *file, const XenoActorLightE
             tiMotionReadAnimatedValues(rotation, &cursor, frame, 9);
             tiMotionReadAnimatedValues(fog, &cursor, frame, 7);
             lightSlot->flags |= 4;
-            shadowRow->value[0] = fog[3];
-            shadowRow->value[1] = fog[5];
-            shadowRow->value[2] = fog[4];
-            shadowRow->value[3] = fog[6];
-            shadowRow->value[4] = fog[0] * 255.0f;
-            shadowRow->value[5] = fog[1] * 255.0f;
-            shadowRow->value[6] = fog[2] * 255.0f;
-            shadowRow->value[7] = 1.0f;
+            fogRow->value[0] = fog[3];
+            fogRow->value[1] = fog[5];
+            fogRow->value[2] = fog[4];
+            fogRow->value[3] = fog[6];
+            fogRow->value[4] = fog[0] * 255.0f;
+            fogRow->value[5] = fog[1] * 255.0f;
+            fogRow->value[6] = fog[2] * 255.0f;
+            fogRow->value[7] = 1.0f;
         }
     }
 }
@@ -324,20 +326,20 @@ typedef struct XenoActorLightFile {
 } XenoActorLightFile;
 
 /* kept: the loader view and the bank view (XenoActorLightBank) cover the same bytes, but merging them renames the
-   .L labels of func_00292A70 (same code, other label numbers), so the view stays apart. */
+   .L labels of xenoActorLightLoadPrimaryFrame (same code, other label numbers), so the view stays apart. */
 typedef struct XenoActorLightBlockView {
     XenoActorLightState loader;
     XglLightSet light;
     unsigned char unmodeled_190[13072 - 0x190];
     XenoActorLightSlotState slot;
     unsigned char unmodeled_3330[14160 - 13072 - sizeof(XenoActorLightSlotState)];
-    XenoActorLightShadowRow shadowRow;
+    XenoActorLightFogRow fogRow;
 } XenoActorLightBlockView;
 
 #define XAL_VIEW ((XenoActorLightBlockView *)xenoActorLightLoader)
 
 /* Same reader as xenoActorLightLoadElement, for the primary XST file in place: writes the loader view (XAL_VIEW) at frame. */
-void func_00292A70(XenoActorLightFile *file, s32 frame) {
+void xenoActorLightLoadPrimaryFrame(XenoActorLightFile *file, s32 frame) {
     const XenoActorLightElement *elementRecord;
     float rotation[9];
     float colorScale[4];
@@ -388,10 +390,10 @@ void func_00292A70(XenoActorLightFile *file, s32 frame) {
     }
     if (elementRecord->directionalCount != 0) {
         cursor = xenoActorLightAdd(file, elementRecord->directionalOffset);
-        /* kept: the (u64 *) copies of the const float table D_0053FB20 are the ld/sd pair; the table type is data. */
+        /* kept: the (u64 *) copies of the const float table gXenoActorLightDefaultAxisB are the ld/sd pair; the table type is data. */
         for (i = 0;
-             i < elementRecord->directionalCount && ((*(u64 *) &axis.x = *(const u64 *) &D_0053FB20[0],
-                                                         *(u64 *) &axis.z = *(const u64 *) &D_0053FB20[2]),
+             i < elementRecord->directionalCount && ((*(u64 *) &axis.x = *(const u64 *) &gXenoActorLightDefaultAxisB[0],
+                                                         *(u64 *) &axis.z = *(const u64 *) &gXenoActorLightDefaultAxisB[2]),
                                                i < 6);
              i++) {
             if (i >= 3) {
@@ -443,8 +445,8 @@ void func_00292A70(XenoActorLightFile *file, s32 frame) {
     if (elementRecord->shadowCount != 0) {
         cursor = xenoActorLightAdd(file, elementRecord->shadowOffset);
         for (i = 0; i < elementRecord->shadowCount; i++) {
-            *(u64 *) &scratchVector.x = *(const u64 *) &D_0053FB30[0];
-            *(u64 *) &scratchVector.z = *(const u64 *) &D_0053FB30[2];
+            *(u64 *) &scratchVector.x = *(const u64 *) &gXenoActorLightDefaultScratchB[0];
+            *(u64 *) &scratchVector.z = *(const u64 *) &gXenoActorLightDefaultScratchB[2];
             if (i < 3) {
                 tiMotionReadAnimatedValues(rotation, &cursor, frame, 9);
                 tiVu0LoadIdentityMatrix();
@@ -483,14 +485,14 @@ void func_00292A70(XenoActorLightFile *file, s32 frame) {
             tiMotionReadAnimatedValues(rotation, &cursor, frame, 9);
             tiMotionReadAnimatedValues(fog, &cursor, frame, 7);
             XAL_VIEW->slot.flags |= 4;
-            XAL_VIEW->shadowRow.value[0] = fog[3];
-            XAL_VIEW->shadowRow.value[1] = fog[5];
-            XAL_VIEW->shadowRow.value[2] = fog[4];
-            XAL_VIEW->shadowRow.value[3] = fog[6];
-            XAL_VIEW->shadowRow.value[4] = fog[0] * 255.0f;
-            XAL_VIEW->shadowRow.value[5] = fog[1] * 255.0f;
-            XAL_VIEW->shadowRow.value[6] = fog[2] * 255.0f;
-            XAL_VIEW->shadowRow.value[7] = 1.0f;
+            XAL_VIEW->fogRow.value[0] = fog[3];
+            XAL_VIEW->fogRow.value[1] = fog[5];
+            XAL_VIEW->fogRow.value[2] = fog[4];
+            XAL_VIEW->fogRow.value[3] = fog[6];
+            XAL_VIEW->fogRow.value[4] = fog[0] * 255.0f;
+            XAL_VIEW->fogRow.value[5] = fog[1] * 255.0f;
+            XAL_VIEW->fogRow.value[6] = fog[2] * 255.0f;
+            XAL_VIEW->fogRow.value[7] = 1.0f;
         }
     }
 }
@@ -580,15 +582,15 @@ typedef struct XenoActorLightHostView {
     } flags; /* +0x90 */
     unsigned char unmodeled_094[0x140 - 0x94];
     XglLightSet light;                     /* +0x140 */
-    DoublewordAlignedVector4 ambientUpper; /* +0x2C0 */
-    DoublewordAlignedVector4 ambientLower; /* +0x2D0 */
+    DoublewordAlignedVector4 fogDistances; /* +0x2C0 */
+    DoublewordAlignedVector4 fogColour; /* +0x2D0 */
     unsigned char unmodeled_2E0[0x504 - 0x2E0];
-    s32 lightSource; /* +0x504: 0 when the actor has no light source */
+    s32 modelPack; /* +0x504: rsrc[0], the model pack; 0 when the actor has no model */
     unsigned char unmodeled_508[0x53C - 0x508];
     XenoActorLightTable *table; /* +0x53C */
     unsigned char unmodeled_540[0x640 - 0x540];
     XenoActorLightEntry *fallback; /* +0x640 */
-    s32 fallbackKey;               /* +0x644 */
+    s32 fallbackKey;               /* +0x644: a word of the motion package */
 } XenoActorLightHostView;
 
 /* Returns the light block index of the host: from its table entry when it has one, else from its fallback entry, else -1. */
@@ -609,10 +611,12 @@ s32 xenoActorLightLookupIndex(XenoActorLightHostView *host) {
     return host->fallback->value;
 }
 
+/* Returns gXenoActorLightTable, the 240-byte light table that XenoActorEvent.c passes to xglLightPrepare and pxyModelRenderStateLoadLight. */
 u8 *xenoActorLightTableGet(void) {
-    return D_004ADFE0;
+    return gXenoActorLightTable;
 }
 
+/* Returns 1 when the loader holds a primary XST header, else 0. */
 s32 xenoActorLightHasHeader(void) {
     return xenoActorLightLoader[0].xstHeader != 0;
 }
@@ -634,7 +638,7 @@ typedef struct XenoActorLightXstEntry {
 } XenoActorLightXstEntry;
 
 /* Finds the cluster whose frame range holds the requested frame in the primary XST file and loads its light file:
-   the frame goes to func_00292A70 and each element record to xenoActorLightLoadElement. */
+   the frame goes to xenoActorLightLoadPrimaryFrame and each element record to xenoActorLightLoadElement. */
 void xenoActorLightLoadFrame(void) {
     XenoActorLightCatalog *catalog;
     XenoActorLightXstEntry *clusterEntry;
@@ -670,7 +674,7 @@ void xenoActorLightLoadFrame(void) {
                        file->tag.tagBytes[3]);
                 return;
             }
-            func_00292A70(file, (s32) relative);
+            xenoActorLightLoadPrimaryFrame(file, (s32) relative);
             for (lightElementIndex = 0; (u32) lightElementIndex < (u32) file->elementCount && lightElementIndex < XAL_BLOCK_COUNT;
                  lightElementIndex++) {
                 xenoActorLightLoadElement(lightElementIndex, file,
@@ -693,10 +697,10 @@ typedef struct XenoActorLightSlotRecord {
     AlignedVector4 position; /* +0x10 */
 } XenoActorLightSlotRecord;
 
-typedef struct XenoActorLightAmbientPair {
+typedef struct XenoActorLightFogPair {
     DoublewordAlignedVector4 upper;
     DoublewordAlignedVector4 lower;
-} XenoActorLightAmbientPair;
+} XenoActorLightFogPair;
 
 typedef struct XenoActorLightBank {
     unsigned char unmodeled_00[0x10];
@@ -704,8 +708,8 @@ typedef struct XenoActorLightBank {
     XglLightSet slotLights[33];
     XenoActorLightSlotRecord defaultSlotRecord;
     XenoActorLightSlotRecord slotRecords[33];
-    XenoActorLightAmbientPair defaultAmbient;
-    XenoActorLightAmbientPair ambient[33];
+    XenoActorLightFogPair defaultFog;
+    XenoActorLightFogPair ambient[33];
 } XenoActorLightBank;
 
 typedef struct XenoActorLightBytes {
@@ -725,7 +729,7 @@ void xenoActorLightBindActor(XenoActorLightHostView *actor, const Vector4 *posit
     if (actor == 0) {
         assertFailed(xenoActorLightAssertActor, xenoActorLightSourceFile, 750);
     }
-    if (actor->lightSource == 0) {
+    if (actor->modelPack == 0) {
         return;
     }
     if ((actor->flags.word & 0x10) == 0) {
@@ -734,8 +738,8 @@ void xenoActorLightBindActor(XenoActorLightHostView *actor, const Vector4 *posit
     actor->flags.word |= 8;
     if (xenoActorLightBankGet()->defaultSlotRecord.flags & 4) {
         actor->flags.word |= 1;
-        actor->ambientUpper = xenoActorLightBankGet()->defaultAmbient.upper;
-        actor->ambientLower = xenoActorLightBankGet()->defaultAmbient.lower;
+        actor->fogDistances = xenoActorLightBankGet()->defaultFog.upper;
+        actor->fogColour = xenoActorLightBankGet()->defaultFog.lower;
     }
     if (actor->table != 0 || actor->fallback != 0 || actor->fallbackKey != 0) {
         lightIndex = xenoActorLightLookupIndex(actor);
@@ -759,8 +763,8 @@ void xenoActorLightBindActor(XenoActorLightHostView *actor, const Vector4 *posit
             }
             if (xenoActorLightBankGet()->slotRecords[lightIndex].flags & 4) {
                 actor->flags.word |= 1;
-                actor->ambientUpper = xenoActorLightBankGet()->ambient[lightIndex].upper;
-                actor->ambientLower = xenoActorLightBankGet()->ambient[lightIndex].lower;
+                actor->fogDistances = xenoActorLightBankGet()->ambient[lightIndex].upper;
+                actor->fogColour = xenoActorLightBankGet()->ambient[lightIndex].lower;
             }
         } else {
             actor->light = xenoActorLightBankGet()->globalLight;
@@ -776,8 +780,8 @@ void xenoActorLightBindActor(XenoActorLightHostView *actor, const Vector4 *posit
             }
             if (xenoActorLightBankGet()->defaultSlotRecord.flags & 4) {
                 actor->flags.word |= 1;
-                actor->ambientUpper = xenoActorLightBankGet()->defaultAmbient.upper;
-                actor->ambientLower = xenoActorLightBankGet()->defaultAmbient.lower;
+                actor->fogDistances = xenoActorLightBankGet()->defaultFog.upper;
+                actor->fogColour = xenoActorLightBankGet()->defaultFog.lower;
             }
         }
     } else {
@@ -785,12 +789,12 @@ void xenoActorLightBindActor(XenoActorLightHostView *actor, const Vector4 *posit
     }
 }
 
-/* Turns the XST header scan on, unless bit 0 of the loader flags disables it. */
+/* Turns the XST header scan on, unless bit 0 of the loader flags is set (no caller). */
 void xenoActorLightApplyFlag(void) {
     if (xenoActorLightLoader[0].flags & 1) {
-        pxySetHeaderScanEnabled(0);
+        pxySetFieldMode(0);
     } else {
-        pxySetHeaderScanEnabled(1);
+        pxySetFieldMode(1);
     }
 }
 
@@ -832,6 +836,7 @@ typedef struct XenoActorLightXstFile {
 void gifStateSetTimings(s32 a, s32 b, s32 c);
 void pxyEnableFlag400000(s32 enable);
 
+/* The secondary XST header of the loader viewed as a file (0 when none is loaded). */
 static inline XenoActorLightXstFile *xenoActorLightSecondaryFile(void) {
     return (XenoActorLightXstFile *) xenoActorLightLoader[0].secondaryHeader;
 }
@@ -975,7 +980,7 @@ static inline float *xenoActorLightBlockFloat(u8 *loaderBase, s32 blockIndex, s3
 }
 
 /* Stores the position of light slot slotIndex and its record. */
-void xenoActorLightSetSlotPosition(s32 slotIndex, const float *position, const XenoActorLightRecord *newSlotRecord) {
+void xenoActorLightSetPointLight(s32 slotIndex, const float *position, const XenoActorLightRecord *newSlotRecord) {
     u8 *loaderBase;
     s32 recordAddress;
 
@@ -995,10 +1000,169 @@ void xenoActorLightSetSlotPosition(s32 slotIndex, const float *position, const X
 
 XenoActorLightState xenoActorLightLoader[1] = { 0 };
 
-unsigned char D_004ADFE0[240] = { 0 };
+unsigned char gXenoActorLightTable[240] = { 0 };
 
-unsigned char D_004AE0D0[144] = { 0 };
+unsigned char gXenoActorLightSetupTable[144] = { 0 };
 
-unsigned char D_004AE160[12704] = { 0 };
+unsigned char gXenoActorLightSlotSets[12704] = { 0 };
 
 XenoActorLightSlot xenoActorLightSlotStates[67] = { 0 };
+
+
+/* One 0x20-byte light record: flags at +0x00, the light position at +0x10 and its radius at +0x1C (the same record as the
+   slot records of xenoActorLight.c, read here as a position plus a radius). */
+typedef struct SlotLightRecord {
+    int flags;
+    unsigned char unmodeled_04[0xC];
+    TiVector3 position; /* +0x10 */
+    float radius;       /* +0x1C */
+} SlotLightRecord;
+
+typedef struct SlotLightOwner {
+    unsigned char unmodeled_00[0x20];
+    TiVector3 position;
+} SlotLightOwner;
+
+/* Distance between the owner's position and a light record's position. */
+float slotLightDistance(const SlotLightOwner *owner, const SlotLightRecord *record) {
+    TiVector3 delta;
+    TiVector3 displacement;
+
+    displacement.x = record->position.x - owner->position.x;
+    displacement.y = record->position.y - owner->position.y;
+    displacement.z = record->position.z - owner->position.z;
+    /* kept: the copy into delta decides the emitted order. */
+    delta = displacement;
+    return __builtin_sqrtf(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
+}
+
+typedef struct SlotLightSlot {
+    unsigned char unmodeled_00[0x90];
+    TiVector3 vector;
+    unsigned char unmodeled_9C[0xE4];
+} SlotLightSlot;
+
+typedef struct SlotLightOutput {
+    unsigned char unmodeled_00[0x20];
+    TiVector3 direction;
+    unsigned char unmodeled_2C[0x64];
+    TiVector3 scaled;
+    unsigned char unmodeled_9C[0xE4];
+} SlotLightOutput;
+
+static SlotLightOutput sSlotLightOutput;
+
+/* Zeroes the first 288 bytes (18 quadwords) of an output block with sq stores. */
+static inline void SlotOutputClear(SlotLightOutput *output) {
+    __asm__ __volatile__("sq $0, 0(%0)\n"
+                         "sq $0, 16(%0)\n"
+                         "sq $0, 32(%0)\n"
+                         "sq $0, 48(%0)\n"
+                         "sq $0, 64(%0)\n"
+                         "sq $0, 80(%0)\n"
+                         "sq $0, 96(%0)\n"
+                         "sq $0, 112(%0)\n"
+                         "sq $0, 128(%0)\n"
+                         "sq $0, 144(%0)\n"
+                         "sq $0, 160(%0)\n"
+                         "sq $0, 176(%0)\n"
+                         "sq $0, 192(%0)\n"
+                         "sq $0, 208(%0)\n"
+                         "sq $0, 224(%0)\n"
+                         "sq $0, 240(%0)\n"
+                         "sq $0, 256(%0)\n"
+                         "sq $0, 272(%0)\n"
+                         :
+                         : "r"(output)
+                         : "memory");
+}
+
+/* Writes the light output for one slot: a direction from the owner toward the record, and the slot vector scaled by a
+   linear falloff over the record radius. The output block is the fixed sSlotLightOutput. */
+SlotLightOutput *slotLightOutputCompute(const SlotLightOwner *owner, const SlotLightSlot *slot,
+                               const SlotLightRecord *record) {
+    DoublewordAlignedVector4 delta;
+    DoublewordAlignedVector4 displacement;
+    SlotLightOutput *output;
+    float length;
+    float dx;
+    float dy;
+    float dz;
+    float weight;
+
+    dx = record->position.x - owner->position.x;
+    dy = record->position.y - owner->position.y;
+    dz = record->position.z - owner->position.z;
+    displacement.x = dx;
+    displacement.y = dy;
+    displacement.z = dz;
+    displacement.w = 1.0f;
+    /* kept: the copy into delta decides the emitted order. */
+    delta = displacement;
+    length = __builtin_sqrtf(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
+    weight = 1.0f - length / record->radius;
+    output = &sSlotLightOutput;
+    SlotOutputClear(output);
+    output->scaled.x = slot->vector.x * weight;
+    output->scaled.y = slot->vector.y * weight;
+    output->scaled.z = slot->vector.z * weight;
+    if (length == 0.0f) {
+        length = 1.0e-5f;
+    }
+    length = 1.0f / length;
+    output->direction.x = delta.x * length;
+    output->direction.y = delta.y * length;
+    output->direction.z = delta.z * length;
+    return output;
+}
+
+/* kept: the table of gXenoActorLightSlotSets (slots at 0, records at 0x31A0) and the loader view below (slots at 0x190, records at
+   0x3330) are two objects with different layouts; each keeps its own type. */
+typedef struct SlotLightTables {
+    SlotLightSlot slots[33];
+    unsigned char unmodeled_3180[0x20];
+    SlotLightRecord records[33];
+} SlotLightTables;
+
+typedef struct SlotLightLoaderTables {
+    unsigned char unmodeled_0000[0x190];
+    SlotLightSlot slots[33];
+    unsigned char unmodeled_3310[0x20];
+    SlotLightRecord records[33];
+} SlotLightLoaderTables;
+
+
+/* Finds the nearest enabled light record inside its radius and returns its output, or 0 when none qualifies. */
+SlotLightOutput *slotLightFindNearest(const SlotLightOwner *owner) {
+    int bestIndex;
+    float bestDistance;
+    float distance;
+    unsigned int i;
+
+    bestIndex = -1;
+    bestDistance = 999999.0f;
+    for (i = 0; i < 33; i++) {
+        if (!(((const SlotLightLoaderTables *) xenoActorLightLoader)->records[i].flags & 1)) {
+            continue;
+        }
+        if (((const SlotLightLoaderTables *) xenoActorLightLoader)->records[i].radius == 0.0f) {
+            continue;
+        }
+        distance = slotLightDistance(owner, &((const SlotLightLoaderTables *) xenoActorLightLoader)->records[i]);
+        if (((const SlotLightLoaderTables *) xenoActorLightLoader)->records[i].radius < distance) {
+            continue;
+        }
+        if (!(distance < bestDistance)) {
+            continue;
+        }
+        bestDistance = distance;
+        bestIndex = i;
+    }
+    if (bestIndex == -1) {
+        return 0;
+    }
+    return slotLightOutputCompute(owner, &((SlotLightTables *) gXenoActorLightSlotSets)->slots[bestIndex], &((SlotLightTables *) gXenoActorLightSlotSets)->records[bestIndex]);
+}
+
+/* .bss, autobss: the uninitialized data of this file, in address order. */
+static SlotLightOutput sSlotLightOutput;

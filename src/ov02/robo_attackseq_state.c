@@ -17,15 +17,15 @@
 #include "ov02/robo_attackseq.h"
 #include "ov02/robo_battle.h"
 #include "ov02/battle_text.h"
-#include "main/tu118.h"
+#include "main/sefEffectRuntime.h"
 #include "main/xgl_matrix_stack.h"
-#include "main/tu007.h"
+#include "main/xgl_pad.h"
 #include "ov02/kaogura.h"
 #include "ov02/robo_order.h"
 #include "main/runtime.h"
 
 /* The type of its definition in main/xgl_2.c; not declared in xgl_2.h: that header redefines the struct XglCamera of
- * main/tu237.h, and main/filter.c needs a u32 declaration (1 byte differs with this one). */
+ * main/battleMode.h, and main/filter.c needs a u32 declaration (1 byte differs with this one). */
 unsigned short xglSRand(void);
 void scSampleEnableSet();
 extern const char gRoboSourceFile[];
@@ -34,7 +34,7 @@ const char gRoboSourceFile[32] = "robo_attackseq_state.euc.c";
 
 void roboRecordShowActors(void);
 
-/* Moves actor to its home position at its current height and the unit in the slot of actor->unitIndex to that unit's
+/* Moves actor to its home position at its current height and the unit in the slot of actor->targetSlot to that unit's
  * own home position, then submits the queued command (type 0). */
 void roboCommandSubmitFromHome(BattleActor *actor) {
     extern void roboCommandSubmit();
@@ -45,10 +45,10 @@ void roboCommandSubmitFromHome(BattleActor *actor) {
     CombatCommand *tech;
     s32 queueAtStart;
 
-    otherActor = (BattleActor *) roboBattleUnitGet(actor->unitIndex, gRoboSourceFile, 0x88);
+    otherActor = (BattleActor *) roboBattleUnitGet(actor->targetSlot, gRoboSourceFile, 0x88);
     techNumber = queueGetTechNumber(actor, queueGetCurrent(actor));
     queueAtStart = queueIsAtStart(actor);
-    tech = roboParamTouchEntry(techNumber);
+    tech = roboTechGet(techNumber);
     QuadwordCopy(&position, &actor->homePosition);
     position.y = actor->position.y;
     battleActorSetPosition(actor, &position);
@@ -62,7 +62,7 @@ void roboCommandSubmitFromHome(BattleActor *actor) {
 
 /* The two words ahead of the pending command, cleared together. The do/while is a codegen device: written as plain
  * statements (or as a static inline function) the scheduler lets the restore of ra move ahead of the stores:
- * roboAttackSeqBeginTargetScript differs by 3 words and roboAttackSeqBeginAttackStart by 4. */
+ * roboAttackSeqBeginEvasion differs by 3 words and roboAttackSeqBeginCounter by 4. */
 #define ROBO_ATTACK_SEQ_CLEAR_PENDING(seq) \
     do { \
         (seq)->pendingCount = 0; \
@@ -81,11 +81,11 @@ void roboCommandSubmitQueued(BattleActor *commandUnit) {
     s32 queueIndex;
     s32 queueIndexAgain;
 
-    unitHandle = roboBattleUnitGet(commandUnit->unitIndex, gRoboSourceFile, 0xA7);
+    unitHandle = roboBattleUnitGet(commandUnit->targetSlot, gRoboSourceFile, 0xA7);
     queueIndex = queueGetCurrent(commandUnit);
     techNumber = queueGetTechNumber(commandUnit, queueIndex);
     queueAtStart = queueIsAtStart(commandUnit);
-    tech = roboParamTouchEntry(techNumber);
+    tech = roboTechGet(techNumber);
     queueIndexAgain = queueGetCurrent(commandUnit);
     queueGetCommandInfo(commandUnit, queueIndexAgain, &commandInfo);
     queueAdvance(commandUnit);
@@ -94,7 +94,7 @@ void roboCommandSubmitQueued(BattleActor *commandUnit) {
     roboRecordShowActors();
 }
 
-s32 roboKeyRecordStat(BattleActor *, s32);
+s32 roboKeySpecialTechGet(BattleActor *, s32);
 
 /* Submits the action of paramIndex (kind 2) through its action entry; a missing entry is an assert. */
 void roboCommandSubmitLookup(BattleActor *commandUnit, s32 paramIndex) {
@@ -104,10 +104,10 @@ void roboCommandSubmitLookup(BattleActor *commandUnit, s32 paramIndex) {
     s32 keyRecord;
     void *actionHandle;
 
-    unitHandle = roboBattleUnitGet(commandUnit->unitIndex, gRoboSourceFile, 0xBC);
-    keyRecord = roboKeyRecordStat(commandUnit, paramIndex);
-    submitExtra = battleActionEntryTextGet(keyRecord, 0);
-    actionHandle = battleActionEntryGet(keyRecord);
+    unitHandle = roboBattleUnitGet(commandUnit->targetSlot, gRoboSourceFile, 0xBC);
+    keyRecord = roboKeySpecialTechGet(commandUnit, paramIndex);
+    submitExtra = battleSpecialEntryTextGet(keyRecord, 0);
+    actionHandle = battleSpecialEntryGet(keyRecord);
     if (actionHandle == 0) {
         assertFailed("pSpec", gRoboSourceFile, 0xC1);
     }
@@ -123,8 +123,8 @@ void roboCommandSubmitSlot(BattleActor *commandUnit) {
     void *unitHandle;
 
     unitHandle = roboBattleUnitGet(commandUnit->secondarySlot, gRoboSourceFile, 0xCB);
-    battleSlot = battleSlotGet(commandUnit->commandTargetIndex);
-    submitExtra = battleSlotTextGet(commandUnit->commandTargetIndex, 0);
+    battleSlot = battleItemRecordGet(commandUnit->commandTargetIndex);
+    submitExtra = battleItemRecordTextGet(commandUnit->commandTargetIndex, 0);
     if (battleSlot == 0) {
         assertFailed("pItem", gRoboSourceFile, 0xCF);
     }
@@ -185,19 +185,21 @@ void roboRecordAddActor(BattleActor *actor) {
     battleStats->mainEntryUnit = (int) mainEntry->unit;
 }
 
-s32 roboStateIsPrimaryReady(void) {
+/* 1 when the target of the session evades the attack (the evasion roll). */
+s32 roboSessionTargetEvades(void) {
     CombatSession *battleRecordBlock;
     battleRecordBlock = battleRecordBlockGet();
     return combatSessionTargetEvades(battleRecordBlock) != 0;
 }
 
-s32 roboStateIsSecondaryReady(void) {
+/* 1 when the target of the session can counter (the counter roll). */
+s32 roboSessionCanCounter(void) {
     CombatSession *battleRecordBlock;
     battleRecordBlock = battleRecordBlockGet();
     return combatSessionCanCounter(battleRecordBlock) != 0;
 }
 
-void roboAttackSeqBeginTargetScript(void);
+void roboAttackSeqBeginEvasion(void);
 
 /* Clears the 0x10 bytes at +0x230 of every record actor that has a unit handle, hands the record entries and each actor
  * slot to battleUnitSetValueByKind, and posts the next record state once the primary one is ready. */
@@ -220,23 +222,24 @@ void roboRecordApplyActors(void) {
     for (i = 0; i < recordBlock->targetCount; i++) {
         battleUnitSetValueByKind(entries, &recordBlock->targets[i]);
     }
-    if (roboStateIsPrimaryReady() != 0) {
-        roboAttackSeqBeginTargetScript();
+    if (roboSessionTargetEvades() != 0) {
+        roboAttackSeqBeginEvasion();
     }
 }
 
-/* CombatCommand.flags bit: no bonus roll or bonus step for this tech. */
-#define ROBO_TECH_FLAG_NO_BONUS 0x08
-/* String table entries announcing one and two bonus attacks. */
-#define ROBO_BONUS_TEXT_ONE 0x3D
-#define ROBO_BONUS_TEXT_TWO 0x3E
+/* CombatCommand.flags bit: no combination attack roll or step for this tech. */
+#define ROBO_TECH_FLAG_NO_COMBINATION 0x08
+/* String table entries announcing one and two further attackers of a combination attack. */
+#define ROBO_COMBINATION_TEXT_ONE 0x3D
+#define ROBO_COMBINATION_TEXT_TWO 0x3E
 
 void roboAttackSeqSaveStats(void);
 void roboAttackSeqSelectState(s32, s32, const char *, s32);
 
-/* Once the queue of the target is used up, rolls the bonus chance. A won roll announces one or two bonus attacks;
+/* Once the queue of the target is used up, rolls the chance of a combination attack (the original calls the attack count
+ * nAttackerNum and the attack done nAttackerCurrent). A won roll announces one or two further attackers;
  * while some remain, the units' saved stats are overridden before the first and state 5 is selected. */
-void roboAttackSeqUpdateBonus(void) {
+void roboAttackSeqUpdateCombination(void) {
     RoboAttackSeq *attackSeq;
     CombatSession *recordBlock;
     BattleActor *battleActor;
@@ -247,7 +250,7 @@ void roboAttackSeqUpdateBonus(void) {
 
     attackSeq = roboAttackSeqGetState();
     recordBlock = battleRecordBlockGet();
-    exhausted = queueIsExhausted(attackSeq->targetActor);
+    exhausted = queueIsExhausted(attackSeq->leadAttacker);
     if (recordBlock->phase != 0 || exhausted == 0) {
         return;
     }
@@ -255,32 +258,32 @@ void roboAttackSeqUpdateBonus(void) {
     if (attackSeq->tech->kind != 0) {
         return;
     }
-    if ((attackSeq->tech->flags & ROBO_TECH_FLAG_NO_BONUS) != 0) {
+    if ((attackSeq->tech->flags & ROBO_TECH_FLAG_NO_COMBINATION) != 0) {
         return;
     }
-    if (attackSeq->bonusState == 0) {
+    if (attackSeq->combinationState == 0) {
         roll = xglSRand() % 100;
-        roboAttackBonusChanceGet(attackSeq->attackActor, &chance);
-        if (roll < chance && attackSeq->bonusLevel >= 2) {
+        roboCombinationChanceGet(attackSeq->attackActor, &chance);
+        if (roll < chance && attackSeq->attackerCount >= 2) {
             /* The call is written in both branches: with the text index in a local and one call after them 10 words
              * differ. */
-            if (ROBO_ACTOR_STATS(attackSeq->attackActor)->activeMode > 0 && attackSeq->bonusLevel == 3) {
-                attackSeq->bonusState = 2;
-                attackSeq->bonusRoundsGranted = 2;
-                battleEntryStartDefault(stringTableEntryGet(ROBO_BONUS_TEXT_TWO));
+            if (ROBO_ACTOR_STATS(attackSeq->attackActor)->activeMode > 0 && attackSeq->attackerCount == 3) {
+                attackSeq->combinationState = 2;
+                attackSeq->combinationAttackersGranted = 2;
+                battleEntryStartDefault(stringTableEntryGet(ROBO_COMBINATION_TEXT_TWO));
             } else {
-                attackSeq->bonusState = 2;
-                attackSeq->bonusRoundsGranted = 1;
-                battleEntryStartDefault(stringTableEntryGet(ROBO_BONUS_TEXT_ONE));
+                attackSeq->combinationState = 2;
+                attackSeq->combinationAttackersGranted = 1;
+                battleEntryStartDefault(stringTableEntryGet(ROBO_COMBINATION_TEXT_ONE));
             }
         } else {
-            attackSeq->bonusState = 1;
+            attackSeq->combinationState = 1;
             attackSeq->startDelayFrames = 10;
         }
     }
-    if (attackSeq->bonusState == 2) {
-        if (attackSeq->roundsDone < attackSeq->bonusRoundsGranted) {
-            if (attackSeq->roundsDone == 0) {
+    if (attackSeq->combinationState == 2) {
+        if (attackSeq->attackerCurrent < attackSeq->combinationAttackersGranted) {
+            if (attackSeq->attackerCurrent == 0) {
                 roboAttackSeqSaveStats();
                 for (i = 0; i < ROBO_BATTLE_UNIT_COUNT; i++) {
                     battleActor = roboBattleUnitGet(i, gRoboSourceFile, 0x1E3);
@@ -310,7 +313,7 @@ void roboAttackSeqUpdateBonus(void) {
 #define ROBO_ABOVE_HEIGHT 10.0f
 
 s32 roboActorsHaveHeightGap(BattleActor *lowActor, BattleActor *highActor) {
-    if (curActorModeIsOneOrTwo(roboBattleStateBlockGet()) != 0) {
+    if (roboMapIsAirField(roboBattleStateBlockGet()) != 0) {
         return 0;
     }
     if (lowActor->position.y >= ROBO_GROUND_HEIGHT) {
@@ -322,7 +325,8 @@ s32 roboActorsHaveHeightGap(BattleActor *lowActor, BattleActor *highActor) {
     return 1;
 }
 
-void roboAttackSeqBeginTargetScript(void) {
+/* Starts the evasion script of the target: marks the target script pending and the session phase 3. */
+void roboAttackSeqBeginEvasion(void) {
     RoboAttackSeq *attackSeq;
     CombatSession *recordBlock;
     s32 slotFlags;
@@ -333,7 +337,7 @@ void roboAttackSeqBeginTargetScript(void) {
     attackSeq->targetScriptPending = 1;
     recordBlock->phase = 3;
     recordBlock->targets[0].kindWord = slotFlags & 0xFF00;
-    attackSeq->bonusState = 1;
+    attackSeq->combinationState = 1;
     ROBO_ATTACK_SEQ_CLEAR_PENDING(attackSeq);
 }
 
@@ -372,7 +376,7 @@ static inline void roboAttackSeqStartSwapped(s32 actionFlags) {
     attackSeq = roboAttackSeqGetState();
     commandId = roboCommandWeaponFirstGet(attackSeq->requestTarget);
     techNumber = queueGetTechNumber(attackSeq->requestTarget, commandId);
-    tech = roboParamTouchEntry(techNumber);
+    tech = roboTechGet(techNumber);
     requestTarget = attackSeq->requestTarget;
     previousActor = attackSeq->attackActor;
     roboBattleClearMode();
@@ -400,14 +404,15 @@ void roboAttackSeqStartSwappedFlagsOne(void) {
     roboAttackSeqStartSwapped(1);
 }
 
-void roboAttackSeqBeginAttackStart(void) {
+/* Starts the counter: marks the attack start pending and the session phase 2. */
+void roboAttackSeqBeginCounter(void) {
     RoboAttackSeq *attackSeq;
     CombatSession *recordBlock;
 
     attackSeq = roboAttackSeqGetState();
     recordBlock = battleRecordBlockGet();
     recordBlock->phase = 2;
-    attackSeq->bonusState = 1;
+    attackSeq->combinationState = 1;
     attackSeq->attackStartPending = 1;
     ROBO_ATTACK_SEQ_CLEAR_PENDING(attackSeq);
 }
@@ -416,7 +421,7 @@ void roboAttackSeqStartSwappedFlagsTwo(void) {
     roboAttackSeqStartSwapped(2);
 }
 
-void sefObjectSetStateIdle(SefSpawnRequest *request);
+void sefRequestInitAttached(SefSpawnRequest *request);
 s32 sefSpawnEffectFromRequest(SefSpawnRequest *request);
 s32 roboKeyEntryValue(BattleActor *actor, CombatCommand *tech);
 
@@ -428,10 +433,10 @@ void roboAttackSpawnEffect(BattleActor *actor, BattleActor *targetActor, CombatC
     if (targetActor == 0) {
         assertFailed("pDefender", gRoboSourceFile, 0x29F);
     }
-    sefObjectSetStateIdle(&spawnRequest);
-    spawnRequest.actor = actor->battleUnit != 0 ? (s32) actor->battleUnit->motionActor : 0;
+    sefRequestInitAttached(&spawnRequest);
+    spawnRequest.sourceActor = actor->battleUnit != 0 ? (s32) actor->battleUnit->motionActor : 0;
     spawnRequest.target = targetActor->battleUnit != 0 ? (s32) targetActor->battleUnit->motionActor : 0;
-    spawnRequest.groupId = (roboKeyEntryValue(actor, tech) << 0xC) | tech->eventId;
+    spawnRequest.effectKey = (roboKeyEntryValue(actor, tech) << 0xC) | tech->eventId;
     spawnRequest.children[0] = (s32) actor->members[0];
     spawnRequest.children[1] = (s32) actor->members[1];
     spawnRequest.children[2] = (s32) actor->members[3];
@@ -500,7 +505,7 @@ void roboAttackSeqApplyHit(BattleActor *actor, CombatTarget *tgt) {
     session = battleRecordBlockGet();
     firstAttacker = &session->attackers[0];
     attacker = attackSeq->attackActor;
-    target = attackSeq->targetActor;
+    target = attackSeq->leadAttacker;
     if ((tgt->kindWord >> 8) & 2) {
         actor->unk_240 = 1;
     } else {
@@ -549,7 +554,7 @@ void roboAttackSeqApplyHit(BattleActor *actor, CombatTarget *tgt) {
         break;
     default:
         assertWarnFormatted(gRoboAttackSeqZeroText, gRoboSourceFile, 0x301, gRoboAttackSeqUnsupportedAtrFormat,
-                      actor->messageParam, tgt->kindWord & 0xFF);
+                      actor->name, tgt->kindWord & 0xFF);
         break;
     }
     if (tgt->unit->stats->unk_24 & attackSeq->tech->statMask) {
@@ -562,8 +567,8 @@ s32 sefActorFlagsGet(struct XenoActor *);
 void roboParamAddAnimaPoints(BattleActor *, s32, s32);
 s32 roboUnitTblIndexFind(BattleActor *);
 void roboTargetStartVectorRows(BattleActor *, BattleActor *, f32);
-s32 roboStateIsSecondaryReady(void);
-void battleActorMotionSubmit(BattleActor *, s32, s32, s32, s32, s32, s32);
+s32 roboSessionCanCounter(void);
+void battleActorDamageNumberSubmit(BattleActor *, s32, s32, s32, s32, s32, s32);
 void roboScriptEnqueueRequest(const char *, s32, BattleActor *, s32, s32);
 
 /* Reacts to a hit of kind 1 on actor: adds the damage to the attack's pending total, gives the partner anima points when both
@@ -597,7 +602,7 @@ void roboAttackSeqDamageHit(BattleActor *actor, BattleActor *other, BattleActor 
     partnerIsPlayer = roboCurrentIsPlayer(partner);
     if (partnerIsPlayer == roboCurrentIsPlayer(other)) {
         animaAmount = target->result < 0 ? -target->result : target->result;
-        roboParamAddAnimaPoints(partner, animaAmount, attackSeq->bonusState == 2);
+        roboParamAddAnimaPoints(partner, animaAmount, attackSeq->combinationState == 2);
     }
     hitMode = 0;
     if (kindHitModeTwo) {
@@ -605,7 +610,7 @@ void roboAttackSeqDamageHit(BattleActor *actor, BattleActor *other, BattleActor 
     } else if (kindHitModeFour) {
         hitMode = 4;
     }
-    battleActorMotionSubmit(actor, hitMode, attackSeq->pendingHandle, actor->unk_240, *(s32 *) attackSeq->unmodeled_48,
+    battleActorDamageNumberSubmit(actor, hitMode, attackSeq->pendingHandle, actor->unk_240, *(s32 *) attackSeq->unmodeled_48,
                   target->result, target->unk_1C);
     *(s32 *) attackSeq->unmodeled_48 = 1;
     publishEntryRecords();
@@ -633,7 +638,7 @@ void roboAttackSeqDamageHit(BattleActor *actor, BattleActor *other, BattleActor 
         }
         if (superKnockback) {
             knockbackScale = 4.0f;
-            debugLogSourcePosition(gRoboSourceFile, 849, gRoboAttackSeqSuperKnockbackFormat, other->messageParam,
+            debugLogSourcePosition(gRoboSourceFile, 849, gRoboAttackSeqSuperKnockbackFormat, other->name,
                           knockbackScale);
         } else {
             if (kindHitModeFour && actor->unk_230[0] != 0) {
@@ -649,12 +654,12 @@ void roboAttackSeqDamageHit(BattleActor *actor, BattleActor *other, BattleActor 
             roboScriptEnqueueRequest(gRoboAttackSeqThinkName, 2, actor, otherTableRow, (s32) attackSeq->tech);
         }
         if (techNoKnockback != 0) {
-            debugLogSourcePosition(gRoboSourceFile, 866, gRoboAttackSeqNoKnockbackFormat, other->messageParam, knockbackScale);
+            debugLogSourcePosition(gRoboSourceFile, 866, gRoboAttackSeqNoKnockbackFormat, other->name, knockbackScale);
         } else {
             roboTargetStartVectorRows(other, actor, knockbackScale);
         }
-        if (roboStateIsSecondaryReady() != 0) {
-            roboAttackSeqBeginAttackStart();
+        if (roboSessionCanCounter() != 0) {
+            roboAttackSeqBeginCounter();
         }
     }
 }
@@ -680,10 +685,10 @@ void roboTargetStartVectorRows(BattleActor *attacker, BattleActor *targetActor, 
     battleActorSetRotation(targetActor, &rotation);
 }
 
-s32 roboSetActive(s32);
+s32 roboEffectsCleanup(s32);
 
 void roboBattleClearMode(void) {
-    roboSetActive(0);
+    roboEffectsCleanup(0);
 }
 
 float xglPointLengthXZ(Vector4 *from, Vector4 *to);
@@ -703,7 +708,7 @@ void roboAttackSeqResetPending(void) {
     RoboAttackSeq *attackSeq;
 
     attackSeq = roboAttackSeqGetState();
-    queueClearCommands(attackSeq->targetActor);
+    queueClearCommands(attackSeq->leadAttacker);
     attackSeq->pendingCount = 0;
     attackSeq->pendingHandle = 0;
 }
@@ -843,14 +848,15 @@ s32 roboActorTableRelease(void) {
     return actorCount;
 }
 
+/* Only fetches the attack sequence block and does nothing with it; it deactivates nothing. */
 void roboAttackSeqPoll(void) {
     roboAttackSeqGetState();
 }
 
 s32 xglCdReadQueuedCount(s32);
-void roboBattleEndedClear(void);
-void roboBattleEndedSet(void);
-void armedTriggerSetMode(s32 mode, BattleActor *actor, BattleActor *other, const char *file, s32 line);
+void roboSoftResetAllowClear(void);
+void roboSoftResetAllowSet(void);
+void battleCameraShotSet(s32 mode, BattleActor *actor, BattleActor *other, const char *file, s32 line);
 void battleActorFinishEntry(BattleActor *actor);
 void roboParamApplyId(BattleActor *actor, s32 id);
 void battleActorHandleCommand(BattleActor *actor, CombatCommand *command);
@@ -871,7 +877,7 @@ void roboAttackSeqPlayActionEntry(void) {
 
     attackSeq = roboAttackSeqGetState();
     session = battleRecordBlockGet();
-    actionEntry = battleActionEntryGet(*(s32 *) attackSeq->unmodeled_74);
+    actionEntry = battleSpecialEntryGet(*(s32 *) attackSeq->unmodeled_74);
     if (attackSeq->idleFrames == 0) {
         dmaAddress = *(s32 *) attackSeq->unmodeled_74;
         xcBlockClear((XcLoadCommand *) dma);
@@ -883,7 +889,7 @@ void roboAttackSeqPlayActionEntry(void) {
         dma[4] = 0;
         xcLoadFile((XcLoadCommand *) dma);
         if (actionEntry->templateId != 0) {
-            dmaAddress = RgBxxGetAltTexBase(actionEntry->templateId);
+            dmaAddress = weaponModelFileKeyGet(actionEntry->templateId);
             xcBlockClear((XcLoadCommand *) dma);
             dma[1] = dmaAddress;
             dma[2] = 0xA19000;
@@ -892,14 +898,14 @@ void roboAttackSeqPlayActionEntry(void) {
             dma[4] = 0;
             xcLoadFile((XcLoadCommand *) dma);
         }
-        roboBattleEndedClear();
+        roboSoftResetAllowClear();
         roboAttackSeqSetupFlags(attackSeq->attackActor, attackSeq->requestTarget, attackSeq->tech);
         roboRecordShowActors();
         roboAttackSeqPlaceActors(0);
         if (battleActorIsStateActive(attackSeq->attackActor) == 0) {
             battleActorStateSet(attackSeq->attackActor, 1, 0, 0);
         }
-        armedTriggerSetMode(15, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile, 1183);
+        battleCameraShotSet(15, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile, 1183);
         attackSeq->idleFrames = 10;
     }
     if (attackSeq->idleFrames == 10) {
@@ -916,7 +922,7 @@ void roboAttackSeqPlayActionEntry(void) {
     if (attackSeq->idleFrames != 30) {
         return;
     }
-    roboBattleEndedSet();
+    roboSoftResetAllowSet();
     battleActorFinishEntry(attackSeq->attackActor);
     publishEntryRecords();
     battleEntryStartWithMode(attackSeq->attackName, attackSeq->attackActor, 0);
@@ -949,8 +955,8 @@ void roboAttackSeqPlayActionEntry(void) {
 
 s32 xglCdReadQueuedCount(s32);
 s32 seReleaseIfReady(void);
-void battleResultPayloadActivate(void);
-void roboBattleEndedSet();
+void roboExtEffectPayloadLoad(void);
+void roboSoftResetAllowSet();
 s32 battleActorIsStateActive(BattleActor *actor);
 
 /* Second start stage of the attack (idleFrames 0 to 30): at 0 it announces the attack and loads the attacker's action model,
@@ -964,20 +970,20 @@ void roboAttackSeqStartEffects(void) {
     s32 i;
 
     attackSeq = roboAttackSeqGetState();
-    battleSlotGet(attackSeq->attackActor->commandTargetIndex);
+    battleItemRecordGet(attackSeq->attackActor->commandTargetIndex);
     if (attackSeq->idleFrames == 0) {
-        armedTriggerSetMode(0x13, attackSeq->attackActor,
+        battleCameraShotSet(0x13, attackSeq->attackActor,
                       roboBattleUnitGet(attackSeq->attackActor->secondarySlot, gRoboSourceFile, 0x4FB),
                       gRoboSourceFile, 0x4FB);
         battleEntryStartWithMode(attackSeq->attackName, attackSeq->attackActor, 0);
         battleActorStateSet(attackSeq->attackActor, 5, 0, 0);
         actionModelLoad(4, attackSeq->attackActor->commandTargetIndex);
-        roboBattleEndedClear();
+        roboSoftResetAllowClear();
         attackSeq->idleFrames = 10;
     }
     if (attackSeq->idleFrames == 10) {
         if (xglCdReadQueuedCount(0) == 0) {
-            battleResultPayloadActivate();
+            roboExtEffectPayloadLoad();
             attackSeq->idleFrames = 20;
         }
     }
@@ -988,15 +994,15 @@ void roboAttackSeqStartEffects(void) {
     }
     if (attackSeq->idleFrames == 30 && battleActorIsStateActive(attackSeq->attackActor) != 0) {
         combatSession = battleRecordBlockGet();
-        roboBattleEndedSet();
+        roboSoftResetAllowSet();
         roboAttackSeqSetupFlags(attackSeq->attackActor, attackSeq->requestTarget, attackSeq->tech);
         roboAttackSeqPlaceActors(0);
         if (attackSeq->tech->flags & 8) {
-            armedTriggerSetMode(0x15, attackSeq->attackActor,
+            battleCameraShotSet(0x15, attackSeq->attackActor,
                           roboBattleUnitGet(attackSeq->attackActor->secondarySlot, gRoboSourceFile, 0x527),
                           gRoboSourceFile, 0x527);
         } else {
-            armedTriggerSetMode(0x14, attackSeq->attackActor,
+            battleCameraShotSet(0x14, attackSeq->attackActor,
                           roboBattleUnitGet(attackSeq->attackActor->secondarySlot, gRoboSourceFile, 0x529),
                           gRoboSourceFile, 0x529);
         }
@@ -1023,9 +1029,9 @@ void roboAttackSeqStartEffects(void) {
 void roboAttackSeqStartAttackerScript(void);
 void moveScriptEndAttack(MoveScriptPlayer *pPl);
 s32 moveScriptIsAttackEndDue(MoveScriptPlayer *pPl);
-s32 slotStateInactive(void);
-void roboScriptSlotStart(s32, s32);
-s32 soundSlotIsFinished(s32 soundSlotNumber, s32 timerLimit);
+s32 filterCutInIdle(void);
+void roboFaceCutInStart(s32, s32);
+s32 faceCutInIsFinished(s32 soundSlotNumber, s32 timerLimit);
 
 /* Drives the attack's motion stages (idleFrames 0 to 0x32, then the swapped stages 0x64 to 0x12C): it starts the attacker's
  * move script, waits for the motion and the script end, and at 0x32 sets the attacker's state from the tech's code, applies the
@@ -1055,10 +1061,10 @@ void roboAttackSeqUpdateMotion(void) {
                     attackSeq->idleFrames = 0x32;
                 } else {
                     if (attackSeq->moveSelectBit3 != 0) {
-                        armedTriggerSetMode(0x6, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile,
+                        battleCameraShotSet(0x6, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile,
                                       0x56E);
                     } else {
-                        armedTriggerSetMode(0x4, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile,
+                        battleCameraShotSet(0x4, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile,
                                       0x571);
                     }
                     if (attackSeq->unk_20 != 0) {
@@ -1073,13 +1079,13 @@ void roboAttackSeqUpdateMotion(void) {
                 }
             } else {
                 if ((attackFlags & 0x4) != 0) {
-                    armedTriggerSetMode(0x3, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile,
+                    battleCameraShotSet(0x3, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile,
                                   0x586);
                 } else if (attackSeq->moveSelectBit3 != 0) {
-                    armedTriggerSetMode(0x5, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile,
+                    battleCameraShotSet(0x5, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile,
                                   0x589);
                 } else {
-                    armedTriggerSetMode(0x2, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile,
+                    battleCameraShotSet(0x2, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile,
                                   0x58C);
                 }
                 battleActorStateSet(attackSeq->attackActor, 0x1, 0, 0);
@@ -1104,16 +1110,16 @@ void roboAttackSeqUpdateMotion(void) {
     }
     if (attackSeq->idleFrames == 0x64) {
         roboAttackSeqStartSwappedFlagsTwo();
-        armedTriggerSetMode(0x9, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile, 0x5B7);
+        battleCameraShotSet(0x9, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile, 0x5B7);
         attackSeq->idleFrames = 0x12C;
     }
     if (attackSeq->idleFrames == 0xC8) {
         roboAttackSeqStartSwappedFlagsOne();
-        armedTriggerSetMode(0x9, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile, 0x5C1);
+        battleCameraShotSet(0x9, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile, 0x5C1);
         attackSeq->idleFrames = 0x12C;
     }
     if (attackSeq->idleFrames == 0x12C) {
-        if (slotStateInactive()) {
+        if (filterCutInIdle()) {
             attackSeq->idleFrames = 0x32;
         }
     }
@@ -1123,17 +1129,17 @@ void roboAttackSeqUpdateMotion(void) {
     combatSession = battleRecordBlockGet();
     attackSeq->startRequested = 0;
     if ((attackSeq->tech->flags & 0x8) != 0) {
-        armedTriggerSetMode(0xB, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile, 0x5D9);
+        battleCameraShotSet(0xB, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile, 0x5D9);
         battleActorStateSet(attackSeq->attackActor, attackSeq->tech->code, 0, 0);
     } else if ((attackSeq->attackFlags & 0x1) == 0) {
-        armedTriggerSetMode(0x9, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile, 0x5E4);
+        battleCameraShotSet(0x9, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile, 0x5E4);
         battleActorStateSet(attackSeq->attackActor, attackSeq->tech->code - 7, 0, 0);
         battleActorRequestSlotState(attackSeq->requestTarget);
     } else {
         motionPhase = attackSeq->tech->code;
         attackSeq->attackActor->facesScriptTarget = 1;
         if (roboActorsHaveHeightGap(attackSeq->attackActor, attackSeq->requestTarget)) {
-            armedTriggerSetMode(0x8, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile, 0x5F6);
+            battleCameraShotSet(0x8, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile, 0x5F6);
         }
         battleActorStateSet(attackSeq->attackActor, motionPhase, 0, 0);
     }
@@ -1149,8 +1155,8 @@ void roboAttackSeqUpdateMotion(void) {
             targetCursor++;
         }
     }
-    if (attackSeq->roundsDone > 0) {
-        roboAttackSeqStart(((BattleActor **) &attackSeq->categoryBit)[attackSeq->roundsDone]);
+    if (attackSeq->attackerCurrent > 0) {
+        roboAttackSeqStart(((BattleActor **) &attackSeq->categoryBit)[attackSeq->attackerCurrent]);
     }
     roboAttackSeqSelectState(0x4, 0, gRoboSourceFile, 0x611);
 }
@@ -1160,7 +1166,7 @@ s32 roboAttackSeqIsStartReady(void);
 void roboAttackSeqSetState(BattleActor *, s32);
 
 /* Runs the target stages of the attack: idleFrames 0 waits for the request target's script, 5 for its move script to end, and
- * 10 starts each target's move script, bonus or dead sequence, then waits for the start and selects state 3 or 0. */
+ * 10 starts each target's move script, combination attack or dead sequence, then waits for the start and selects state 3 or 0. */
 void roboAttackSeqUpdateTargets(void) {
     RoboAttackSeq *attackSeq;
     CombatSession *record;
@@ -1188,7 +1194,7 @@ void roboAttackSeqUpdateTargets(void) {
     attackerMotionFlags = (u32) sefActorFlagsGet(actorMotion);
     suspended = 0;
     record = battleRecordBlockGet();
-    exhausted = queueIsExhausted(attackSeq->targetActor);
+    exhausted = queueIsExhausted(attackSeq->leadAttacker);
 
     if (attackSeq->idleFrames == 0) {
         if (attackSeq->targetScriptPending != 0) {
@@ -1209,7 +1215,7 @@ void roboAttackSeqUpdateTargets(void) {
         requestTargetActor = attackSeq->requestTarget;
         if (moveScriptIsEnable(&requestTargetActor->moveScript) != 0) {
             if (moveScriptIsFinished(&requestTargetActor->moveScript) != 0) {
-                scratchpadClearSendCmd29();
+                filterCutInStart();
                 roboAttackSeqSelectState(3, 200, gRoboSourceFile, 0x63e);
             }
         }
@@ -1244,7 +1250,7 @@ void roboAttackSeqUpdateTargets(void) {
                     } else {
                         category = moveScriptCategoryGet(attackSeq->categoryBit);
                         roboAttackSeqStartMoveScript(targetActor, category);
-                        attackSeq->bonusState = 1;
+                        attackSeq->combinationState = 1;
                     }
                     requestOwnerMode4(targetActor);
                     roboAttackSeqResetPending();
@@ -1267,12 +1273,12 @@ void roboAttackSeqUpdateTargets(void) {
                         attackSeq->attackStartPending = 0;
                         roboDeadseqStart(targetActor);
                         if (exhausted == 0) {
-                            if (roboAttackSeqRetargetPlayer(attackSeq->targetActor) == 0) {
+                            if (roboAttackSeqRetargetPlayer(attackSeq->leadAttacker) == 0) {
                                 roboAttackSeqResetPending();
                             }
                         }
                     } else {
-                        roboAttackSeqUpdateBonus();
+                        roboAttackSeqUpdateCombination();
                     }
                 }
             }
@@ -1281,7 +1287,7 @@ void roboAttackSeqUpdateTargets(void) {
             if (attackSeq->startRequested != 0) {
                 attackSeq->attackStartPending = 0;
                 roboAttackSeqResetPending();
-                scratchpadClearSendCmd29();
+                filterCutInStart();
                 roboAttackSeqSelectState(3, 100, gRoboSourceFile, 0x6a2);
                 return;
             }
@@ -1290,7 +1296,7 @@ void roboAttackSeqUpdateTargets(void) {
                 attackSeq->startDelayFrames = attackSeq->startDelayFrames - 1;
             }
             if (roboAttackSeqIsStartReady() != 0) {
-                roboAttackSeqSetState(attackSeq->targetActor, attackSeq->tech->kind != 0);
+                roboAttackSeqSetState(attackSeq->leadAttacker, attackSeq->tech->kind != 0);
                 roboAttackSeqSelectState(0, 0, gRoboSourceFile, 0x6b7);
                 return;
             }
@@ -1301,16 +1307,17 @@ void roboAttackSeqUpdateTargets(void) {
 s32 roboAttackSeqIsStartReady(void) {
     RoboAttackSeq *attackSeq;
     attackSeq = roboAttackSeqGetState();
-    if (attackSeq->startRequested != 0 && attackSeq->startDelayFrames <= 0 && soundSlotsAllFree() != 0) {
+    if (attackSeq->startRequested != 0 && attackSeq->startDelayFrames <= 0 && faceCutInsAllFree() != 0) {
         return 1;
     }
     return 0;
 }
 
 s32 padPressedAll(PadRecord *, s32);
-void seVoiceCursorSetEnable(s32);
+void analysisPanelSetEnable(s32);
 
-void roboAttackSeqUpdateIdle(void) {
+/* The analysis state of the attack sequence (as_state_analyze): waits for the start motion and some idle frames, then for a Circle or Cross press that requests the start, then selects state 1. */
+void roboAttackSeqUpdateAnalyze(void) {
     PadRecord *padPort;
     s32 idleFrame;
     struct XenoActor *motionActor;
@@ -1326,7 +1333,7 @@ void roboAttackSeqUpdateIdle(void) {
             motionActor = attackUnit->motionActor;
         }
         if (sefActorFlagsGet(motionActor) & 2) {
-            seVoiceCursorSetEnable(1);
+            analysisPanelSetEnable(1);
             attackSeq->idleFrames += 1;
         }
     } else if (idleFrame < ROBO_IDLE_INPUT_FRAMES) {
@@ -1340,8 +1347,8 @@ void roboAttackSeqUpdateIdle(void) {
     if (attackSeq->startRequested == 0) {
         return;
     }
-    seVoiceCursorSetEnable(0);
-    roboAttackSeqSetState(attackSeq->targetActor, 1);
+    analysisPanelSetEnable(0);
+    roboAttackSeqSetState(attackSeq->leadAttacker, 1);
     roboAttackSeqSelectState(0, 0, gRoboSourceFile, 0x6E4);
 }
 
@@ -1370,28 +1377,28 @@ void roboAttackSeqStartNextRound(void) {
         /* kept: the pointer spelling of idleFrames; the typed field access compiles differently. */
         idleFrames = &attackSeq->idleFrames;
         randomFlag = xglSRand() & 1;
-        roboScriptSlotStart(((BattleActor **) idleFrames)[attackSeq->roundsDone + 21], randomFlag);
+        roboFaceCutInStart(((BattleActor **) idleFrames)[attackSeq->attackerCurrent + 21], randomFlag);
         *idleFrames = 10;
     }
     if (attackSeq->idleFrames != 10) {
         return;
     }
-    if (soundSlotIsFinished(0, 20) == 0) {
+    if (faceCutInIsFinished(0, 20) == 0) {
         return;
     }
     flankAngle = 1.0471976f;
     attackOffset.words[0] = ((DoublewordVector4 *) gRoboAttackSeqOffsetVector)->words[0];
     attackOffset.words[1] = ((DoublewordVector4 *) gRoboAttackSeqOffsetVector)->words[1];
-    if (attackSeq->roundsDone + 1 >= attackSeq->bonusLevel) {
+    if (attackSeq->attackerCurrent + 1 >= attackSeq->attackerCount) {
         assertFailed(gRoboAttackSeqAttackerCountAssertText, gRoboSourceFile, 1789);
     }
     previousAttacker = attackSeq->attackActor;
     /* kept: the doubleword view of homePosition; a plain Vector4 store compiles differently. */
     ((DoublewordVector4 *) &previousAttacker->homePosition)->vector.y = previousAttacker->position.y;
-    attackSeq->roundsDone++;
-    roundActor = ((BattleActor **) &attackSeq->unmodeled_60)[attackSeq->roundsDone - 1];
+    attackSeq->attackerCurrent++;
+    roundActor = ((BattleActor **) &attackSeq->unmodeled_60)[attackSeq->attackerCurrent - 1];
     attackSeq->attackActor = roundActor;
-    attackSeq->tech = roboParamTouchEntry(
+    attackSeq->tech = roboTechGet(
         queueGetTechNumber(attackSeq->attackActor, roboCommandWeaponFirstGet(roundActor)));
     combatSessionBeginCommand(attackSeq->attackActor, attackSeq->tech, 0);
     roboRecordAddActor(attackSeq->requestTarget);
@@ -1424,14 +1431,14 @@ void roboAttackSeqStartNextRound(void) {
     battleActorSetPosition(attackSeq->attackActor, &startPosition.vector);
     battleActorSetRotation(attackSeq->attackActor, &rotation.vector);
     battleActorApplyModeFlags(attackSeq->attackActor, 3);
-    attackSeq->attackActor->ratio = 0.0f;
+    attackSeq->attackActor->alpha = 0.0f;
     battleActorStateSet(attackSeq->attackActor, 1, 0, 0);
     battleActorRequestSlotState(attackSeq->attackActor);
     roboAttackSeqStartAttackerScript();
     if (attackSeq->tech->flags & 0x20) {
-        armedTriggerSetMode(13, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile, 1849);
+        battleCameraShotSet(13, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile, 1849);
     } else {
-        armedTriggerSetMode(12, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile, 1851);
+        battleCameraShotSet(12, attackSeq->attackActor, attackSeq->requestTarget, gRoboSourceFile, 1851);
     }
     roboAttackSeqSelectState(3, 11, gRoboSourceFile, 1854);
 }
@@ -1458,13 +1465,13 @@ void roboAttackSeqSelectState(s32 stateIndex, s32 idleFrameValue, const char *fi
     }
 }
 
-s32 roboModeRollWait(BattleActor *actor, CombatCommand *tech);
+s32 roboTechEnCost(BattleActor *actor, CombatCommand *tech);
 void battleEpAddClamped(BattleActor *actor, s32 delta);
-void roboParamAddGauge(BattleActor *actor, s32 gauge);
+void roboParamAddDelay(BattleActor *actor, s32 gauge);
 void roboRecordAddActor(BattleActor *actor);
 void roboRecordApplyActors(void);
-void monsRecordSetFacingOffset(void *state, BattleActor *actor, BattleActor *target);
-void pxyObjectResetWord1B4(void *state);
+void roboFacingOffsetSet(void *state, BattleActor *actor, BattleActor *target);
+void roboFacingOffsetClear(void *state);
 extern const char gRoboAttackSeqTrgInfoFormat[];
 
 /* Submits a queued command to the attack sequence: stores the attack kind, name, tech and actors, builds the attacker list (the
@@ -1491,7 +1498,7 @@ void roboCommandSubmit(s32 attackKind, BattleActor *actor, BattleActor *target, 
     isPlayer = roboCurrentIsPlayer(actor);
     attackSeq->unk_20 = queueAtStart;
     *(s32 *) attackSeq->unmodeled_74 = actionEntryNumber;
-    attackSeq->bonusState = isPlayer == 0;
+    attackSeq->combinationState = isPlayer == 0;
     /* kept: the pointer store orders startDelayFrames ahead of recordBlock->phase (one alias set). */
     *(void **) &attackSeq->startDelayFrames = 0;
     attackSeq->attackName = name;
@@ -1504,10 +1511,10 @@ void roboCommandSubmit(s32 attackKind, BattleActor *actor, BattleActor *target, 
     attackSeq->moveSelectBit1 = 0;
     vectorRowsZero(&target->vectorRows);
     roboBattleClearMode();
-    attackSeq->roundsDone = 0;
-    attackSeq->bonusLevel = 0;
+    attackSeq->attackerCurrent = 0;
+    attackSeq->attackerCount = 0;
     attackerList = (BattleActor **) &attackSeq->idleFrames;
-    attackerCount = &attackSeq->bonusLevel;
+    attackerCount = &attackSeq->attackerCount;
     attackerSlot = *attackerCount;
     attackerList[20 + attackerSlot] = attackSeq->attackActor;
     /* kept: the store-back gives attackerList a second reference, which decides its register. */
@@ -1519,18 +1526,18 @@ void roboCommandSubmit(s32 attackKind, BattleActor *actor, BattleActor *target, 
     if (roboCurrentIsPlayer(attackSeq->attackActor) != 0) {
         for (i = 0; i < ROBO_BATTLE_PLAYER_COUNT; i++) {
             slotActor = roboBattleUnitGet(i, gRoboSourceFile, 1949);
-            if (attackSeq->bonusLevel >= 3) {
+            if (attackSeq->attackerCount >= 3) {
                 break;
             }
             if (attackSeq->attackActor != slotActor && battleActorHasUnitHandle(slotActor) != 0) {
-                playerAttackerCount = &attackSeq->bonusLevel;
+                playerAttackerCount = &attackSeq->attackerCount;
                 attackerList[20 + *playerAttackerCount] = slotActor;
                 *playerAttackerCount += 1;
             }
         }
     }
-    battleEpAddClamped(attackSeq->attackActor, -roboModeRollWait(attackSeq->attackActor, attackSeq->tech));
-    roboParamAddGauge(attackSeq->attackActor, attackSeq->tech->unk_0E & 0xf);
+    battleEpAddClamped(attackSeq->attackActor, -roboTechEnCost(attackSeq->attackActor, attackSeq->tech));
+    roboParamAddDelay(attackSeq->attackActor, attackSeq->tech->unk_0E & 0xf);
     publishEntryRecords();
     combatSessionBeginCommand(actor, tech, commandId);
     if ((tech->flagsHalfword & 0xa) == 0xa) {
@@ -1558,16 +1565,16 @@ void roboCommandSubmit(s32 attackKind, BattleActor *actor, BattleActor *target, 
     roboRecordApplyActors();
     if (tech->kind == 0) {
         if ((tech->flags & 0x2) != 0) {
-            monsRecordSetFacingOffset(roboBattleStateBlockGet(), actor, target);
+            roboFacingOffsetSet(roboBattleStateBlockGet(), actor, target);
         } else {
-            pxyObjectResetWord1B4(roboBattleStateBlockGet());
+            roboFacingOffsetClear(roboBattleStateBlockGet());
         }
         roboAttackSeqSelectState(3, 0, gRoboSourceFile, 2017);
     } else if (tech->kind == 3) {
-        pxyObjectResetWord1B4(roboBattleStateBlockGet());
+        roboFacingOffsetClear(roboBattleStateBlockGet());
         roboAttackSeqSelectState(2, 0, gRoboSourceFile, 2023);
     } else if (tech->kind == 4) {
-        pxyObjectResetWord1B4(roboBattleStateBlockGet());
+        roboFacingOffsetClear(roboBattleStateBlockGet());
         roboAttackSeqSelectState(1, 0, gRoboSourceFile, 2029);
     }
 }
@@ -1603,7 +1610,7 @@ void roboAttackSeqStartEffects(void);
 void roboAttackSeqUpdateMotion(void);
 void roboAttackSeqUpdateTargets(void);
 void roboAttackSeqStartNextRound(void);
-void roboAttackSeqUpdateIdle(void);
+void roboAttackSeqUpdateAnalyze(void);
 extern const char gRoboAttackSeqStateDeactiveName[];
 extern const char gRoboAttackSeqStateSpecialLoadingName[];
 extern const char gRoboAttackSeqStateItemLoadingName[];
@@ -1619,7 +1626,7 @@ const RoboAttackSeqHandler gRoboAttackSeqStates[ROBO_ATTACK_SEQ_STATE_COUNT] = {
     { roboAttackSeqUpdateMotion, gRoboAttackSeqStateAttackStartName },
     { roboAttackSeqUpdateTargets, gRoboAttackSeqStateAttackHitName },
     { roboAttackSeqStartNextRound, gRoboAttackSeqStateCombinationStartName },
-    { roboAttackSeqUpdateIdle, gRoboAttackSeqStateAnalyzeName },
+    { roboAttackSeqUpdateAnalyze, gRoboAttackSeqStateAnalyzeName },
 };
 
 const char gRoboAttackSeqStateAnalyzeName[24] = "as_state_analyze";
@@ -1654,9 +1661,9 @@ void roboAttackSeqStartAttackerScript(void) {
         assertFailed("pAS->pDefender", gRoboSourceFile, 0x818);
     }
     battleActorStateReset(attackSeq->attackActor, &attackSeq->requestTarget->position);
-    /* The separate oddUnit local is a codegen device: selectFlags = (roboOrderGetCurrentUnit() & 1) != 0 loads
+    /* The separate oddUnit local is a codegen device: selectFlags = (roboSpecialFlagsGet() & 1) != 0 loads
      * moveSelectBit1 and moveSelectBit3 later (6 words differ). */
-    oddUnit = roboOrderGetCurrentUnit() & 1;
+    oddUnit = roboSpecialFlagsGet() & 1;
     selectFlags = oddUnit != 0;
     if (attackSeq->moveSelectBit1 != 0) {
         selectFlags |= MVS_SELECT_BIT_1;
@@ -1691,7 +1698,7 @@ void roboAttackSeqStartMoveScript(BattleActor *targetActor, s32 category) {
         assertFailed("pDefender", gRoboSourceFile, 0x83C);
     }
     battleActorStateReset(targetActor, &attackSeq->attackActor->position);
-    moveScriptParamInit(&moveParam, category, roboOrderGetCurrentUnit() & 1, &targetActor->position,
+    moveScriptParamInit(&moveParam, category, roboSpecialFlagsGet() & 1, &targetActor->position,
                     &attackSeq->attackActor->position, attackSeq->moveDistance);
     if (moveScriptStart(&targetActor->moveScript, &moveParam) == 0) {
         /* JP: bSuccess回避行動の検索に失敗 %s cate:%d flag:0x%X
@@ -1709,7 +1716,7 @@ void roboAttackSeqStart(BattleActor *targetActor) {
     battleActorStateReset(targetActor, 0);
 }
 
-/* Sets up the attack flags from the two actors (range, which is higher) and the slot record, and from them the move distance: 0 for a near attack with REFRESH_ON_DONE, or near and level without it, else ROBO_ATTACK_MOVE_DISTANCE. categoryBit gets 3 or 2.
+/* Sets up the attack flags from the two actors (range, which is higher) and the slot record, and from them the move distance: 0 for a near attack with the shot flag (REFRESH_ON_DONE), or near and level without it, else ROBO_ATTACK_MOVE_DISTANCE. categoryBit gets 3 or 2.
  * The early returns are a codegen device: one combined condition with an if/else around the distance differs by 13
  * words. */
 void roboAttackSeqSetupFlags(BattleActor *firstActor, BattleActor *secondActor, CombatCommand *slotCommand) {
@@ -1728,13 +1735,13 @@ void roboAttackSeqSetupFlags(BattleActor *firstActor, BattleActor *secondActor, 
         attackFlags |= ROBO_ATTACK_FLAG_TARGET_ABOVE;
         break;
     }
-    if ((slotCommand->flags & BATTLE_SLOT_REFRESH_ON_DONE) != 0) {
-        attackFlags |= ROBO_ATTACK_FLAG_REFRESH_ON_DONE;
+    if ((slotCommand->flags & BATTLE_SLOT_SHOT) != 0) {
+        attackFlags |= ROBO_ATTACK_FLAG_SHOT;
         categoryBit = 3;
     }
     attackSeq->categoryBit = categoryBit;
     attackSeq->attackFlags = attackFlags;
-    if ((attackFlags & ROBO_ATTACK_FLAG_REFRESH_ON_DONE) != 0) {
+    if ((attackFlags & ROBO_ATTACK_FLAG_SHOT) != 0) {
         if ((attackFlags & ROBO_ATTACK_FLAG_NEAR) != 0) {
             attackSeq->moveDistance = 0.0f;
             return;
@@ -1820,7 +1827,7 @@ s32 roboAttackSeqRetargetPlayer(BattleActor *actor) {
         if (retargetUnit != -1) {
             actor->unk_270 = retargetUnit;
             actor->unk_26C = 1;
-            debugLogSourcePosition(gRoboSourceFile, 2252, gRoboAttackSeqTargetChangeFormat, actor->messageParam,
+            debugLogSourcePosition(gRoboSourceFile, 2252, gRoboAttackSeqTargetChangeFormat, actor->name,
                           retargetUnit);
             return 1;
         }

@@ -6,9 +6,9 @@
 #include "ov02/battle_data_records.h"
 #include "main/xc_decode.h"
 #include "main/control_entry.h"
-#include "main/tu054.h"
+#include "main/xglCdReadQueue.h"
 #include "ov02/battle_model_load.h"
-#include "ov02/tu018.h"
+#include "ov02/battleMapRecord.h"
 #include "ov02/battle_sound_slots.h"
 #include "ov02/calc_hit.h"
 #include "ov02/robo.h"
@@ -18,7 +18,7 @@
 
 /* Pool block tags (tag word 1) of the battle model blocks: the kind in the high bits, the slot or weapon index added
  * at the use. Each one is looked up with the same value it is stored with. */
-#define POOL_TAG_MONS_MODEL 0xCF010001
+#define POOL_TAG_MAP_MODEL 0xCF010001
 #define POOL_TAG_UNIT_BODY 0xCF010100
 #define POOL_TAG_UNIT_MOTION 0xCF020000
 #define POOL_TAG_UNIT_WEAPON 0xCF010200
@@ -34,7 +34,7 @@ s32 unitChildModelBind(BattleUnit *battleUnit, s32 childIndex, void *childBlock)
 static struct SbImageHeader * gSbScriptImageHandle;
 unsigned char *sbNativeBufferGet(s32 nativeBufferId);
 
-/* Caches the script image header, which the sb natives keep in native buffer 1. */
+/* Caches the script image header, which the battle natives keep in native buffer 1. */
 void sbScriptImageInit(void) {
     gSbScriptImageHandle = 0;
     gSbScriptImageHandle = (struct SbImageHeader *) sbNativeBufferGet(1);
@@ -44,9 +44,9 @@ extern void *poolBlockAlloc(s32 size);
 
 extern int poolBlockTagWordSet(void *payloadAddr, int fieldNumber, int storedWord);
 
-/* Allocates and tags the battle model blocks: one monster block, then for each of the three unit slots a body block,
+/* Allocates and tags the battle model blocks: one map block, then for each of the three unit slots a body block,
  * a motion block and two weapon blocks. Stops at the first failed allocation. */
-void scriptImageBlocksAlloc(void)
+void battleModelBlocksAlloc(void)
 {
     void *poolBlock;
     s32 unitSlot;
@@ -56,7 +56,7 @@ void scriptImageBlocksAlloc(void)
     if (poolBlock == 0) {
         return;
     }
-    poolBlockTagWordSet(poolBlock, 1, POOL_TAG_MONS_MODEL);
+    poolBlockTagWordSet(poolBlock, 1, POOL_TAG_MAP_MODEL);
     poolBlockTagWordSet(poolBlock, 0, 0);
     for (unitSlot = 0; unitSlot < 3; unitSlot++) {
         poolBlock = poolBlockAlloc(0x70800);
@@ -84,19 +84,19 @@ void scriptImageBlocksAlloc(void)
 
 void *poolBlockFindByTag();
 
-/* Loads the monster model of a battle handle into the monster block, unless its key is already resident. */
-void monsterModelLoad(s32 battleHandleIndex) {
+/* Loads the battle map model of a battle handle into the map block, unless its key is already resident. */
+void battleMapModelLoad(s32 battleHandleIndex) {
     XcLoadCommand cmd;
     void *poolBlock;
 
-    poolBlock = poolBlockFindByTag(0, 1, POOL_TAG_MONS_MODEL, -1);
+    poolBlock = poolBlockFindByTag(0, 1, POOL_TAG_MAP_MODEL, -1);
     if (poolBlock == 0) {
         return;
     }
     cmd.buffer = poolBlock;
     cmd.channel = 0;
     cmd.completionCallback = 0;
-    cmd.key = handleMakeType01(battleHandleIndex);
+    cmd.key = mapModelKeyMake(battleHandleIndex);
     cmd.flags = 0;
     if (poolBlockFindByTag(0, 0, cmd.key, -1) != 0) {
         return;
@@ -109,9 +109,9 @@ int xcLocatePayload(void *payload, void *source);
 
 int XenoActorRebuildBuffers(struct XenoActor *actor);
 
-/* Binds the resident monster model to a monster's actor: sets its resource pointers, the optional extra resource and
- * rebuilds the buffers. Returns 1 when bound, 0 when the monster block or its payload is missing. */
-s32 monsterModelBind(struct MonsActorRecord *monster)
+/* Binds the resident map model to the actor of a map record: sets its resource pointers, the optional extra resource and
+ * rebuilds the buffers. Returns 1 when bound, 0 when the map block or its payload is missing. */
+s32 battleMapModelBind(struct BattleMapRecord *mapRecord)
 {
     XcPayloadLinks *payloadLinks;
     XcPayloadLinks *links;
@@ -119,11 +119,11 @@ s32 monsterModelBind(struct MonsActorRecord *monster)
     s32 resource;
     s32 found;
 
-    resource = poolBlockFindByTag(0, 1, POOL_TAG_MONS_MODEL, -1);
+    resource = poolBlockFindByTag(0, 1, POOL_TAG_MAP_MODEL, -1);
     if (resource == 0) {
         return resource;
     }
-    actor = monster->actor;
+    actor = mapRecord->actor;
     found = xcLocatePayload(&payloadLinks, (void *) resource);
     if (found == 0) {
         return found;
@@ -138,8 +138,8 @@ s32 monsterModelBind(struct MonsActorRecord *monster)
     return 1;
 }
 
-/* Battle handle index to the monster model key (type 01). */
-s32 handleMakeType01(s32 battleHandleIndex) {
+/* Battle handle index to the map model key (type 01). */
+s32 mapModelKeyMake(s32 battleHandleIndex) {
     return battleHandleIndex + 0x01010000;
 }
 
@@ -175,7 +175,7 @@ void unitModelLoad(s32 unitKind, s32 unitSlot)
         return;
     }
     loadRequest.buffer = poolBlock;
-    loadRequest.key = RgBxxGetTexBase(unitKind);
+    loadRequest.key = unitBodyFileKeyGet(unitKind);
     if (poolBlockFindByTag(0, 0, loadRequest.key, -1) != loadRequest.buffer) {
         xcLoadFile(&loadRequest);
         poolBlockTagWordSet(loadRequest.buffer, 0, loadRequest.key);
@@ -185,7 +185,7 @@ void unitModelLoad(s32 unitKind, s32 unitSlot)
         return;
     }
     loadRequest.buffer = poolBlock;
-    loadRequest.key = RgBxxGetTexNum(unitKind);
+    loadRequest.key = unitMotionFileKeyGet(unitKind);
     if (poolBlockFindByTag(0, 0, loadRequest.key, -1) != loadRequest.buffer) {
         xcLoadFile(&loadRequest);
         poolBlockTagWordSet(loadRequest.buffer, 0, loadRequest.key);
@@ -199,7 +199,7 @@ void unitModelLoad(s32 unitKind, s32 unitSlot)
                 if (poolBlock == 0) {
                     return;
                 }
-                loadRequest.key = RgBxxGetAltTexBase(weaponId);
+                loadRequest.key = weaponModelFileKeyGet(weaponId);
                 if (loadRequest.key != 0) {
                     loadRequest.buffer = poolBlock;
                     if (poolBlockFindByTag(0, 0, loadRequest.key, -1) != loadRequest.buffer) {
@@ -223,7 +223,7 @@ void unitModelPreload(s32 actionKind, s32 actionValue) {
     command.channel = 0;
     command.completionCallback = 0;
     command.flags = 0;
-    texKey = RgBxxGetTexBase(actionKind);
+    texKey = unitBodyFileKeyGet(actionKind);
     if (poolBlockFindByTag(0, 0, texKey, -1) == 0 && xglCdReadQueueContains(3, texKey) == 0) {
         command.key = texKey;
         poolBlock = xcLoadToPool(&command);
@@ -232,7 +232,7 @@ void unitModelPreload(s32 actionKind, s32 actionValue) {
         }
         poolBlockTagWordSet(poolBlock, 1, offset + POOL_TAG_PRELOAD_BODY);
     }
-    texKey = RgBxxGetTexNum(actionKind);
+    texKey = unitMotionFileKeyGet(actionKind);
     if (poolBlockFindByTag(0, 0, texKey, -1) == 0 && xglCdReadQueueContains(3, texKey) == 0) {
         command.key = texKey;
         poolBlock = xcLoadToPool(&command);
@@ -243,7 +243,7 @@ void unitModelPreload(s32 actionKind, s32 actionValue) {
     }
 }
 
-extern unsigned char gEmitterModelTable[];
+extern unsigned char gCharacterFaceTable[];
 
 void srsStartResourceLoad(u8 *resource, s32 flag);
 
@@ -266,11 +266,11 @@ s32 unitModelBind(BattleUnit *battleUnit, s32 unitKind)
     s32 weapon;
     u8 *extraResource;
 
-    bodyBlock = poolBlockFindByTag(0, 0, RgBxxGetTexBase(unitKind), -1);
+    bodyBlock = poolBlockFindByTag(0, 0, unitBodyFileKeyGet(unitKind), -1);
     if (bodyBlock == 0) {
         return 0;
     }
-    motionBlock = poolBlockFindByTag(0, 0, RgBxxGetTexNum(unitKind), -1);
+    motionBlock = poolBlockFindByTag(0, 0, unitMotionFileKeyGet(unitKind), -1);
     if (motionBlock == 0) {
         return 0;
     }
@@ -291,7 +291,7 @@ s32 unitModelBind(BattleUnit *battleUnit, s32 unitKind)
         return 0;
     }
     actor->rsrc[4] = (u8 *) motionPayload + motionPayload->firstOffset;
-    actor->rsrc[9] = gEmitterModelTable;
+    actor->rsrc[9] = gCharacterFaceTable;
     unitResetMotion(battleUnit);
     if (motionPayload->secondPresent > 0) {
         srsStartResourceLoad((u8 *) motionPayload + motionPayload->secondOffset, 0);
@@ -301,7 +301,7 @@ s32 unitModelBind(BattleUnit *battleUnit, s32 unitKind)
         for (weapon = 0; weapon < 4; weapon++) {
             weaponId = battleUnit->stats->weapons[weapon];
             if (weaponId != 0) {
-                altTexBase = RgBxxGetAltTexBase(weaponId);
+                altTexBase = weaponModelFileKeyGet(weaponId);
                 if (altTexBase != 0) {
                     weaponBlock = poolBlockFindByTag(0, 1, tblSlot * 16 + weapon + POOL_TAG_UNIT_WEAPON, -1);
                     if (weaponBlock != 0 && poolBlockTagWordGet(weaponBlock, 0) == altTexBase) {
@@ -359,23 +359,23 @@ s32 unitChildModelBind(BattleUnit *battleUnit, s32 childIndex, void *childBlock)
     return attached;
 }
 
-s32 *gameOverGetEntry(s32 unitKind);
+s32 *characterResourceGet(s32 unitKind);
 
-/* Texture base key of a kind: the first word of its table entry. */
-s32 RgBxxGetTexBase(s32 unitKind) {
-    return *gameOverGetEntry(unitKind);
+/* Body file key of a unit kind: the first word of its entry in the cast table. Not a texture. */
+s32 unitBodyFileKeyGet(s32 unitKind) {
+    return *characterResourceGet(unitKind);
 }
 
-/* Texture number key of a kind: the second word of its table entry. */
-s32 RgBxxGetTexNum(s32 unitKind) {
-    return gameOverGetEntry(unitKind)[1];
+/* Motion file key of a unit kind: the second word of its entry in the cast table. Not a texture number. */
+s32 unitMotionFileKeyGet(s32 unitKind) {
+    return characterResourceGet(unitKind)[1];
 }
 
-s32 *gameOverSlotAt(s32 id);
+s32 *weaponModelKeyAt(s32 id);
 
-/* Alternate texture base key of a weapon id: the first word of its slot. */
-s32 RgBxxGetAltTexBase(s32 id) {
-    return *gameOverSlotAt(id);
+/* Weapon model file key of a weapon id: the first word of its slot. Not a texture. */
+s32 weaponModelFileKeyGet(s32 id) {
+    return *weaponModelKeyAt(id);
 }
 
 /* Loads the action model file of kind 3, 4 or 5 into the action staging buffer; kind 5 with a template also loads
@@ -407,9 +407,9 @@ void actionModelLoad(s32 actionKind, s32 actionValue) {
 
     xcLoadFile(&cmd);
 
-    if (actionKind == 5 && battleActionEntryGet(actionValue)->templateId != 0) {
+    if (actionKind == 5 && battleSpecialEntryGet(actionValue)->templateId != 0) {
         cmd.buffer = (void *) ACTION_TEMPLATE_BUFFER;
-        cmd.key = *gameOverSlotAt(battleActionEntryGet(actionValue)->templateId);
+        cmd.key = *weaponModelKeyAt(battleSpecialEntryGet(actionValue)->templateId);
         xcLoadFile(&cmd);
     }
 }
@@ -431,7 +431,7 @@ s32 actionModelBind(BattleUnit *battleUnit, s32 actionKind, s32 id)
         child = battleUnit->motionActor;
         child->rsrc[5] = modelData;
         for (i = 0; i < 4; i++) {
-            if (battleUnit->stats->weapons[i] != 0 && RgBxxGetAltTexBase(battleUnit->stats->weapons[i]) != 0) {
+            if (battleUnit->stats->weapons[i] != 0 && weaponModelFileKeyGet(battleUnit->stats->weapons[i]) != 0) {
                 child = battleUnit->children[i];
                 child->rsrc[5] = modelData;
             }
@@ -441,7 +441,7 @@ s32 actionModelBind(BattleUnit *battleUnit, s32 actionKind, s32 id)
         srsStartResourceLoad((u8 *) modelLinks + modelLinks->secondOffset, 1);
     }
     if (actionKind == 5) {
-        if (battleActionEntryGet(id)->templateId != 0) {
+        if (battleSpecialEntryGet(id)->templateId != 0) {
             if (unitChildModelBind(battleUnit, 3, (void *) ACTION_TEMPLATE_BUFFER) == 0) {
                 return 0;
             }

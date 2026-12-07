@@ -71,10 +71,12 @@ void xglCullingVolumeSetup(CullingVolume *volume)
 
 typedef int s32;
 
+/* Per-volume display hook: its body is empty; xglCullingMapDisp passes each volume record to it. */
 void xglCullingVolumeDisplay(void *volumeRecord) {
 
 }
 
+/* VU0 line-plane intersection: stores in hitPoint where the line lineStart..lineEnd meets the plane through planePoint with normal planeNormal. */
 void _FacePoint(void *hitPoint, void *lineStart, void *lineEnd, void *planeNormal, void *planePoint) {
     __asm__ __volatile__("lqc2 vf22, 0(%0)" : : "r"(planeNormal) : "memory");
     __asm__ __volatile__("lqc2 vf20, 0(%0)" : : "r"(lineStart) : "memory");
@@ -107,6 +109,7 @@ void _FacePoint(void *hitPoint, void *lineStart, void *lineEnd, void *planeNorma
 
 void xglVectorScaleXYZ(Vector4 *scaledVector, const Vector4 *vector, float scale);
 
+/* Side test of a line against planePoint: the line is offset by the plane normal (scaled by the w components), then the dot product of its delta with the point offset from its start is returned. */
 float _CheckLine(const Vector4 *offsetStart, const Vector4 *offsetEnd,
                  const Vector4 *endpointStart, const Vector4 *endpointEnd,
                  const Vector4 *planePoint, const Vector4 *planeNormal)
@@ -134,6 +137,7 @@ float _CheckLine(const Vector4 *offsetStart, const Vector4 *offsetEnd,
 
 void xglVectorOuter(Vector4 *destination, const Vector4 *left, const Vector4 *right);
 
+/* Plane through origin, firstPoint and secondPoint: the unit normal of (first - origin) x (second - origin), and w = -dot(normal, origin). */
 void plane_from_points(const Vector4 *origin, const Vector4 *firstPoint,
                        const Vector4 *secondPoint, Vector4 *plane)
 {
@@ -159,46 +163,46 @@ void plane_from_points(const Vector4 *origin, const Vector4 *firstPoint,
  * (front face, then the four sides through the eye), wound so the front plane faces the camera. */
 void setup_occlusion(CullingVolume *volume, XglCamera *camera)
 {
-    AlignedVector4 corner0;
-    AlignedVector4 corner1;
-    AlignedVector4 corner2;
-    AlignedVector4 corner3;
-    AlignedVector4 zero;
+    AlignedVector4 lowerLeftCamera;
+    AlignedVector4 lowerRightCamera;
+    AlignedVector4 upperRightCamera;
+    AlignedVector4 upperLeftCamera;
+    AlignedVector4 eye;
 
-    Vu0ApplyMatrixXYZ(&corner0, &camera->travel.inverseTransform, &volume->cullingCorners[0]);
-    Vu0ApplyMatrixXYZ(&corner1, &camera->travel.inverseTransform, &volume->cullingCorners[1]);
-    Vu0ApplyMatrixXYZ(&corner2, &camera->travel.inverseTransform, &volume->cullingCorners[2]);
-    Vu0ApplyMatrixXYZ(&corner3, &camera->travel.inverseTransform, &volume->cullingCorners[3]);
+    Vu0ApplyMatrixXYZ(&lowerLeftCamera, &camera->travel.inverseTransform, &volume->cullingCorners[0]);
+    Vu0ApplyMatrixXYZ(&lowerRightCamera, &camera->travel.inverseTransform, &volume->cullingCorners[1]);
+    Vu0ApplyMatrixXYZ(&upperRightCamera, &camera->travel.inverseTransform, &volume->cullingCorners[2]);
+    Vu0ApplyMatrixXYZ(&upperLeftCamera, &camera->travel.inverseTransform, &volume->cullingCorners[3]);
 
-    corner0.z = corner0.z * -1.0f;
-    corner1.z = corner1.z * -1.0f;
-    corner2.z = corner2.z * -1.0f;
-    corner3.z = corner3.z * -1.0f;
+    lowerLeftCamera.z = lowerLeftCamera.z * -1.0f;
+    lowerRightCamera.z = lowerRightCamera.z * -1.0f;
+    upperRightCamera.z = upperRightCamera.z * -1.0f;
+    upperLeftCamera.z = upperLeftCamera.z * -1.0f;
 
-    volume->occlusionDepth = corner0.z;
-    if (corner1.z < volume->occlusionDepth) {
-        volume->occlusionDepth = corner1.z;
+    volume->occlusionDepth = lowerLeftCamera.z;
+    if (lowerRightCamera.z < volume->occlusionDepth) {
+        volume->occlusionDepth = lowerRightCamera.z;
     }
-    if (corner2.z < volume->occlusionDepth) {
-        volume->occlusionDepth = corner2.z;
+    if (upperRightCamera.z < volume->occlusionDepth) {
+        volume->occlusionDepth = upperRightCamera.z;
     }
-    if (corner3.z < volume->occlusionDepth) {
-        volume->occlusionDepth = corner3.z;
+    if (upperLeftCamera.z < volume->occlusionDepth) {
+        volume->occlusionDepth = upperLeftCamera.z;
     }
 
-    QuadwordZero(&zero);
-    plane_from_points(&corner0, &corner1, &corner2, &volume->occlusionPlanes[0]);
+    QuadwordZero(&eye);
+    plane_from_points(&lowerLeftCamera, &lowerRightCamera, &upperRightCamera, &volume->occlusionPlanes[0]);
     if (0.0f < volume->occlusionPlanes[0].w) {
-        plane_from_points(&zero, &corner0, &corner1, &volume->occlusionPlanes[1]);
-        plane_from_points(&zero, &corner1, &corner2, &volume->occlusionPlanes[2]);
-        plane_from_points(&zero, &corner2, &corner3, &volume->occlusionPlanes[3]);
-        plane_from_points(&zero, &corner3, &corner0, &volume->occlusionPlanes[4]);
+        plane_from_points(&eye, &lowerLeftCamera, &lowerRightCamera, &volume->occlusionPlanes[1]);
+        plane_from_points(&eye, &lowerRightCamera, &upperRightCamera, &volume->occlusionPlanes[2]);
+        plane_from_points(&eye, &upperRightCamera, &upperLeftCamera, &volume->occlusionPlanes[3]);
+        plane_from_points(&eye, &upperLeftCamera, &lowerLeftCamera, &volume->occlusionPlanes[4]);
     } else {
-        plane_from_points(&corner2, &corner1, &corner0, &volume->occlusionPlanes[0]);
-        plane_from_points(&zero, &corner1, &corner0, &volume->occlusionPlanes[1]);
-        plane_from_points(&zero, &corner2, &corner1, &volume->occlusionPlanes[2]);
-        plane_from_points(&zero, &corner3, &corner2, &volume->occlusionPlanes[3]);
-        plane_from_points(&zero, &corner0, &corner3, &volume->occlusionPlanes[4]);
+        plane_from_points(&upperRightCamera, &lowerRightCamera, &lowerLeftCamera, &volume->occlusionPlanes[0]);
+        plane_from_points(&eye, &lowerRightCamera, &lowerLeftCamera, &volume->occlusionPlanes[1]);
+        plane_from_points(&eye, &upperRightCamera, &lowerRightCamera, &volume->occlusionPlanes[2]);
+        plane_from_points(&eye, &upperLeftCamera, &upperRightCamera, &volume->occlusionPlanes[3]);
+        plane_from_points(&eye, &lowerLeftCamera, &upperLeftCamera, &volume->occlusionPlanes[4]);
     }
 }
 
@@ -237,7 +241,7 @@ s32 check_occlusion(CullingVolume *volume, XglCamera *camera, const Vector4 *poi
     return 1;
 }
 
-extern s32 gCullingEnabled;
+extern s32 gCullingSuspended;
 
 typedef struct CullingMapRecord {
     unsigned char unmodeled_00[0x8];
@@ -261,19 +265,19 @@ typedef struct CullingMap {
     char name[0x20];               /* the loaded map's name (empty after xglCullingMapClear) */
     CullingVolume volumes[10];
     s32 volumeCount;
-    s32 *volumeIndexList;          /* +0xDE4: a list of up to 12 indices ended by a negative one (func_0019C3C8) */
+    s32 *volumeIndexList;          /* +0xDE4: a list of up to 12 indices ended by a negative one (xglCullingIndexListScan) */
     unsigned char unmodeled_0DE8[8];
 } CullingMap;
 
 extern CullingMap gCullingVolumeTable[];
 
-/* Nonzero when the point is hidden behind one of the map's culling volumes (0 while culling is disabled). */
+/* Nonzero when the point is hidden behind one of the map's culling volumes (0 while culling is suspended, gCullingSuspended set). */
 s32 xglCullingCheck(XglCamera *camera, const Vector4 *point)
 {
     s32 index = 0;
     s32 result = 0;
 
-    if (gCullingEnabled == 0) {
+    if (gCullingSuspended == 0) {
         index = 0;
         while (index < gCullingVolumeTable->volumeCount) {
             setup_occlusion(&gCullingVolumeTable->volumes[index], camera);
@@ -287,12 +291,13 @@ s32 xglCullingCheck(XglCamera *camera, const Vector4 *point)
     return result;
 }
 
-s32 xglCullingGetSetting(void) {
+/* Returns the number of culling volumes of the loaded map (not a setting). */
+s32 xglCullingVolumeCount(void) {
     return gCullingVolumeTable->volumeCount;
 }
 
 /* Walks the index list at +0xDE4 up to its first negative entry (at most 12); the loop has no effect. */
-void func_0019C3C8(void)
+void xglCullingIndexListScan(void)
 {
     s32 index;
 
@@ -305,11 +310,12 @@ void func_0019C3C8(void)
     }
 }
 
+/* Clears the loaded map: culling off, no volumes, an empty name and no index list. */
 void xglCullingMapClear(void)
 {
     CullingMap *map = gCullingVolumeTable;
 
-    gCullingEnabled = 0;
+    gCullingSuspended = 0;
     map->volumeCount = 0;
     map->name[0] = 0;
     map->volumeIndexList = 0;
@@ -328,7 +334,7 @@ typedef struct CullingMapEntry {
  * be classified as small data and emit a single gp-relative load, but the
  * original site is two absolute hi/lo instructions.
  */
-extern const CullingMapEntry gCullingNameTable[];
+extern const CullingMapEntry gCullingMapNameTable[];
 s32 strcmp(void *, void *);
 
 /*
@@ -340,8 +346,8 @@ s32 check_culling_map(const char *name) {
     s32 foundRowIndex = -1;
     s32 rowIndex;
 
-    for (rowIndex = 0; gCullingNameTable[rowIndex].entryCount != 0 || gCullingNameTable[rowIndex].source != 0; rowIndex++) {
-        if (strcmp((void *)gCullingNameTable[rowIndex].name, (void *)name) == 0) {
+    for (rowIndex = 0; gCullingMapNameTable[rowIndex].entryCount != 0 || gCullingMapNameTable[rowIndex].source != 0; rowIndex++) {
+        if (strcmp((void *)gCullingMapNameTable[rowIndex].name, (void *)name) == 0) {
             foundRowIndex = rowIndex;
             break;
         }
@@ -349,10 +355,14 @@ s32 check_culling_map(const char *name) {
     return foundRowIndex;
 }
 
+/* volumeFlags bits of a record whose map is loaded (the record query tests the same bits). */
+#define CULLING_RECORD_LOADABLE 0x81
+
+/* Returns the record flags test (CULLING_RECORD_LOADABLE). When the loaded map name equals the record query, the map is cleared through xglCullingMapClear, and the returned value is then whatever that void call leaves. */
 s32 xglCullingRecordQuery(CullingMapRecord *volumeRecord) {
     s32 queryResult;
 
-    queryResult = volumeRecord->volumeFlags & 0x81;
+    queryResult = volumeRecord->volumeFlags & CULLING_RECORD_LOADABLE;
     if (queryResult != 0) {
         queryResult = strcmp(gCullingVolumeTable, volumeRecord->query);
         if (queryResult == 0) {
@@ -369,27 +379,25 @@ s32 xglCullingRecordQuery(CullingMapRecord *volumeRecord) {
 #define CULLING_LOAD_ROTATION_Y 0.0f
 #define CULLING_LOAD_ROTATION_Z 0.0f
 #define CULLING_LOAD_SCALE 0.5f
-/* volumeFlags bits of a record whose map is loaded (the record query tests the same bits). */
-#define CULLING_RECORD_LOADABLE 0x81
 
 char *strcpy(char *destination, const char *source);
 
 /* Loads the map of an active record: its name, then each of its volumes (rotated and scaled for the
  * map) appended to the map and set up. */
-void func_0019C538(CullingMapRecord *record)
+void xglCullingMapLoad(CullingMapRecord *mapRecord)
 {
-    CullingVolumeBlock *block;
+    CullingVolumeBlock *volumeBlock;
     CullingVolume *volumes;
     CullingVolume *volume;
     s32 index;
 
-    if (record->volumeFlags & CULLING_RECORD_LOADABLE) {
+    if (mapRecord->volumeFlags & CULLING_RECORD_LOADABLE) {
         gCullingVolumeTable->volumeCount = 0;
-        strcpy(gCullingVolumeTable->name, record->query);
-        if (record->volumeBlockPresent != 0) {
-            block = (CullingVolumeBlock *) ((unsigned char *) record + record->volumeBlockOffset);
-            volumes = block->volumes;
-            for (index = 0; index < block->volumeCount; index++) {
+        strcpy(gCullingVolumeTable->name, mapRecord->query);
+        if (mapRecord->volumeBlockPresent != 0) {
+            volumeBlock = (CullingVolumeBlock *) ((unsigned char *) mapRecord + mapRecord->volumeBlockOffset);
+            volumes = volumeBlock->volumes;
+            for (index = 0; index < volumeBlock->volumeCount; index++) {
                 volume = &gCullingVolumeTable->volumes[gCullingVolumeTable->volumeCount];
                 volume->position.x = volumes[index].position.x;
                 volume->position.y = volumes[index].position.y;
@@ -415,27 +423,29 @@ extern const float cullingBaseVolume[9];
 void xglCullingMapCreate(void)
 {
     CullingMap *map = gCullingVolumeTable;
-    const float *record = cullingBaseVolume;
+    const float *baseValues = cullingBaseVolume;
     CullingVolume *volumes = map->volumes;
     CullingVolume *volume = &volumes[map->volumeCount];
 
     if (map->volumeCount < 10) {
-        volume->position.x = record[0];
-        volume->position.y = record[1];
-        volume->position.z = record[2];
+        volume->position.x = baseValues[0];
+        volume->position.y = baseValues[1];
+        volume->position.z = baseValues[2];
         volume->position.w = 1.0f;
-        volume->rotation.x = record[3];
-        volume->rotation.y = record[4];
-        volume->rotation.z = record[5];
-        volume->scale.vector.x = record[6];
-        volume->scale.vector.y = record[7];
-        volume->scale.vector.z = record[8];
+        volume->rotation.x = baseValues[3];
+        volume->rotation.y = baseValues[4];
+        volume->rotation.z = baseValues[5];
+        volume->scale.vector.x = baseValues[6];
+        volume->scale.vector.y = baseValues[7];
+        volume->scale.vector.z = baseValues[8];
         volume->scale.vector.w = 1.0f;
         xglCullingVolumeSetup(volume);
         map->volumeCount++;
     }
 }
 
+/* Passes each volume of the loaded map (CULLING_VOLUME_STRIDE bytes apart) to xglCullingVolumeDisplay. */
+#define CULLING_VOLUME_STRIDE 0x160
 void xglCullingMapDisp(void)
 {
     CullingMap *map = gCullingVolumeTable;
@@ -446,19 +456,22 @@ void xglCullingMapDisp(void)
         volumeRecord = (unsigned char *)map->volumes;
         for (remaining = map->volumeCount; remaining != 0; remaining--) {
             xglCullingVolumeDisplay(volumeRecord);
-            volumeRecord += 0x160;
+            volumeRecord += CULLING_VOLUME_STRIDE;
         }
     }
 }
 
-void xglCullingEnable(void) {
-    gCullingEnabled = 1;
+/* Suspends culling: sets gCullingSuspended to 1, and xglCullingCheck returns 0 (nothing hidden) while it is set. */
+void xglCullingSuspend(void) {
+    gCullingSuspended = 1;
 }
 
-void xglCullingDisable(void) {
-    gCullingEnabled = 0;
+/* Resumes culling: sets gCullingSuspended to 0. */
+void xglCullingResume(void) {
+    gCullingSuspended = 0;
 }
 
+/* Empty; nml_model_set.c calls it. */
 void xglCullingIdleHook(void) {
 
 }
@@ -475,6 +488,7 @@ int xglCullingPollCheck(XglCamera *camera, Vector4 *sphere)
     return result;
 }
 
+/* VU0: rotates vector by the 3x3 part of matrix and stores the result in rotatedVector. */
 void _ApplyMatrix33(void *rotatedVector, void *matrix, void *vector) {
     __asm__ __volatile__("lqc2 vf31, 0(%0)" : : "r"(vector) : "memory");
     __asm__ __volatile__("lqc2 vf27, 0(%0)" : : "r"(matrix) : "memory");
@@ -487,6 +501,7 @@ void _ApplyMatrix33(void *rotatedVector, void *matrix, void *vector) {
     __asm__ __volatile__("sqc2 vf31, 0(%0)" : : "r"(rotatedVector) : "memory");
 }
 
+/* VU0: transforms vector as a point by the 4x4 matrix and stores the result in transformedPoint. */
 void applyMatrixPoint(void *transformedPoint, void *matrix, void *vector) {
     __asm__ __volatile__("lqc2 vf31, 0(%0)" : : "r"(vector) : "memory");
     __asm__ __volatile__("lqc2 vf27, 0(%0)" : : "r"(matrix) : "memory");
@@ -500,6 +515,7 @@ void applyMatrixPoint(void *transformedPoint, void *matrix, void *vector) {
     __asm__ __volatile__("sqc2 vf31, 0(%0)" : : "r"(transformedPoint) : "memory");
 }
 
+/* VU0: transforms vector by firstMatrix, then by secondMatrix, and stores the result in transformedPoint. */
 void _ApplyMatrix2Mat(void *transformedPoint, void *firstMatrix, void *secondMatrix, void *vector) {
     __asm__ __volatile__("lqc2 vf31, 0(%0)" : : "r"(vector) : "memory");
     __asm__ __volatile__("lqc2 vf27, 0(%0)" : : "r"(firstMatrix) : "memory");
@@ -522,12 +538,13 @@ void _ApplyMatrix2Mat(void *transformedPoint, void *firstMatrix, void *secondMat
 }
 
 /* Data of this file, in the order of the original sections. */
-extern s32 D_00551228;
+extern s32 gCullingMapNameTerminator;
 extern const char packetFullMessage[];
 extern const char gCullingMapNames[13][16];
 
-/* The culling map names; each entry's two pointers only tell whether the row is empty (they point into packetFullMessage). */
-const CullingMapEntry gCullingNameTable[] = {
+/* The names of the Episode II maps that have culling volumes (E2_*, the previous game's maps); each entry's two pointers
+   only tell whether the row is empty, their targets are not data of this table. */
+const CullingMapEntry gCullingMapNameTable[] = {
     { &gCullingMapNames[12][0], (const float *) (packetFullMessage + 0x30), (const s32 *) (packetFullMessage + 0x630) },
     { &gCullingMapNames[11][0], (const float *) (packetFullMessage + 0xa0), 0 },
     { &gCullingMapNames[10][0], (const float *) (packetFullMessage + 0xe8), 0 },
@@ -541,7 +558,7 @@ const CullingMapEntry gCullingNameTable[] = {
     { &gCullingMapNames[2][0], (const float *) (packetFullMessage + 0x508), 0 },
     { &gCullingMapNames[1][0], (const float *) (packetFullMessage + 0x578), 0 },
     { &gCullingMapNames[0][0], (const float *) (packetFullMessage + 0x5e8), 0 },
-    { (const char *) &D_00551228, 0, 0 }
+    { (const char *) &gCullingMapNameTerminator, 0, 0 }
 };
 
 const char gCullingMapNames[13][16] = {
@@ -555,9 +572,9 @@ const AlignedVector4 cullingCornerLowerLeftVector = { -1.0f, -1.0f, 0.0f, 1.0f }
 const AlignedVector4 cullingCornerLowerRightVector = { 1.0f, -1.0f, 0.0f, 1.0f };
 const AlignedVector4 cullingCornerUpperRightVector = { 1.0f, 1.0f, 0.0f, 1.0f };
 const AlignedVector4 cullingCornerUpperLeftVector = { -1.0f, 1.0f, 0.0f, 1.0f };
-const float D_00541DA0[10] = { 0.0f, 0.0f, -2.0f, 0.0f, 0.0f, 0.0f, 10.0f, 10.0f, 10.0f, 0.0f };
+const float gCullingPresetBoundsTable[10] = { 0.0f, 0.0f, -2.0f, 0.0f, 0.0f, 0.0f, 10.0f, 10.0f, 10.0f, 0.0f };
 
-s32 gCullingEnabled = 0;
+s32 gCullingSuspended = 0;
 
 /* The map: its name, then the volumes; volumeCount and volumeIndexList follow, and the last 8 bytes are not read. */
 CullingMap gCullingVolumeTable[1];

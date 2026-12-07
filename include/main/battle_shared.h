@@ -4,7 +4,7 @@
 
 #include "main/battle_stats.h"
 
-/* Objects of src/main/battle_shared.c (and gSbThreadBlock of src/main/sb_thread_block.c), which the battle overlay (ov02)
+/* Objects of src/main/battle_shared.c (and gBattleRequest of src/main/battleRequest.c), which the battle overlay (ov02)
  * and main read and write. */
 
 /* Battle units: the key slots and the experience records have one entry each. */
@@ -12,7 +12,7 @@
 
 typedef struct SbThreadEntry {
     int entryWord0;                   /* +0x00 */
-    int entryWord4;                   /* +0x04: copied into SbThreadBlock.unk_00 */
+    int entryWord4;                   /* +0x04: copied into BattleRequest.unk_00 */
     int threadSlot;                   /* +0x08 */
 } SbThreadEntry;
 
@@ -22,35 +22,35 @@ typedef struct SbThreadEntryTable {
     unsigned char unk_004[0x10 - 0x4];
     int tableTypeId;                   /* +0x10: must be 4 to start the threads */
     unsigned char unk_014[0x28 - 0x14];
-    int unk_28;                       /* +0x28: passed to sbNativeHandlerMessagePost */
+    int unk_28;                       /* +0x28: passed to sbEventMessagePost */
     unsigned char unk_2C[0x150 - 0x2C];
     SbThreadEntry threadEntries[1];   /* +0x150 */
 } SbThreadEntryTable;
 
-/* SbThreadBlock.threadFlags bit set by main gameSuspendSoundThreads when it saves currentThreadSlot. */
-#define SB_THREAD_SLOT_SAVED 0x20
+/* BattleRequest.threadFlags bit set by main gameSuspendPlaceScript when it saves currentThreadSlot. */
+#define BATTLE_REQUEST_SLOT_SAVED 0x20
 
-typedef struct SbThreadBlock {
+typedef struct BattleRequest {
     int unk_00;                       /* +0x00 */
     int unk_04;                       /* +0x04 */
     int unk_08[4];                    /* +0x08: 16 bytes copied from the game loop runtime */
-    int threadFlags;                  /* +0x18 */
-    int resumeAction;                 /* +0x1C: selects the resume action in func_001BDEC8; runWithStateBlockOnce skips its run when it is 2 */
-    int threadMode;                   /* +0x20 */
-    int currentThreadSlot;            /* +0x24 */
-    SbThreadEntryTable *threadEntryTable; /* +0x28 */
-} SbThreadBlock;
+    int battleFlags;                  /* +0x18 */
+    int resumeAction;                 /* +0x1C: selects the resume action in gameApplyResumeAction; battleResultRunOnce skips its run when it is 2 */
+    int battleMode;                   /* +0x20 */
+    int enemySlot;            /* +0x24 */
+    SbThreadEntryTable *enemyRecord; /* +0x28 */
+} BattleRequest;
 
 typedef struct ExpRecord {
     int exp;                            /* +0x00 */
     int expToNext;                      /* +0x04: points left to the next level */
-    int expPoints;                      /* +0x08 */
+    int skillPoints;                      /* +0x08 */
     unsigned short growth[11];          /* +0x0C: the applied part of PartyGrowthEntry's growth targets */
-    unsigned char slotFlags[11];        /* +0x22: one bit per slot number */
-    unsigned char itemFlags[11];        /* +0x2D: one bit per item number */
-    unsigned char flagBits[15];         /* +0x38 */
+    unsigned char learnedEthers[11];        /* +0x22: one bit per slot number */
+    unsigned char learnedTechAttacks[11];        /* +0x2D: one bit per item number */
+    unsigned char learnedSkills[15];         /* +0x38 */
     unsigned char unmodeled_47[1];
-    short actionKeys[4];                /* +0x48: action numbers, 0 for a free entry */
+    short specialAttacks[4];                /* +0x48: action numbers, 0 for a free entry */
     union {                             /* +0x50: the use count of each action key */
         unsigned short up;
         short sv;
@@ -133,7 +133,7 @@ typedef struct BattleStatusBlock {
 /* The battle data file loaded by ov02: a section table, then the sections. */
 #define BATTLE_DATA_BYTES 0x20000
 
-extern SbThreadBlock gSbThreadBlock;
+extern BattleRequest gBattleRequest;
 extern BattleStats gBattleKeySlots[];
 extern ExpRecord gExpRecords[];
 extern int partyRecordTable[];
@@ -144,9 +144,9 @@ extern unsigned char battleDataSectionTable[];
 
 /* Layout of the experience record ExpRecord (main/battle_shared.h): EXP_RECORD_SIZE bytes per record. The flag arrays hold 11 bytes of slot flags, 11 bytes of item flags and 15 bytes of flag bits. */
 #define EXP_RECORD_SIZE 0x58
-#define EXP_SLOT_FLAG_BITS 0x58
+#define EXP_ETHER_BITS 0x58
 #define EXP_ITEM_FLAG_BITS 0x58
-#define EXP_FLAG_BITS 120
+#define EXP_SKILL_BITS 120
 #define EXP_RECORD_ACTION_KEYS 4
 #define EXP_RECORD_GROWTH_COUNT 11
 

@@ -25,15 +25,12 @@
 #include "ov04/best_records.h"
 #include "ov04/main_calls.h"
 
-/* Screen modes (ScreenModeControl.screenMode) of the menus in this file. A group menu and a stage menu are named
-   for the screen they were opened from, as the cases of stageGroupMenuUpdate and stageMenuUpdate show. */
-
 /* Stages and stage groups: a group holds ten stages; group 8 shows the titles of the saved boards 82..91 in its
-   stage menu; stage 89 is the last one (the game ends with it). */
+   stage menu; stage 89 is the tenth saved board, and clearing it always ends at the milestone screen. */
 #define STAGE_GROUP_COUNT 10
 #define STAGE_GROUP_SAVED 8
-#define STAGE_FINAL 89
-#define STAGE_NAME_TEXT_FIRST 0x12B
+#define STAGE_MILESTONE_SPECIAL 89
+#define STAGE_HINT_TEXT_FIRST 0x12B
 #define PLACED_RECORD_GROUP_MARKER_FIRST 42
 #define MENU_INPUT_DELAY_FRAMES 20
 #define SCREEN_COUNTDOWN_FRAMES 0x78
@@ -68,14 +65,14 @@ void stageGroupMenuOpen(s16 screenMode)
         rowSpacing = (gScreenModeControlStorage.unlockedStages == 8) ? 34 : 40;
     }
     messageShowEntry(0x26E, 8, 96, 32, -1, -1, 0, 0, 2.0f, 4, 0x80005F2F);
-    for (groupRow = 0; groupRow < groupMenuSize && gEffectRecordBase->groupTexts[groupRow][0] != 0; groupRow++) {
-        messageId = messageShow(gEffectRecordBase->groupTexts[groupRow], 8, groupRow * 8 + 32,
+    for (groupRow = 0; groupRow < groupMenuSize && gWorldTable->groupTexts[groupRow][0] != 0; groupRow++) {
+        messageId = messageShow(gWorldTable->groupTexts[groupRow], 8, groupRow * 8 + 32,
             groupRow * rowSpacing + 100, -1, -1, 0, 0, 2.0f, 0, 0x80272F5F);
         gScreenModeControlStorage.menuTexts[groupRow] = messageId;
         gScreenModeControlStorage.menuTextColors[groupRow] = 0x80272F5F;
         if (groupRow >= gScreenModeControlStorage.unlockedStages) {
             /* The message handle is the s16 the text functions take. */
-            stepStateSetSecondaryScale(&gScreenModeControlStorage.messageTable.messages[(s16) messageId].step, 0.75f);
+            textStepSetVisibility(&gScreenModeControlStorage.messageTable.messages[(s16) messageId].step, 0.75f);
             {
                 s16 randomX = Get_Rnd(0, 512);
                 s16 randomY = Get_Rnd(0, 448);
@@ -88,10 +85,10 @@ void stageGroupMenuOpen(s16 screenMode)
             gScreenModeControlStorage.menuTextColors[groupRow] = 0x60272F5F;
         }
         if (optionStageBitRangeAllSet(groupRow * STAGES_PER_GROUP, groupRow * STAGES_PER_GROUP + 9) == 1) {
-            stepStateSetFirstTag(
+            textStepSetColourText(
                 &gScreenModeControlStorage.messageTable.messages[gScreenModeControlStorage.menuTexts[groupRow]].step,
                 0x70275F5F);
-            stepStateSetSecondaryScale(
+            textStepSetVisibility(
                 &gScreenModeControlStorage.messageTable.messages[gScreenModeControlStorage.menuTexts[groupRow]].step,
                 0.875f);
             {
@@ -109,16 +106,16 @@ void stageGroupMenuOpen(s16 screenMode)
     gScreenModeControlStorage.menuTexts[groupRow] = -1;
     if (!gMasterCodeActive) {
         /* kept: the operand order of rowSpacing * groupRow decides the emitted code. */
-        gScreenModeControlStorage.menuTexts[groupRow] = messageShow(gEffectRecordBase->groupTexts[8],
+        gScreenModeControlStorage.menuTexts[groupRow] = messageShow(gWorldTable->groupTexts[8],
             8, groupRow * 8 + 32, rowSpacing * groupRow + 100, -1, -1, 0, 0, 2.0f, 0, 0x80272F5F);
         gScreenModeControlStorage.menuTextColors[groupRow] = 0x80272F5F;
         gScreenModeControlStorage.menuTexts[groupRow + 1] = -1;
     }
-    gEffectRecordBase->pairCount = groupRow;
+    gWorldTable->shownGroupCount = groupRow; /* scratch: the number of groups shown, not a count of pairs */
     gScreenModeControlStorage.countdownTicks = 0;
     gScreenModeControlStorage.returnScreenMode = gScreenModeControlStorage.screenMode;
     gScreenModeControlStorage.screenMode = screenMode;
-    gsFlagBlockBSet(1);
+    gsMenuDimFadeSet(1);
 }
 /* Stage group menu input: a group opens the stage menu of the current screen; cancel opens the screen the
    menu was opened from (main, pause, stage start, result or editor). Locked groups play a refusal sound. */
@@ -275,7 +272,7 @@ void stageMenuOpen(s16 screenMode, s16 stageGroup)
         } else {
             *labelDigit = '0';
         }
-        if (gEffectRecordBase->groupCounts[gScreenModeControlStorage.selectedStageGroup] - 1 < rowIndex) {
+        if (gWorldTable->groupCounts[gScreenModeControlStorage.selectedStageGroup] - 1 < rowIndex) {
             strcat(gStageMenuTexts[rowIndex], gStageEmptyText);
         } else if (gScreenModeControlStorage.selectedStageGroup != STAGE_GROUP_SAVED) {
             strcat(gStageMenuTexts[rowIndex], TEXT_ENTRY(gScreenModeControlStorage.selectedStageGroup * STAGES_PER_GROUP + rowIndex + 99));
@@ -283,7 +280,7 @@ void stageMenuOpen(s16 screenMode, s16 stageGroup)
             strcat(gStageMenuTexts[rowIndex], ((BoardImage *) ((u8 *) gBoardTable + boardImageOffset))[2].title);
         }
     }
-    messageShow(gEffectRecordBase->groupTexts[gScreenModeControlStorage.selectedStageGroup],
+    messageShow(gWorldTable->groupTexts[gScreenModeControlStorage.selectedStageGroup],
         9, 28, 52, -1, -1, 0, 0, 2.0f, 0, 0x80005F2F);
     for (rowIndex = 0; rowIndex < STAGES_PER_GROUP; rowIndex++) {
         rowTemplate[6] = rowIndex + '1';
@@ -293,7 +290,7 @@ void stageMenuOpen(s16 screenMode, s16 stageGroup)
                 rowIndex * 8 + 40, rowIndex * 32 + 100, -1, -1, 0, 0, 2.0f, 0, 0x80273F5F);
             gScreenModeControlStorage.menuTextColors[rowIndex] = 0x80273F5F;
             if (optionStageBitTest(gScreenModeControlStorage.selectedStageGroup * STAGES_PER_GROUP + rowIndex) == 1) {
-                stepStateSetSecondaryScale(&gScreenModeControlStorage.messageTable.messages[
+                textStepSetVisibility(&gScreenModeControlStorage.messageTable.messages[
                     gScreenModeControlStorage.menuTexts[rowIndex]].step, 0.75f);
                 {
                     s16 randomX = Get_Rnd(0, 512);
@@ -311,7 +308,7 @@ void stageMenuOpen(s16 screenMode, s16 stageGroup)
                 rowIndex * 8 + 40, rowIndex * 32 + 100, -1, -1, 0, 0, 2.0f, 0, 0x80272F5F);
             gScreenModeControlStorage.menuTextColors[rowIndex] = 0x80272F5F;
             if (optionStageBitTest(gScreenModeControlStorage.selectedStageGroup * STAGES_PER_GROUP + rowIndex) == 1) {
-                stepStateSetSecondaryScale(&gScreenModeControlStorage.messageTable.messages[
+                textStepSetVisibility(&gScreenModeControlStorage.messageTable.messages[
                     gScreenModeControlStorage.menuTexts[rowIndex]].step, 0.75f);
                 {
                     s16 randomX = Get_Rnd(0, 512);
@@ -333,13 +330,14 @@ void stageMenuOpen(s16 screenMode, s16 stageGroup)
     if (gScreenModeControlStorage.selectedStageGroup >= STAGE_GROUP_COUNT) {
         gScreenModeControlStorage.selectedStageGroup = 0;
     }
-    gScreenModeControlStorage.stageMenuCount = gEffectRecordBase->groupCounts[
+    gScreenModeControlStorage.stageMenuCount = gWorldTable->groupCounts[
         gScreenModeControlStorage.selectedStageGroup];
-    gsFlagBlockBSet(1);
+    gsMenuDimFadeSet(1);
 }
 
-/* Stage menu input (ten stages, three columns): a stage in column 0 loads its board or opens the editor
-   (screen 31); columns 1 and 2 show the best time and best score of the stage. Cancel goes to the group menu. */
+/* Stage menu input (ten stages, three columns): a stage in column 0 is loaded for play or into the editor, or the
+   edited board is saved over it (editor save screen); in the popup the columns show the description, the best time and
+   the best score of the stage. Cancel goes to the group menu (or back to the editor menu from the save screen). */
 void stageMenuUpdate(void)
 {
     s16 placedRecordIndex;
@@ -418,7 +416,7 @@ void stageMenuUpdate(void)
         case SCREEN_STAGE_MENU_FROM_RESULT:
             if (boardLoadStageFile(-1, stageNumber) == 1) {
                 boardLoadStart(stageNumber, 1);
-                gsFlagBlockBSet(0);
+                gsMenuDimFadeSet(0);
             } else {
                 messageLogAdd(gStageFileErrorText);
             }
@@ -428,7 +426,7 @@ void stageMenuUpdate(void)
                 boardLoadStart(stageNumber, 0);
                 editorMenuOpen();
                 menuCursorInit(1);
-                gsFlagBlockBSet(0);
+                gsMenuDimFadeSet(0);
             } else {
                 messageLogAdd(gStageFileErrorText);
             }
@@ -506,7 +504,7 @@ void resultMenuOpen(void)
         soundPlay(-1, 2, gScreenModeControlStorage.resultRows[1] == 0 ? 5 : 6);
     }
     gScreenModeControlStorage.screenMode = SCREEN_RESULT_MENU;
-    gsFlagBlockBSet(1);
+    gsMenuDimFadeSet(1);
 }
 
 /* Result screen input: the entries pulse their colour; the first entry plays the next stage (or leaves when a
@@ -538,12 +536,12 @@ void resultMenuUpdate(void)
     green = green + (191 - green) * __builtin_fabs((127 - gScreenModeControlStorage.colorPulseFrame)) * 0.0078125;
     blue = blue + (191 - blue) * __builtin_fabs((127 - gScreenModeControlStorage.colorPulseFrame)) * 0.0078125;
     if (gScreenModeControlStorage.menuTexts[resultTextCount] != -1) {
-        stepStateSetFirstTag(&gScreenModeControlStorage.messageTable.messages[gScreenModeControlStorage.menuTexts[resultTextCount]].step,
+        textStepSetColourText(&gScreenModeControlStorage.messageTable.messages[gScreenModeControlStorage.menuTexts[resultTextCount]].step,
             ((blue << 16) + (green << 8) + red) |
             (colorWords[gScreenModeControlStorage.menuCursor + 20] & 0xFF000000));
     }
     if (gScreenModeControlStorage.menuTexts[resultTextCount + 1] != -1) {
-        stepStateSetFirstTag(&gScreenModeControlStorage.messageTable.messages[gScreenModeControlStorage.menuTexts[resultTextCount + 1]].step,
+        textStepSetColourText(&gScreenModeControlStorage.messageTable.messages[gScreenModeControlStorage.menuTexts[resultTextCount + 1]].step,
             ((blue << 16) + (green << 8) + red) |
             (colorWords[gScreenModeControlStorage.menuCursor + 20] & 0xFF000000));
     }
@@ -570,7 +568,7 @@ void resultMenuUpdate(void)
     case 0:
         if (stageMilestoneCheck(0) == 0) {
             boardLoadStart(gScreenModeControlStorage.stageNumber + 1, 1);
-            gsFlagBlockBSet(0);
+            gsMenuDimFadeSet(0);
         }
         break;
     case 1:
@@ -579,7 +577,7 @@ void resultMenuUpdate(void)
         break;
     case 2:
         titleScreenOpen();
-        gsFlagBlockBSet(0);
+        gsMenuDimFadeSet(0);
         break;
     }
     if (menuChoice >= 0) {
@@ -589,7 +587,8 @@ void resultMenuUpdate(void)
     }
 }
 
-/* Opens the stage start menu (screen 0x0E): three entries, and a fourth one unless the stage name starts with 'N'. */
+/* Opens the stage start menu (screen 0x0E): three entries, and a fourth one (the stage hint) unless the hint text starts
+   with 'N' (NoHint!). */
 void stageStartMenuOpen(void)
 {
     s32 i;
@@ -600,7 +599,7 @@ void stageStartMenuOpen(void)
         gScreenModeControlStorage.menuTexts[i] = messageShowEntry(0x28E + i, 5, 0x30, 0xC8 + i * 0x28, -1, -1, 0, 0, 2.0f, 0, 0x802F4F5F);
         gScreenModeControlStorage.menuTextColors[i] = 0x802F4F5F;
     }
-    if (gTextData[gTextOffsets[STAGE_NAME_TEXT_FIRST + gScreenModeControlStorage.stageNumber]] == 'N') {
+    if (gTextData[gTextOffsets[STAGE_HINT_TEXT_FIRST + gScreenModeControlStorage.stageNumber]] == 'N') {
         gScreenModeControlStorage.menuTexts[3] = -1;
     } else {
         gScreenModeControlStorage.menuTexts[i] = messageShowEntry(0x28E + i, 5, 0x30, 0xC8 + i * 0x28, -1, -1, 0, 0, 2.0f, 0, 0x80272F5F);
@@ -609,11 +608,11 @@ void stageStartMenuOpen(void)
     }
     gScreenModeControlStorage.screenMode = SCREEN_STAGE_START_MENU;
     gScreenModeControlStorage.countdownTicks = 0;
-    gsFlagBlockBSet(1);
+    gsMenuDimFadeSet(1);
 }
 
-/* Stage start menu input: 0 starts the stage, 1 returns to the stage menu, 2 leaves to the title, 3 runs a
-   random entry routine and keeps the menu open. */
+/* Stage start menu input: 0 starts the stage, 1 returns to the stage menu, 2 leaves to the title, 3 adds a
+   random text to the message log and keeps the menu open. */
 void stageStartMenuUpdate(void)
 {
     s16 menuChoice;
@@ -621,7 +620,7 @@ void stageStartMenuUpdate(void)
     Vector4 position;
 
     menuChoice = menuCursorUpdate(-0x10, 0x38, 1,
-        gTextData[gTextOffsets[STAGE_NAME_TEXT_FIRST + gScreenModeControlStorage.stageNumber]] == 'N' ? 3 : 4, 0);
+        gTextData[gTextOffsets[STAGE_HINT_TEXT_FIRST + gScreenModeControlStorage.stageNumber]] == 'N' ? 3 : 4, 0);
     switch (menuChoice) {
     case -3:
         messageCloseKind(0xC);
@@ -634,12 +633,12 @@ void stageStartMenuUpdate(void)
             messageShowEntry(0x292 + gScreenModeControlStorage.menuCursor, 0xC, 0x100, 0xE0, -1, -1, 0, &position,
                              1.0f, 0, -1);
         } else {
-            messageShowEntry(STAGE_NAME_TEXT_FIRST + gScreenModeControlStorage.stageNumber, 0xC, 0xE8, 0xE0, -1, -1, 0, &position, 1.0f, 0, -1);
+            messageShowEntry(STAGE_HINT_TEXT_FIRST + gScreenModeControlStorage.stageNumber, 0xC, 0xE8, 0xE0, -1, -1, 0, &position, 1.0f, 0, -1);
         }
         break;
     case 0:
         boardLoadStart(gScreenModeControlStorage.stageNumber, 1);
-        gsFlagBlockBSet(0);
+        gsMenuDimFadeSet(0);
         gScreenModeControlStorage.modeBits |= 0x10000;
         break;
     case 1:
@@ -648,7 +647,7 @@ void stageStartMenuUpdate(void)
         break;
     case 2:
         titleScreenOpen();
-        gsFlagBlockBSet(0);
+        gsMenuDimFadeSet(0);
         break;
     case 3:
         menuChoice = -2;
@@ -659,11 +658,11 @@ void stageStartMenuUpdate(void)
         messageCloseKind(5);
         messageCloseKind(0xC);
         placedRecordFadeOutRange(0x6B, 0x7D);
-        gsFlagBlockBSet(0);
+        gsMenuDimFadeSet(0);
     }
 }
 
-/* Returns 1 when the stage just cleared (stageNumber) ends the game (stage 89), completes a group or unlocks one.
+/* Returns 1 when the stage just cleared (stageNumber) is stage 89, completes a group or unlocks one.
    With queryOnly 0 it also shows the milestone texts and enters screen SCREEN_MILESTONE (37). */
 s32 stageMilestoneCheck(signed char queryOnly)
 {
@@ -674,7 +673,7 @@ s32 stageMilestoneCheck(signed char queryOnly)
     /* kept: the do { } while (0) decides the emitted prologue order. */
     do {
         stageNumber = gScreenModeControlStorage.stageNumber;
-        if (stageNumber == STAGE_FINAL) {
+        if (stageNumber == STAGE_MILESTONE_SPECIAL) {
             if (!queryOnly) {
                 recordTextShowEntry(0x38F, 0x1A, 0x1F, 0xC0, 0x1E, 1.0f, 0, -1);
                 recordTextShowEntry(0x390, 0x2A, 0x54, 0xE0, 0x14, 0.6f, 0, -1);
@@ -768,9 +767,9 @@ s32 stageMilestoneCheck(signed char queryOnly)
             if (isMilestone == 1) {
                 soundPlay(-1, 2, 4);
                 soundDefaultSlotReset();
-                gsFlagBlockBSet(1);
+                gsMenuDimFadeSet(1);
                 placedRecordFadeOutRange(0x4A, 0x52);
-                soundCueByKind(Get_Rnd(0, 3), 5);
+                characterVoicePlay(Get_Rnd(0, 3), 5);
             }
         }
     } while (0);
@@ -787,7 +786,7 @@ void screenContinueOnButton(void)
         placedRecordFadeOutRange(0x2A, 0x49);
         soundPlay(-1, 5, 2);
         screenCountdownStart(SCREEN_COUNTDOWN_FRAMES);
-        gsFlagBlockBSet(0);
+        gsMenuDimFadeSet(0);
     }
 }
 
@@ -814,7 +813,7 @@ void pauseMenuOpen(void)
     gScreenModeControlStorage.menuTexts[i] = -1;
     gScreenModeControlStorage.screenMode = SCREEN_PAUSE_MENU;
     soundPlay(-1, 5, 0x1A);
-    gsFlagBlockBSet(1);
+    gsMenuDimFadeSet(1);
 }
 
 /* Pause menu input: 0 continue, 1 retry, 2 stage menu, 3 options, 4 help pages, 5 title, 6 board editor (master
@@ -833,7 +832,7 @@ void pauseMenuUpdate(void)
     switch (menuChoice) {
     case -1:
         gScreenModeControlStorage.screenMode = SCREEN_PLAY;
-        gsFlagBlockBSet(0);
+        gsMenuDimFadeSet(0);
         gScreenModeControlStorage.modeBits &= ~SCREEN_MODE_PAUSED;
         break;
     case -3:
@@ -852,7 +851,7 @@ void pauseMenuUpdate(void)
         break;
     case 1:
         boardLoadStart(gScreenModeControlStorage.stageNumber, 1);
-        gsFlagBlockBSet(0);
+        gsMenuDimFadeSet(0);
         gScreenModeControlStorage.modeBits |= 0x10000;
         break;
     case 2:
@@ -869,7 +868,7 @@ void pauseMenuUpdate(void)
         break;
     case 5:
         titleScreenOpen();
-        gsFlagBlockBSet(0);
+        gsMenuDimFadeSet(0);
         break;
     case 6:
         boardEditorOpen(1);
@@ -878,7 +877,7 @@ void pauseMenuUpdate(void)
     if (menuChoice >= -1) {
         messageCloseKind(2);
         messageCloseKind(0xC);
-        gsFlagBlockBSet(0);
+        gsMenuDimFadeSet(0);
         if (menuChoice == -1 || menuChoice == 0) {
             gScreenModeControlStorage.inputDelayTicks = MENU_INPUT_DELAY_FRAMES;
         }
@@ -898,7 +897,7 @@ void testPlayPauseMenuOpen(void)
     gScreenModeControlStorage.menuTexts[i] = -1;
     gScreenModeControlStorage.screenMode = SCREEN_PAUSE_MENU;
     soundPlay(-1, 5, 0x1A);
-    gsFlagBlockBSet(1);
+    gsMenuDimFadeSet(1);
 }
 
 /* Pause menu input of a test play: 0 continue, 1 restart the test (needs a kind C cell), 2 options, 3 help
@@ -924,7 +923,7 @@ void testPlayPauseMenuUpdate(void)
     case -1:
     case 0:
         gScreenModeControlStorage.screenMode = SCREEN_PLAY;
-        gsFlagBlockBSet(0);
+        gsMenuDimFadeSet(0);
         gScreenModeControlStorage.modeBits &= ~SCREEN_MODE_PAUSED;
         break;
     case 1:
@@ -933,7 +932,7 @@ void testPlayPauseMenuUpdate(void)
             actorTableRemoveRange(-1, -1);
             boardPlayStart();
             gScreenModeControlStorage.modeBits |= SCREEN_MODE_TEST_PLAY;
-            gsFlagBlockBSet(0);
+            gsMenuDimFadeSet(0);
         }
         break;
     case 2:
@@ -951,7 +950,7 @@ void testPlayPauseMenuUpdate(void)
     if (menuChoice >= -1) {
         messageCloseKind(2);
         messageCloseKind(0xC);
-        gsFlagBlockBSet(0);
+        gsMenuDimFadeSet(0);
         if (menuChoice == -1 || menuChoice == 0) {
             gScreenModeControlStorage.inputDelayTicks = MENU_INPUT_DELAY_FRAMES;
         }
@@ -1013,17 +1012,18 @@ void stageReadyUpdate(void)
             + gScreenModeControlStorage.liftPad[2] + gScreenModeControlStorage.liftPad[3];
         if (liftPadSum == 0 || liftPadSum == LIFT_LANE_COUNT) {
             gScreenModeControlStorage.modeBits &= ~SCREEN_MODE_LANES_SPLIT;
-            backgroundColorPresetSet(gScreenModeControlStorage.stageNumber / STAGES_PER_GROUP);
+            backgroundNetColorPresetSet(gScreenModeControlStorage.stageNumber / STAGES_PER_GROUP);
         } else {
             gScreenModeControlStorage.modeBits |= SCREEN_MODE_LANES_SPLIT;
             gScreenModeControlStorage.score[1] = 0;
             gScreenModeControlStorage.score[0] = 0;
-            backgroundColorTargetSet(127.0f, 127.0f, 127.0f);
+            backgroundNetColorTargetSet(127.0f, 127.0f, 127.0f);
         }
     }
     if (gScreenModeControlStorage.countdownTicks == 1) {
         messageShow(gLiftPadText, 30, 16, 48, -1, -1, 0, 0, 2.0f, 4, 0x802F4F5F);
         for (lane = 0; lane < LIFT_LANE_COUNT; lane++) {
+            /* stores the port variable (2 after the loop above) into every lane: game behaviour, kept */
             gScreenModeControlStorage.liftPad[lane] = port;
             gLiftPadText[16 + lane * 8] = gOptionWords.liftPad[lane] + '1';
             if (gScreenModeControlStorage.countdownTicks == 0) {
@@ -1104,7 +1104,7 @@ void optionMenuOpen(s16 screenMode)
         gScreenModeControlStorage.returnScreenMode = gScreenModeControlStorage.screenMode;
     }
     gScreenModeControlStorage.screenMode = SCREEN_OPTIONS;
-    gsFlagBlockBSet(1);
+    gsMenuDimFadeSet(1);
 }
 
 /* Options input: triangle resets the option under the cursor to its default; cross and circle change it (the
@@ -1296,7 +1296,7 @@ void editorMenuOpen(void)
     gScreenModeControlStorage.menuTexts[i] = -1;
     gScreenModeControlStorage.screenMode = SCREEN_EDITOR_MENU;
     gScreenModeControlStorage.modeBits |= SCREEN_MODE_LOCKED;
-    gsFlagBlockBSet(1);
+    gsMenuDimFadeSet(1);
 }
 
 /* Board editor menu input: 0 test play when the board has a kind C cell, else back to editing; 1 and 2 open the
@@ -1321,21 +1321,21 @@ void editorMenuUpdate(void)
         break;
     case -1:
         gScreenModeControlStorage.screenMode = SCREEN_EDITOR;
-        effectRestartFromTable();
-        gsFlagBlockBSet(0);
+        boardEditorShowKindName();
+        gsMenuDimFadeSet(0);
         break;
     case 0:
         if (boardLacksKindC() == 1) {
             gScreenModeControlStorage.screenMode = SCREEN_EDITOR;
-            effectRestartFromTable();
-            gsFlagBlockBSet(0);
+            boardEditorShowKindName();
+            gsMenuDimFadeSet(0);
         } else {
             gScreenModeControlStorage.screenMode = SCREEN_PLAY;
             gScreenModeControlStorage.modeBits |= 0x10000;
             actorTableRemoveRange(0, 3);
             boardPlayStart();
             gScreenModeControlStorage.modeBits |= SCREEN_MODE_TEST_PLAY;
-            gsFlagBlockBSet(0);
+            gsMenuDimFadeSet(0);
         }
         break;
     case 1:
@@ -1400,7 +1400,7 @@ void editorToolsMenuOpen(void)
     gScreenModeControlStorage.menuTexts[i] = -1;
     gScreenModeControlStorage.screenMode = SCREEN_EDITOR_TOOLS_MENU;
     gScreenModeControlStorage.modeBits |= SCREEN_MODE_LOCKED;
-    gsFlagBlockBSet(1);
+    gsMenuDimFadeSet(1);
 }
 
 /* Editor tools input: 0 opens the title input, 1 clears the board, 2 removes the actors of lanes 0..3, 3..8 shift
@@ -1415,8 +1415,8 @@ void editorToolsMenuUpdate(void)
     switch (menuChoice) {
     case -1:
         gScreenModeControlStorage.screenMode = SCREEN_EDITOR;
-        effectRestartFromTable();
-        gsFlagBlockBSet(0);
+        boardEditorShowKindName();
+        gsMenuDimFadeSet(0);
         break;
     case -3:
         messageCloseKind(0xC);
@@ -1427,7 +1427,7 @@ void editorToolsMenuUpdate(void)
         position.w = 1.0f;
         messageShowEntry(0x2EF + gScreenModeControlStorage.menuCursor, 0xC, 0x100, 0xC0, -1, -1, 0, &position, 1.0f, 0,
                          -1);
-        gsFlagBlockBSet(0);
+        gsMenuDimFadeSet(0);
         break;
     case 0:
         boardTitleInputOpen();
@@ -1435,12 +1435,12 @@ void editorToolsMenuUpdate(void)
     case 1:
         boardClear(0);
         gScreenModeControlStorage.screenMode = SCREEN_EDITOR;
-        gsFlagBlockBSet(0);
+        gsMenuDimFadeSet(0);
         break;
     case 2:
         actorTableRemoveRange(0, 3);
         gScreenModeControlStorage.screenMode = SCREEN_EDITOR;
-        gsFlagBlockBSet(0);
+        gsMenuDimFadeSet(0);
         break;
     case 3:
         boardShift(3);
@@ -1489,7 +1489,7 @@ void boardTitleInputOpen(void)
     gScreenModeControlStorage.screenMode = SCREEN_BOARD_TITLE_INPUT;
     gScreenModeControlStorage.menuCursor = 0;
     gScreenModeControlStorage.queuedRecordCount = 0;
-    gsFlagBlockBSet(1);
+    gsMenuDimFadeSet(1);
 }
 
 /* Title input (screen 0x22): the cursor walks a 14 x 3 grid of characters; circle queues the character under the
@@ -1709,7 +1709,7 @@ void editorHelpUpdate(void)
             messageShow(gBoardCursorText, 0x18, 4, 36, -1, -1, 0, 0, 2.0f, 2, 0x802F4F5F);
             titleTextHandle = messageShow(gBoardTable->title, 0x18, 4, 392, -1, -1, 0, 0, 2.0f, 2, 0x802F4F5F);
             gScreenModeControlStorage.textX[titleTextHandle] = 504.0f - gScreenModeControlStorage.textWidth[titleTextHandle];
-            effectRestartFromTable();
+            boardEditorShowKindName();
             break;
         case 5:
             messageCloseKind(0x16);
@@ -1749,7 +1749,7 @@ void boardPasswordOpen(void)
     messageShow(gWrappedPasswordText, 0xA, 0x10, 0x38, -1, -1, 0, 0, 1.0f, 5, 0x802F4F5F);
     messageShowEntry(0x300, 0xA, 0x20, 0x15C, -1, -1, 0, 0, 1.0f, 4, 0x802F4F5F);
     gScreenModeControlStorage.screenMode = SCREEN_PASSWORD;
-    gsFlagBlockBSet(1);
+    gsMenuDimFadeSet(1);
 }
 
 /* Screen 0x20: confirm or start goes back to the editor. */
@@ -1758,7 +1758,7 @@ void boardPasswordUpdate(void)
     if (PadData[0].heldAndPressed & PAD_PRESSED(PAD_START | PAD_CIRCLE)) {
         gScreenModeControlStorage.screenMode = SCREEN_EDITOR;
         messageCloseKind(0xA);
-        gsFlagBlockBSet(0);
+        gsMenuDimFadeSet(0);
     }
 }
 
@@ -1768,7 +1768,7 @@ void editorNoticeOpen(void)
     messageShowEntry(0x2FE, 0xB, 0x40, 0x10, -1, -1, 0, 0, 1.0f, 4, 0x74003F2F);
     messageShowEntry(0x24C, 0xB, 8, 0x40, -1, -1, 0, 0, 1.0f, 5, 0x802F4F5F);
     gScreenModeControlStorage.screenMode = SCREEN_EDITOR_NOTICE;
-    gsFlagBlockBSet(1);
+    gsMenuDimFadeSet(1);
 }
 
 /* Screen 0x21: confirm or start goes back to the editor. */
@@ -1777,7 +1777,7 @@ void editorNoticeUpdate(void)
     if (PadData[0].heldAndPressed & PAD_PRESSED(PAD_START | PAD_CIRCLE)) {
         gScreenModeControlStorage.screenMode = SCREEN_EDITOR;
         messageCloseKind(0xB);
-        gsFlagBlockBSet(0);
+        gsMenuDimFadeSet(0);
     }
 }
 
@@ -1980,7 +1980,7 @@ s16 menuCursorUpdate(s16 x, s16 y, s16 columnCount, s16 menuRowCount, signed cha
         break;
     }
     if (oldRow >= 0 && oldRow < menuRowCount) {
-        stepStateSetFirstTag(
+        textStepSetColourText(
             &gScreenModeControlStorage.messageTable.messages[gScreenModeControlStorage.menuTexts[oldRow]].step,
             gScreenModeControlStorage.menuTextColors[oldRow]);
     }
@@ -1999,7 +1999,7 @@ s16 menuCursorUpdate(s16 x, s16 y, s16 columnCount, s16 menuRowCount, signed cha
     red = red + (191 - red) * __builtin_fabs((127 - pulseFrame)) * 0.0078125;
     green = green + (191 - green) * __builtin_fabs((127 - pulseFrame)) * 0.0078125;
     blue = blue + (191 - blue) * __builtin_fabs((127 - pulseFrame)) * 0.0078125;
-    stepStateSetFirstTag(
+    textStepSetColourText(
         &gScreenModeControlStorage.messageTable.messages[gScreenModeControlStorage.menuTexts[selectedRow]].step,
         ((blue << 16) + (green << 8) + red) | (originalColor & 0xFF000000));
     return oldColumn != gScreenModeControlStorage.menuColumn
@@ -2082,7 +2082,7 @@ void menuCursorInit(s16 restoreSaved)
     for (i = 0; i < menuRowCount; i++) {
         gScreenModeControlStorage.menuTextColors[i] = colorScaleChannels(gScreenModeControlStorage.menuTextColors[i],
             (menuRowCount * 1.5f - i) / (menuRowCount * 1.5f));
-        stepStateSetFirstTag(&gScreenModeControlStorage.messageTable.messages[gScreenModeControlStorage.menuTexts[i]].step,
+        textStepSetColourText(&gScreenModeControlStorage.messageTable.messages[gScreenModeControlStorage.menuTexts[i]].step,
             gScreenModeControlStorage.menuTextColors[i]);
     }
 }

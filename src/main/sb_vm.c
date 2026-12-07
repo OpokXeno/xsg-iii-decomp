@@ -1,6 +1,6 @@
 #include "common.h"
 #include "shared.h"
-#include "main/tu105.h"
+#include "main/sb_vm.h"
 #include "main/battle_shared.h"
 
 /* One entry of an image's name table: the name (offset from the header) and its value. */
@@ -17,8 +17,9 @@ typedef struct SbNameEntry {
 #define SB_SLOT_COUNT 8
 /* Messages in a thread's queue (sbQueueReset: first 0, last 0xF). */
 #define SB_QUEUE_LAST 0xF
-/* The suspended bit of a thread's status word (sbThreadSuspend sets it). */
 #define SB_IMAGE_LINKED 0x80000000
+/* Same bit in a thread's status word: the thread is suspended (the battle suspends the place script). */
+#define SB_THREAD_SUSPENDED 0x80000000
 
 /* Image headers start with these magic words: "SB  " and "SBL ". */
 #define SB_IMAGE_MAGIC 0x20204253
@@ -63,93 +64,96 @@ int *sbImageCodeTableGet(struct SbImageHeader *image);
  */
 int sbThreadStart(struct SbImageHeader *image, int entry);
 int *sbImageKeyedEntryFind(struct SbImageHeader *image, int key);
-void *sbLinkedLibraryGet(struct SbImageHeader *image);
+void *sbImportSectionGet(struct SbImageHeader *image);
 int sbStackPop(SbThread *thread);
 void sbGlobalVariableSet(SbThread *thread, int index, int globalVarContents);
 int sbGlobalVariableGet(SbThread *thread, int index);
 int sbOpLength(unsigned char opcode, int count);
 extern void xglRenderClearFrame(void);
-extern void xglCullingEnable(void);
-extern void xglCullingDisable(void);
+extern void xglCullingSuspend(void);
+extern void xglCullingResume(void);
 extern void soundSlotStop(int slot);
 extern void soundSlotSetPause(int slot, int pause);
 extern void soundSlotSetVolume(int slot, int volume, int unk);
 extern void soundSlotSetDriverParam(int slot, int param);
 extern void soundDriverSetEnable(int enable, int unk);
-extern void func_A8E160(void);
-extern void func_AB1A38(void);
-extern void func_A9FF88(void);
-extern void func_AA00F8(void);
-extern void func_AA0910(void);
-extern void func_AA0088(void);
-extern void func_A85A88(void);
-extern void func_A8E2F0(void);
-extern void func_A85B38(void);
-extern void func_A85B50(void);
-extern void func_A96EA8(int mode);
-extern void func_A85C68(void);
-extern void runWithStateBlockOnce(int mode);
+extern void battleMapStateReset(void);
+extern void seNoOpCallback(void);
+extern void roboBattleStateReset(void);
+extern void roboBattleStartup(void);
+extern void roboBattleMainLoop(void);
+extern void battleShutdown(void);
+extern void battleSceneInit(void);
+extern void formationPickEntry(void);
+extern void sceneStartSubsystem(void);
+extern void battleSceneTeardown(void);
+extern void battleCountersAddBattle(int mode);
+extern void battleSpoilsSpinWait(void);
+extern void battleResultRunOnce(int mode);
 extern int gSoftResetPressed;
 extern int gRoboSceneHookTable[];
 
-/* Resets the render, sound and VM block state, then runs the state block once unless gSoftResetPressed is set. */
-void func_001D1108(void)
+/* Runs one whole battle for the request in gBattleRequest (flag 1: E.S. battle, else normal battle; flag 0x10 is passed on):
+   resets render and sound state, sets up the battle, runs it unless a soft reset was pressed, and returns when it is over.
+   Not a soft reset. */
+void battleRequestRun(void)
 {
-    int blockMode;
-    int stateMode;
-    int blockStatusWord;
+    int battleKind;
+    int stateBlockOptions;
+    int battleFlags;
 
     xglRenderClearFrame();
-    xglCullingEnable();
+    xglCullingSuspend();
     soundSlotStop(1);
     soundSlotSetPause(1, 0);
     soundSlotSetVolume(1, 127, 0);
     soundSlotSetDriverParam(1, 0);
-    func_A8E160();
-    func_AB1A38();
+    battleMapStateReset();
+    seNoOpCallback();
     gSoftResetPressed = 0;
-    if (gSbThreadBlock.threadFlags & 1) {
-        func_A9FF88();
-        func_AA00F8();
-        func_AA0910();
-        func_AA0088();
-        blockMode = 1;
+    if (gBattleRequest.battleFlags & 1) {
+        roboBattleStateReset();
+        roboBattleStartup();
+        roboBattleMainLoop();
+        battleShutdown();
+        battleKind = 1;
     } else {
-        func_A85A88();
-        func_A8E2F0();
-        func_A85B38();
-        func_A85B50();
-        blockMode = 0;
+        battleSceneInit();
+        formationPickEntry();
+        sceneStartSubsystem();
+        battleSceneTeardown();
+        battleKind = 0;
     }
-    func_A96EA8(blockMode);
+    battleCountersAddBattle(battleKind);
     soundSlotStop(1);
     soundDriverSetEnable(0, 0);
     soundSlotSetDriverParam(1, 1);
-    func_A85C68();
+    battleSpoilsSpinWait();
     gRoboSceneHookTable[0] = 0;
-    blockStatusWord = gSbThreadBlock.threadFlags;
-    stateMode = 0;
-    if (blockStatusWord & 1) {
-        stateMode = 1;
+    battleFlags = gBattleRequest.battleFlags;
+    stateBlockOptions = 0;
+    if (battleFlags & 1) {
+        stateBlockOptions = 1;
     }
-    if (blockStatusWord & 0x10) {
-        stateMode |= 4;
+    if (battleFlags & 0x10) {
+        stateBlockOptions |= 4;
     }
     if (gSoftResetPressed == 0) {
-        runWithStateBlockOnce(stateMode);
+        battleResultRunOnce(stateBlockOptions);
     }
-    xglCullingDisable();
+    xglCullingResume();
 }
 
 typedef int s32;
 
 extern unsigned char sbBaseBlockStorage[];
 
-u8 *sbBaseBlockIdGet(void) {
+/* Address of the E.S. move script buffer (sbBaseBlockStorage; the file bat\robo_mvs.bin is read into it). */
+u8 *moveScriptBufferGet(void) {
     return sbBaseBlockStorage;
 }
 
-extern SbThread D_0060E140[32];
+extern SbThread gSbThreadTable[32];
 void sbNativeTablesReset(void);
 extern SbThread *sbThreadRing[32];
 static s32 sbVmStateWord;
@@ -163,7 +167,7 @@ void sbClearVmTables(void)
 
     sbVmStateWord = 0;
     for (threadIndex = SB_THREAD_COUNT - 1; threadIndex >= 0; threadIndex--) {
-        D_0060E140[threadIndex].image = 0;
+        gSbThreadTable[threadIndex].image = 0;
     }
     memset(sbThreadRing, 0, sizeof(sbThreadRing));
     memset(sbStacks, 0, sizeof(sbStacks));
@@ -184,12 +188,12 @@ void sbNativeTablesReset(void)
     sbNativeOwnerCount = 0;
 }
 
-/* Address of the image's code table (the header's entry offset), or 0 when the image has none. */
+/* Address of the image's code table (the header's +0x08 offset), or 0 when the image has none. */
 int *sbImageCodeTableGet(struct SbImageHeader *image)
 {
     int imageOffset;
 
-    imageOffset = image->entry;
+    imageOffset = image->codeTableOffset;
     if (imageOffset == 0) {
         return 0;
     }
@@ -201,22 +205,24 @@ int *sbImageCodeTableGet(struct SbImageHeader *image)
 
 unsigned char *sbGlobalSection(struct SbImageHeader *image);
 
+/* Address of the image's global section (the header's +0x0C offset), or 0 when there is none. */
 unsigned char *sbGlobalSection(struct SbImageHeader *image)
 {
     int imageOffset;
 
-    imageOffset = image->global_table;
+    imageOffset = image->globalSection;
     if (imageOffset == 0) {
         return 0;
     }
     return BYTE_OFFSET(image, imageOffset);
 }
 
-void *sbKeyTable(struct SbImageHeader *image)
+/* Address of the image's string table (the header's +0x10 word, read by vmStringGet), or 0 when there is none. */
+void *sbStringTableGet(struct SbImageHeader *image)
 {
     int imageOffset;
 
-    imageOffset = image->import_table;
+    imageOffset = image->stringTable;
     if (imageOffset == 0) {
         return 0;
     }
@@ -236,12 +242,13 @@ int *sbNameTable(struct SbImageHeader *image)
     return (int *) BYTE_OFFSET(image, imageOffset);
 }
 
-/* Address of the library image whose offset sits in the header's unmodeled_18 word, or 0 when there is none. */
-void *sbLinkedLibraryGet(struct SbImageHeader *image)
+/* Address of the image's import section (its offset sits in the header's +0x18 word), or 0 when there is none. Not the
+   attached library image, which is the pointer at +0x20. */
+void *sbImportSectionGet(struct SbImageHeader *image)
 {
     int libraryOffset;
 
-    libraryOffset = *(int *) image->unmodeled_18;
+    libraryOffset = *(int *) image->importSection;
     if (libraryOffset == 0) {
         return 0;
     }
@@ -270,6 +277,7 @@ int *sbImageKeyedEntryFind(struct SbImageHeader *image, int key)
 void sbThreadRingRebuild();
 void sbRunThread();
 
+/* Rebuilds the thread ring, then runs every ring thread that has an image and is not suspended. */
 void sbRunThreads(void) {
     int threadIndex;
     SbThread *thread;
@@ -277,7 +285,7 @@ void sbRunThreads(void) {
     sbThreadRingRebuild();
     for (threadIndex = 0; threadIndex < SB_THREAD_COUNT; threadIndex++) {
         thread = sbThreadRing[threadIndex];
-        if ((thread != 0) && (thread->image != 0) && !(thread->status & SB_IMAGE_LINKED)) {
+        if ((thread != 0) && (thread->image != 0) && !(thread->status & SB_THREAD_SUSPENDED)) {
             sbRunThread(thread);
         }
     }
@@ -292,12 +300,13 @@ void sbThreadRingRebuild(void)
     ringCount = 0;
     memset(sbThreadRing, 0, sizeof(sbThreadRing));
     for (threadIndex = 0; threadIndex < SB_THREAD_COUNT; threadIndex++) {
-        if (D_0060E140[threadIndex].image != 0) {
-            sbThreadRing[ringCount++] = &D_0060E140[threadIndex];
+        if (gSbThreadTable[threadIndex].image != 0) {
+            sbThreadRing[ringCount++] = &gSbThreadTable[threadIndex];
         }
     }
 }
 
+/* Runs one thread: fatal past its code limit, takes its pending slot jump, and runs opcodes until one returns nonzero. */
 void sbRunThread(SbThread *thread) {
     s32 codeLimit;
 
@@ -322,6 +331,7 @@ void sbStartImage(struct SbImageHeader *image)
     } while (0);
 }
 
+/* Slot table of thread index (a sbThreadSlotTables row). */
 SbSlot *sbThreadSlotsGet(int threadIndex) {
     return sbThreadSlotTables[threadIndex];
 }
@@ -376,6 +386,7 @@ int sbThreadSlotRemove(SbThread *thread, int key)
     return 1;
 }
 
+/* Requests a slot jump: stores key and the current pc as the jump position. */
 void sbSlotJumpRequest(SbThread *thread, int key)
 {
     thread->jumpKey = key;
@@ -417,7 +428,8 @@ int sbSlotJump(SbThread *thread)
     return 0;
 }
 
-/* Runs the pending slot jump of a thread whose jumpKey is 2: skips the operation at jumpPosition, then the operand bytes. */
+/* Called for the reserved jump keys 1 and 2 when no slot has the key: it has no effect (its reads are unused) and the
+   caller then reaches sbFatal. */
 void sbSlotJumpUnhandledKey(SbThread *thread)
 {
     unsigned char opcode;
@@ -430,12 +442,12 @@ void sbSlotJumpUnhandledKey(SbThread *thread)
         opcode = sbCodeReadUnsigned(thread, thread->jumpPosition, 1);
         length = sbOpLength(opcode, 0);
         sbCodeReadUnsigned(thread, thread->jumpPosition + 1, length - 1);
-        sbLinkedLibraryGet(thread->image);
-        sbLinkedLibraryGet(thread->image);
+        sbImportSectionGet(thread->image);
+        sbImportSectionGet(thread->image);
     }
 }
 
-/* Fatal VM error (stack overflow in sbRun): reports the thread, then stops for good. */
+/* Exit of every fatal VM error (stack overflow, bad opcode, unknown slot key, ...): reports the thread, then loops forever. */
 void sbFatal(SbThread *thread)
 {
     sbFatalReport(thread, thread->pc);
@@ -470,6 +482,7 @@ int sbNativeOwnerAdd(const char *name, SbNativeMethod *methods)
     return 1;
 }
 
+/* 1 when the header carries the SB image magic, 0 for a null or other header. */
 int sbIsSbImage(struct SbImageHeader *image) {
     if (image == 0) {
         return 0;
@@ -477,6 +490,7 @@ int sbIsSbImage(struct SbImageHeader *image) {
     return image->magic == SB_IMAGE_MAGIC;
 }
 
+/* 1 when the header carries the SBL image magic, 0 for a null or other header. */
 int sbIsSblImage(struct SbImageHeader *image) {
     if (image == 0) {
         return 0;
@@ -497,7 +511,7 @@ int sbLibraryLink(struct SbImageHeader *image, struct SbImageHeader *library)
         for (;;) {
         }
     }
-    image->keys = library;
+    image->library = library;
     return 1;
 }
 
@@ -505,24 +519,27 @@ int sbIsSbImage(struct SbImageHeader *image);
 int sbFindNative(const char *ownerName, const char *methodName);
 s32 sbStateWordGet(void);
 
-struct SbImportTable {
+struct SbImportSection {
     int imports_offset;
     int import_count;
 };
 
+/* Number of imports of the image: the count word of its import section. */
 static inline int sbImportCountGet(struct SbImageHeader *image) {
-    return ((struct SbImportTable *) sbLinkedLibraryGet(image))->import_count;
+    return ((struct SbImportSection *) sbImportSectionGet(image))->import_count;
 }
 
+/* The import word table of the image's import section. */
 static inline int *sbImportsGet(struct SbImageHeader *image) {
-    return (int *) ((char *) sbLinkedLibraryGet(image) +
-                    ((struct SbImportTable *) sbLinkedLibraryGet(image))->imports_offset);
+    return (int *) ((char *) sbImportSectionGet(image) +
+                    ((struct SbImportSection *) sbImportSectionGet(image))->imports_offset);
 }
 
 /*
  * Resolves each import of the image to a native id, stored in place of the import word: the high half of the
  * word is the owner name offset, the low half the method name offset. An unknown native is kept as -1 when
- * the state word has bit 0; otherwise the link fails. Hangs on an image that is not an SB image.
+ * the state word has bit 0; otherwise the link fails. Hangs on an image that is not an SB image. The library
+ * parameter is unused.
  */
 int sbImageLinkImports(struct SbImageHeader *image, struct SbImageHeader *library)
 {
@@ -570,7 +587,7 @@ int sbFindNative(const char *ownerName, const char *methodName)
     for (owner = 0; owner < sbNativeOwnerCount; owner++) {
         if (strcmp(ownerName, sbNativeOwners[owner].name) == 0) {
             for (method = 0; method < sbNativeOwners[owner].count; method++) {
-                if (strcmp(methodName, D_00616CC4[owner][0][method].name) == 0) {
+                if (strcmp(methodName, gSbNativeMethodLists[owner][0][method].name) == 0) {
                     return (owner << 16) + method;
                 }
             }
@@ -579,6 +596,7 @@ int sbFindNative(const char *ownerName, const char *methodName)
     return -1;
 }
 
+/* The VM state word (sbVmStateWord). */
 s32 sbStateWordGet(void) {
     return sbVmStateWord;
 }
@@ -601,11 +619,12 @@ void sbVmStateBitsClear(s32 clearMask)
     *vmStateWord &= ~clearMask;
 }
 
+/* Address of the thread record table (gSbThreadTable). */
 SbThread *sbThreadTableGet(void) {
-    return D_0060E140;
+    return gSbThreadTable;
 }
 
-extern SbThread D_0060E140[SB_THREAD_COUNT];
+extern SbThread gSbThreadTable[SB_THREAD_COUNT];
 extern SbThread *sbThreadRing[SB_THREAD_COUNT];
 unsigned char *sbTagsGet(int index);
 void sbQueueReset(SbThread *thread);
@@ -621,8 +640,8 @@ int sbThreadStart(struct SbImageHeader *image, int entryPc)
     int threadRingIndex;
 
     for (threadIndex = 0; threadIndex < SB_THREAD_COUNT; threadIndex++) {
-        if (D_0060E140[threadIndex].image == 0) {
-            thread = &D_0060E140[threadIndex];
+        if (gSbThreadTable[threadIndex].image == 0) {
+            thread = &gSbThreadTable[threadIndex];
             for (threadRingIndex = 0; threadRingIndex < SB_THREAD_COUNT; threadRingIndex++) {
                 if (sbThreadRing[threadRingIndex] == 0) {
                     sbThreadRing[threadRingIndex] = thread;
@@ -651,18 +670,20 @@ int sbThreadStart(struct SbImageHeader *image, int entryPc)
     return 0;
 }
 
+/* The thread record whose image and entry pc match, or 0. */
 SbThread *sbFindThread(struct SbImageHeader *key, int entryPc)
 {
     int threadIndex;
 
     for (threadIndex = 0; threadIndex < SB_THREAD_COUNT; threadIndex++) {
-        if (D_0060E140[threadIndex].image == key && D_0060E140[threadIndex].entryPc == entryPc) {
-            return &D_0060E140[threadIndex];
+        if (gSbThreadTable[threadIndex].image == key && gSbThreadTable[threadIndex].entryPc == entryPc) {
+            return &gSbThreadTable[threadIndex];
         }
     }
     return 0;
 }
 
+/* Frees the thread record (key, entryPc) by clearing its image; 0 when there is none. */
 int sbThreadRelease(struct SbImageHeader *key, int entryPc)
 {
     SbThread *thread = sbFindThread(key, entryPc);
@@ -674,6 +695,7 @@ int sbThreadRelease(struct SbImageHeader *key, int entryPc)
     return 1;
 }
 
+/* Queues a copy of message on the thread (key, entryPc), recording the sender's entry pc (-1 without a sender); 0 when there is no thread or its queue is full. */
 int sbThreadEnqueue(struct SbImageHeader *key, int entryPc, SbMessage *message, SbThread *sender)
 {
     SbThread *thread;
@@ -698,7 +720,7 @@ int sbThreadEnqueue(struct SbImageHeader *key, int entryPc, SbMessage *message, 
     return 1;
 }
 
-/* Dequeue side of sbThreadEnqueue: pops the next cursor index of the thread and takes its chain entry. */
+/* Dequeue side of sbThreadEnqueue: returns the next message of the thread's queue, or 0 when there is none. */
 SbMessage *sbThreadDequeue(struct SbImageHeader *key, int entryPc)
 {
     SbThread *thread;
@@ -715,6 +737,7 @@ SbMessage *sbThreadDequeue(struct SbImageHeader *key, int entryPc)
     return sbQueueEntryGet(thread, messageIndex);
 }
 
+/* Entry pc of the image's name table entry called name, or -1 when there is none. */
 int sbNameTableFind(struct SbImageHeader *image, const char *name)
 {
     SbNameEntry *nameEntries;
@@ -735,8 +758,9 @@ int sbNameTableFind(struct SbImageHeader *image, const char *name)
     return -1;
 }
 
-extern int D_00616CC8[];
+extern int gSbNameTableSlotWords[];
 
+/* Name of the image's name table entry with this entry pc, or 0 when there is none. */
 char *sbNameTableNameOf(struct SbImageHeader *image, int entryPc)
 {
     SbNameEntry *nameEntries;
@@ -768,17 +792,19 @@ int sbThreadEnqueueByName(struct SbImageHeader *image, const char *name, SbMessa
     return sbThreadEnqueue(image, entryPc, message, 0);
 }
 
+/* Frees every thread record of the image. */
 void sbThreadsRelease(struct SbImageHeader *key)
 {
     int threadIndex;
 
     for (threadIndex = 0; threadIndex < SB_THREAD_COUNT; threadIndex++) {
-        if (D_0060E140[threadIndex].image == key) {
-            sbThreadRelease(key, D_0060E140[threadIndex].entryPc);
+        if (gSbThreadTable[threadIndex].image == key) {
+            sbThreadRelease(key, gSbThreadTable[threadIndex].entryPc);
         }
     }
 }
 
+/* Sets the suspended bit of the thread (key, entryPc); 0 when there is none. */
 int sbThreadSuspend(struct SbImageHeader *key, int entryPc)
 {
     SbThread *thread = sbFindThread(key, entryPc);
@@ -786,17 +812,18 @@ int sbThreadSuspend(struct SbImageHeader *key, int entryPc)
     if (thread == 0) {
         return 0;
     }
-    thread->status |= SB_IMAGE_LINKED;
+    thread->status |= SB_THREAD_SUSPENDED;
     return 1;
 }
 
+/* Sets the suspended bit of every thread of the image. */
 void sbThreadsSuspend(struct SbImageHeader *key)
 {
     int threadIndex;
 
     for (threadIndex = 0; threadIndex < SB_THREAD_COUNT; threadIndex++) {
-        if (D_0060E140[threadIndex].image == key) {
-            sbThreadSuspend(key, D_0060E140[threadIndex].entryPc);
+        if (gSbThreadTable[threadIndex].image == key) {
+            sbThreadSuspend(key, gSbThreadTable[threadIndex].entryPc);
         }
     }
 }
@@ -809,25 +836,28 @@ int sbThreadResume(struct SbImageHeader *key, int entryPc)
     if (thread == 0) {
         return 0;
     }
-    thread->status &= ~SB_IMAGE_LINKED;
+    thread->status &= ~SB_THREAD_SUSPENDED;
     return 1;
 }
 
+/* Clears the suspended bit of every thread of the image. */
 void sbThreadsResume(struct SbImageHeader *key)
 {
     int threadIndex;
 
     for (threadIndex = 0; threadIndex < SB_THREAD_COUNT; threadIndex++) {
-        if (D_0060E140[threadIndex].image == key) {
-            sbThreadResume(key, D_0060E140[threadIndex].entryPc);
+        if (gSbThreadTable[threadIndex].image == key) {
+            sbThreadResume(key, gSbThreadTable[threadIndex].entryPc);
         }
     }
 }
 
+/* The message queue (sbChains entry) of thread index. */
 SbQueue *sbQueueGet(int threadIndex) {
     return &sbChains[threadIndex];
 }
 
+/* Empties the thread's queue: first index 0, last index SB_QUEUE_LAST. */
 void sbQueueReset(SbThread *thread)
 {
     SbQueue *queue;
@@ -878,20 +908,24 @@ int sbQueuePop(SbThread *thread)
     return queue->head;
 }
 
+/* Number of messages queued on the thread. */
 int sbQueueCountGet(SbThread *thread)
 {
     return thread->queue->used;
 }
 
+/* Address of the message at messageIndex in the thread's queue. */
 SbMessage *sbQueueEntryGet(SbThread *thread, int messageIndex)
 {
     return &thread->queue->messages[messageIndex];
 }
 
+/* Operand stack of thread index (a sbStacks row). */
 int *sbStackGet(int threadIndex) {
     return sbStacks[threadIndex];
 }
 
+/* Tag bytes of thread index: 128 bytes per thread in sbThreadTagBytes. */
 unsigned char * sbTagsGet(int threadIndex) {
     return sbThreadTagBytes + (threadIndex << 7);
 }
@@ -899,6 +933,7 @@ unsigned char * sbTagsGet(int threadIndex) {
 void sbStackPush(SbThread *thread, int stackValue, int tag);
 int sbCodeReadUnsigned(SbThread *thread, int index, int count);
 
+/* The code byte at codePosition of the thread's image code stream. */
 unsigned char sbImageByteAt(SbThread *thread, int codePosition)
 {
     unsigned char *codeStream;
@@ -929,6 +964,7 @@ int sbCodeReadUnsigned(SbThread *thread, int codePosition, int readWidth)
     return bigEndianValue;
 }
 
+/* Reads global variable globalVarId: the word at that index of the global section (its first word is the offset of the values). */
 int sbGlobalVariableGet(SbThread *thread, int globalVarId)
 {
     int *globals;
@@ -937,6 +973,7 @@ int sbGlobalVariableGet(SbThread *thread, int globalVarId)
     return globals[globalVarId];
 }
 
+/* Writes globalVarContents to global variable globalVarId (same layout as sbGlobalVariableGet). */
 void sbGlobalVariableSet(SbThread *thread, int globalVarId, int globalVarContents)
 {
     int *globals;
@@ -945,6 +982,7 @@ void sbGlobalVariableSet(SbThread *thread, int globalVarId, int globalVarContent
     globals[globalVarId] = globalVarContents;
 }
 
+/* Reads local variable localVarId of the thread's current frame. */
 int sbLocalVariableGet(SbThread *thread, int localVarId)
 {
     int *locals;
@@ -953,6 +991,7 @@ int sbLocalVariableGet(SbThread *thread, int localVarId)
     return locals[localVarId];
 }
 
+/* Writes localVarContents to local variable localVarId of the thread's current frame. */
 void sbLocalVariableSet(SbThread *thread, int localVarId, int localVarContents)
 {
     int *locals;
@@ -971,6 +1010,7 @@ void sbStackPush(SbThread *thread, int stackValue, int tag)
     thread->stack[thread->sp++] = stackValue;
 }
 
+/* Pops and returns the top operand word; fatal on an empty stack. */
 int sbStackPop(SbThread *thread)
 {
     int top;
@@ -1026,12 +1066,14 @@ int sbRunOpcode(SbThread *thread)
     return opcodeOutcome;
 }
 
+/* Skips the instruction: advances pc past its operands and pushes nothing. */
 int sbOpSkipInstruction(SbThread *thread, int opcode)
 {
     thread->pc += sbOpLength(opcode, 0);
     return 0;
 }
 
+/* Negates the top operand word (tag 1), then advances pc past the operation. */
 int sbOpNegate(SbThread *thread, unsigned char opcode)
 {
     int poppedValue;
@@ -1191,6 +1233,7 @@ int sbOpPushImmediate(SbThread *thread, unsigned char opcode)
     return 0;
 }
 
+/* Pushes the entry pc of the name table entry given by the operand (2 bytes for opcode 0x22), tag 4. */
 int sbOpPushNameEntryPc(SbThread *thread, unsigned char opcode)
 {
     int nameIndex;
@@ -1208,6 +1251,7 @@ int sbOpPushNameEntryPc(SbThread *thread, unsigned char opcode)
     return 0;
 }
 
+/* Pushes a null word (tag 0), then advances pc past the operation. */
 int sbOpPushNull(SbThread *thread, unsigned char opcode)
 {
     sbStackPush(thread, 0, 0);
@@ -1215,8 +1259,8 @@ int sbOpPushNull(SbThread *thread, unsigned char opcode)
     return 0;
 }
 
-/* Pushes a word operand of the 0x25 family: a count of one byte, or two for opcode 0x25; then advances pc. */
-int sbOpPushTaggedWord(SbThread *thread, unsigned char opcode)
+/* Pushes a string index (operand of 1 byte, or 2 for opcode 0x25) with tag 2; then advances pc. */
+int sbOpPushString(SbThread *thread, unsigned char opcode)
 {
     int operandValue;
 
@@ -1226,8 +1270,8 @@ int sbOpPushTaggedWord(SbThread *thread, unsigned char opcode)
     return 0;
 }
 
-/* Pushes a word operand of the 0x27 family: a count of one byte, or two for opcode 0x27; then advances pc. */
-int sbOpPushGlobalId(SbThread *thread, unsigned char opcode)
+/* Pushes a plain operand (1 byte, or 2 for opcode 0x27) with tag 3; touches no global; then advances pc. */
+int sbOpPushUntypedOperand(SbThread *thread, unsigned char opcode)
 {
     int operandValue;
 
@@ -1249,7 +1293,7 @@ int sbOpPushGlobalVariable(SbThread *thread, unsigned char opcode)
     int operandSize;
     int tag;
     int globalVarId;
-    int globalValue;
+    int globalVarContents;
 
     opcodeByte = opcode & 0xff;
     switch (opcodeByte) {
@@ -1300,8 +1344,8 @@ int sbOpPushGlobalVariable(SbThread *thread, unsigned char opcode)
         break;
     }
     globalVarId = sbCodeReadUnsigned(thread, thread->pc + 1, operandSize);
-    globalValue = sbGlobalVariableGet(thread, globalVarId);
-    sbStackPush(thread, globalValue, tag);
+    globalVarContents = sbGlobalVariableGet(thread, globalVarId);
+    sbStackPush(thread, globalVarContents, tag);
     thread->pc += sbOpLength(opcodeByte, 0);
     return 0;
 }
@@ -1425,6 +1469,7 @@ int sbOpStoreLocalKeep(SbThread *thread, unsigned char opcode)
     return 0;
 }
 
+/* Unconditional jump: adds the signed 16-bit displacement after the opcode to pc. */
 int sbOpJump(SbThread *thread)
 {
     int branchOffset;
@@ -1438,7 +1483,7 @@ int sbOpJump(SbThread *thread)
 }
 
 /* Branch on a popped word: a nonzero word falls through past the operation; zero jumps by the signed 16-bit displacement after it. */
-int sbOpJumpIfNotZero(SbThread *thread, unsigned char opcode)
+int sbOpBranchIfZero(SbThread *thread, unsigned char opcode)
 {
     int branchOffset;
 
@@ -1455,7 +1500,7 @@ int sbOpJumpIfNotZero(SbThread *thread, unsigned char opcode)
 }
 
 /* Branch on a popped word: a nonzero word jumps by the signed 16-bit displacement after the operation, zero falls through past it. */
-int sbOpJumpIfZero(SbThread *thread, unsigned char opcode)
+int sbOpBranchIfNotZero(SbThread *thread, unsigned char opcode)
 {
     int branchOffset;
 
@@ -1483,8 +1528,8 @@ int sbOpEnterFrame(SbThread *thread, unsigned char opcode)
 }
 
 /*
- * Calls a named entry: opcode 0x45 reads a 2-byte name index, the others 1 byte. Takes the frame saved at
- * local -1 (sbOpEnterFrame), stores the return pc in local -3, then jumps to the entry's pc.
+ * Calls a named entry: opcode 0x45 reads a 2-byte index into the name table, the others 1 byte. Makes the frame saved
+ * at local -1 (sbOpEnterFrame) the new frame, stores the return pc in its local -3, then jumps to the entry's pc.
  */
 int sbOpCallNamed(SbThread *thread, int opcode)
 {
@@ -1509,6 +1554,7 @@ int sbOpCallNamed(SbThread *thread, int opcode)
     return 0;
 }
 
+/* Returns from the current call frame without a value: fatal on an empty stack, otherwise restores the saved frame and pc. */
 int sbOpReturn(SbThread *thread)
 {
     if (thread->sp == 0) {
@@ -1521,6 +1567,7 @@ int sbOpReturn(SbThread *thread)
     return 0;
 }
 
+/* Returns from the current call frame with the top word as the result; the result keeps its tag. */
 int sbOpReturnValue(SbThread *thread)
 {
     int operand;
@@ -1540,15 +1587,16 @@ int sbOpReturnValue(SbThread *thread)
 }
 
 /*
- * Calls a native: the operand (1 byte, or 2 for 0x49) indexes the native id table of the linked library image
- * (sbLinkedLibraryGet). The id's owner and method select the function, which runs with the status word; its result
- * goes to the thread's result word and the argument words are dropped. A status of 1 returns 1 to the caller.
+ * Calls a native: the operand (1 byte, or 2 for 0x49) indexes the native id table of the image's import section
+ * (sbImportSectionGet). The id's owner and method select the function; fewer arguments than its minimum count request
+ * the slot jump 2. The function runs with the status word; its result goes to the thread's result word (+0x0C) and
+ * the argument words are dropped. A status of 1 returns 1 to the caller.
  */
 int sbOpCallNative(SbThread *thread, unsigned char opcode)
 {
     int operandSize;
     int nativeIndex;
-    unsigned char *linkedImageBase;
+    unsigned char *importSectionBase;
     int nativeIdTableOffset;
     int *stackTop;
     int nativeStatus;
@@ -1557,11 +1605,11 @@ int sbOpCallNative(SbThread *thread, unsigned char opcode)
 
     operandSize = opcode != 0x49 ? 1 : 2;
     nativeIndex = sbCodeReadUnsigned(thread, thread->pc + 1, operandSize);
-    linkedImageBase = sbLinkedLibraryGet(thread->image);
-    nativeIdTableOffset = *(int *) sbLinkedLibraryGet(thread->image);
-    nativeIndex = ((int *) (linkedImageBase + nativeIdTableOffset))[nativeIndex];
+    importSectionBase = sbImportSectionGet(thread->image);
+    nativeIdTableOffset = *(int *) sbImportSectionGet(thread->image);
+    nativeIndex = ((int *) (importSectionBase + nativeIdTableOffset))[nativeIndex];
     stackTop = thread->stack + thread->sp;
-    if (stackTop[-1] < *(int *) sbNativeOwners[nativeIndex >> 16].methods[nativeIndex & 0xFFFF].unmodeled_08) {
+    if (stackTop[-1] < *(int *) sbNativeOwners[nativeIndex >> 16].methods[nativeIndex & 0xFFFF].minimumArguments) {
         sbSlotJumpRequest(thread, 2);
     }
     nativeStatus = 0;
@@ -1570,21 +1618,23 @@ int sbOpCallNative(SbThread *thread, unsigned char opcode)
         return 1;
     }
     droppedWordCount = stackTop[-1] + 1;
-    *(int *) thread->unmodeled_0C = nativeResult;
+    *(int *) thread->result = nativeResult;
     thread->sp -= droppedWordCount;
     thread->pc += sbOpLength(opcode, 0);
     return 0;
 }
 
-s32 sbOpPushIndirect(SbThread *thread, s32 opcode) {
+/* Pushes the result word of the last native call (thread +0x0C, stored by sbOpCallNative), tag 1. */
+s32 sbOpPushNativeResult(SbThread *thread, s32 opcode) {
     u8 opcodeByte;
 
     opcodeByte = opcode & 0xFF;
-    sbStackPush(thread, *(s32 *) thread->unmodeled_0C, 1);
+    sbStackPush(thread, *(s32 *) thread->result, 1);
     thread->pc = thread->pc + sbOpLength(opcodeByte, 0);
     return 0;
 }
 
+/* Pops an entry pc and starts a thread for this image at it; returns 2 (stop) when no thread record is free. */
 int sbOpSpawn(SbThread *thread, unsigned char opcode)
 {
     int entryPc;
@@ -1594,7 +1644,8 @@ int sbOpSpawn(SbThread *thread, unsigned char opcode)
     return (sbThreadStart(thread->image, entryPc) != 0) ? 0 : 2;
 }
 
-/* Compares the popped key with the thread's entry, advances pc past the operation, and returns 2 unless the image has the key. */
+/* Pops an entry pc and releases the thread of this image at it; advances pc. Returns 2 (stop) when the thread killed
+   itself or no such thread exists, else 0. */
 int sbOpKillThread(SbThread *thread, unsigned char opcode)
 {
     int key;
@@ -1609,6 +1660,7 @@ int sbOpKillThread(SbThread *thread, unsigned char opcode)
     return 2;
 }
 
+/* Drops the top operand word, then advances pc past the operation. */
 int sbOpDrop(SbThread *thread, int opcode)
 {
     thread->sp = thread->sp - 1;
@@ -1625,7 +1677,7 @@ int sbOpPushGlobalFromStack(SbThread *thread, int opcode)
     unsigned char opcodeByte;
     int globalVarId;
     int tag;
-    int globalValue;
+    int globalVarContents;
 
     globalVarId = sbStackPop(thread);
     opcodeByte = opcode & 0xff;
@@ -1650,14 +1702,14 @@ int sbOpPushGlobalFromStack(SbThread *thread, int opcode)
         sbFatal(thread);
         break;
     }
-    globalValue = sbGlobalVariableGet(thread, globalVarId);
-    sbStackPush(thread, globalValue, tag);
+    globalVarContents = sbGlobalVariableGet(thread, globalVarId);
+    sbStackPush(thread, globalVarContents, tag);
     thread->pc += sbOpLength(opcodeByte, 0);
     return 0;
 }
 
 /* Loads the local at the popped index and pushes it; the operation is one of the five load opcodes 84 to 88, anything else is fatal. */
-int sbOpLoadLocalFromStack(SbThread *thread, unsigned char opcode)
+int sbOpPushLocalFromStack(SbThread *thread, unsigned char opcode)
 {
     int localVarId;
     int loadedValue;
@@ -1672,12 +1724,14 @@ int sbOpLoadLocalFromStack(SbThread *thread, unsigned char opcode)
     return 0;
 }
 
+/* Advances pc past the operation and returns 2, which sbRunOpcode turns into a jump to the thread's entry pc. */
 int sbOpRewindToEntry(SbThread *thread, int opcode)
 {
     thread->pc += sbOpLength(opcode, 0);
     return 2;
 }
 
+/* Advances pc past the operation and returns 3, the yield outcome of sbRunOpcode. */
 int sbOpYield(SbThread *thread, int opcode)
 {
     thread->pc += sbOpLength(opcode, 0);
@@ -1849,26 +1903,26 @@ int (*sbOpHandlers[100])(SbThread *, int) = {
     sbOpPushSmallConstant, sbOpPushSmallConstant, sbOpPushSmallConstant, sbOpPushSmallConstant,
     sbOpPushSmallConstant, sbOpPushSmallConstant, sbOpPushSmallConstant, sbOpPushSmallConstant,
     sbOpPushImmediate, sbOpPushImmediate, sbOpPushNameEntryPc, sbOpPushNameEntryPc,
-    sbOpPushNull, sbOpPushTaggedWord, sbOpPushTaggedWord, sbOpPushGlobalId,
-    sbOpPushGlobalId, sbOpPushGlobalVariable, sbOpPushGlobalVariable, sbOpPushGlobalVariable,
+    sbOpPushNull, sbOpPushString, sbOpPushString, sbOpPushUntypedOperand,
+    sbOpPushUntypedOperand, sbOpPushGlobalVariable, sbOpPushGlobalVariable, sbOpPushGlobalVariable,
     sbOpPushGlobalVariable, sbOpPushGlobalVariable, sbOpPushGlobalVariable, sbOpPushGlobalVariable,
     sbOpPushGlobalVariable, sbOpPushGlobalVariable, sbOpPushGlobalVariable, sbOpPushLocalVariable,
     sbOpPushLocalVariable, sbOpPushLocalVariable, sbOpPushLocalVariable, sbOpPushLocalVariable,
     sbOpPushLocalVariable, sbOpPushLocalVariable, sbOpPushLocalVariable, sbOpPushLocalVariable,
     sbOpPushLocalVariable, sbOpAssignGlobal, sbOpAssignLocal, sbOpStoreGlobalKeep,
-    sbOpStoreLocalKeep, sbOpJump, sbOpJumpIfNotZero, sbOpJumpIfZero,
+    sbOpStoreLocalKeep, sbOpJump, sbOpBranchIfZero, sbOpBranchIfNotZero,
     sbOpEnterFrame, sbOpCallNamed, sbOpCallNamed, sbOpReturn,
-    sbOpReturnValue, sbOpCallNative, sbOpCallNative, sbOpPushIndirect,
+    sbOpReturnValue, sbOpCallNative, sbOpCallNative, sbOpPushNativeResult,
     sbOpSpawn, sbOpKillThread, sbOpDrop, sbOpPushGlobalFromStack,
     sbOpPushGlobalFromStack, sbOpPushGlobalFromStack, sbOpPushGlobalFromStack, sbOpPushGlobalFromStack,
-    sbOpLoadLocalFromStack, sbOpLoadLocalFromStack, sbOpLoadLocalFromStack, sbOpLoadLocalFromStack,
-    sbOpLoadLocalFromStack, sbOpRewindToEntry, sbOpYield, sbOpWaitFrames,
+    sbOpPushLocalFromStack, sbOpPushLocalFromStack, sbOpPushLocalFromStack, sbOpPushLocalFromStack,
+    sbOpPushLocalFromStack, sbOpRewindToEntry, sbOpYield, sbOpWaitFrames,
     sbOpSend, sbOpReceive, sbOpIncGlobal, sbOpIncLocal,
     sbOpDecGlobal, sbOpDecLocal, sbOpSwitch, 0
 };
 
 SbThread *sbThreadRing[32];
-SbThread D_0060E140[32];
+SbThread gSbThreadTable[32];
 int sbStacks[32][128];
 unsigned char sbThreadTagBytes[4096];
 SbSlot sbThreadSlotTables[32][8];

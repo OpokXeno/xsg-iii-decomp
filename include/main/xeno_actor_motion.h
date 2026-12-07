@@ -9,8 +9,8 @@
 #include "main/xenoActor.h"
 
 int XenoActorRebuildBuffers(XenoActor *actor);
-void XenoActorSetChannelValue(XenoActor *actor, float channelValue);
-void XenoActorEnableChannel(XenoActor *actor);
+void XenoActorSetBlendFrames(XenoActor *actor, float channelValue);
+void XenoActorRequestLocalBlend(XenoActor *actor);
 void XenoActorSetMode(XenoActor *actor, int motionSlot);
 void XenoActorSetModeInSlot(XenoActor *actor, unsigned int motionTableIndex, int motionSlot);
 int XenoActorGetSlotRange(XenoActor *actor, int motionSlot, unsigned int motionRangeIndex, int *motionRangeStart,

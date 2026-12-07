@@ -4,7 +4,7 @@
 
 #include "ov02/calc_hit.h"
 
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 #include "ov02/robo.h"
 #include "shared.h"
 

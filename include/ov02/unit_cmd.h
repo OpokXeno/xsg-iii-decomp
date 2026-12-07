@@ -2,9 +2,9 @@
 #ifndef INCLUDE_OV02_UNIT_CMD_H
 #define INCLUDE_OV02_UNIT_CMD_H
 
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 #include "ov02/command_queue.h"
-#include "main/res_get_path.h"
+#include "main/saveScreen.h"
 #include "shared.h"
 
 void unitReleaseResources(BattleUnit *battleUnit);

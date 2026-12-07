@@ -13,15 +13,15 @@ typedef struct RoboNameEntry {
 typedef struct RoboScriptSlot {
     s32 unk00;
     s32 unk04;
-    s32 secondArg;
-    s32 thirdArg;
+    s32 pictureIndex;
+    s32 lineIndex;
 } RoboScriptSlot;
 
 typedef struct RoboIndexRow {
     s32 battleKey;
     s32 pairIndex;
-    s32 secondArg;
-    s32 thirdArg;
+    s32 pictureIndex;
+    s32 lineIndex;
 } RoboIndexRow;
 
 /* Literals named by the pointer tables, defined below in address order. */
@@ -334,15 +334,15 @@ const RoboIndexRow *roboScriptIndexRowGet(const BattleActor *actor) {
 #include "ov02/kaogura.h"
 #include "ov02/robo_battle.h"
 
-s32 saveProgressTierGet(void);
+s32 storyProgressTierGet(void);
 
-/* Resolves the second script argument: the key's row of gRoboKaoguraSecondArgTable gives the value for the save progress
+/* Resolves the face picture index (the second script argument): the key's row of gRoboKaoguraSecondArgTable gives the value for the save progress
  * tier. A key with no row stays as it is. */
-s32 roboScriptSecondArgResolve(s32 scriptArg) {
+s32 roboFacePictureIndexResolve(s32 scriptArg) {
     s32 progressTier;
     s32 i;
 
-    progressTier = saveProgressTierGet();
+    progressTier = storyProgressTierGet();
     if (!((unsigned int) progressTier < 4)) {
         assertFailed(gRoboKaoguraSecondArgAssertMessage, gRoboKaoguraSourceFile, 164);
     }
@@ -355,13 +355,13 @@ s32 roboScriptSecondArgResolve(s32 scriptArg) {
     return scriptArg;
 }
 
-/* Resolves the third script argument: the key's row of gRoboKaoguraThirdArgTable gives the value for the save progress
+/* Resolves the voice line index (the third script argument): the key's row of gRoboKaoguraThirdArgTable gives the value for the save progress
  * group (tier / 2). A key with no row stays as it is. */
-s32 roboScriptThirdArgResolve(s32 scriptArg) {
+s32 roboVoiceLineIndexResolve(s32 scriptArg) {
     s32 progressGroup;
     s32 i;
 
-    progressGroup = saveProgressTierGet() / 2;
+    progressGroup = storyProgressTierGet() / 2;
     if (!((unsigned int) progressGroup < 2)) {
         assertFailed(gRoboKaoguraThirdArgAssertMessage, gRoboKaoguraSourceFile, 195);
     }
@@ -374,31 +374,31 @@ s32 roboScriptThirdArgResolve(s32 scriptArg) {
     return scriptArg;
 }
 
-const SoundSlotImage *roboScriptApplySecond(s32 scriptArg);
-const char **roboScriptApplyThird(s32 scriptArg);
+const FaceCutInImage *roboFacePictureGet(s32 scriptArg);
+const char **roboVoiceLineGet(s32 scriptArg);
 
-/* Starts the sound of a script slot of the actor: the slot is (battleKey - 13) * 4 + slot in gRoboScriptSlotTable, and its
- * second and third arguments go to soundSlotStart. */
-void roboScriptSlotStart(const BattleActor *actor, s32 slot) {
+/* Plays a face cut-in of the actor: the row is (battleKey - 13) * 4 + slot in gRoboScriptSlotTable (slots 0 and 1 are
+ * the combination lines _cmb1 and _cmb2, 2 and 3 the defeat lines _dead1 and _dead2), and its picture and voice line go to faceCutInStart. */
+void roboFaceCutInStart(const BattleActor *actor, s32 slot) {
     s32 unitKeyIndex;
     s32 scriptSlotIndex;
     const RoboScriptSlot *scriptSlot;
-    const SoundSlotImage *resolvedSecond;
-    const char **resolvedThird;
+    const FaceCutInImage *facePicture;
+    const char **voiceLine;
 
     unitKeyIndex = actor->battleKey - 13;
     scriptSlotIndex = unitKeyIndex * 4 + slot;
     if ((unsigned int) scriptSlotIndex < 16) {
         scriptSlot = &gRoboScriptSlotTable[scriptSlotIndex];
-        resolvedSecond = roboScriptApplySecond(scriptSlot->secondArg);
-        resolvedThird = roboScriptApplyThird(scriptSlot->thirdArg);
-        soundSlotStart(0, resolvedSecond, resolvedThird, 2);
+        facePicture = roboFacePictureGet(scriptSlot->pictureIndex);
+        voiceLine = roboVoiceLineGet(scriptSlot->lineIndex);
+        faceCutInStart(0, facePicture, voiceLine, 2);
     }
 }
 
 s32 memset();
 
-/* Finds the first two battle units among the four unit slots that have a unit handle and whose active flag is 0. The
+/* Finds the first two battle units among the four unit slots that have a unit handle and that are not the leader (active flag 0). The
  * outputs get the first and second of them, or 0 when there are fewer. */
 void roboBattleFirstTwoFind(BattleActor **first, BattleActor **second) {
     BattleActor *candidates[4];
@@ -410,7 +410,7 @@ void roboBattleFirstTwoFind(BattleActor **first, BattleActor **second) {
     nextCandidate = candidates;
     for (unitSlot = 0; unitSlot < 4; unitSlot++) {
         unit = roboBattleUnitGet(unitSlot, gRoboKaoguraSourceFile, 227);
-        if (battleActorHasUnitHandle(unit) && unit->active == 0) {
+        if (battleActorHasUnitHandle(unit) && unit->isLeader == 0) {
             *nextCandidate++ = unit;
         }
     }
@@ -418,15 +418,15 @@ void roboBattleFirstTwoFind(BattleActor **first, BattleActor **second) {
     *second = candidates[1];
 }
 
-void soundSlotSetCaptionName(s32 slot, const char **captionName);
+void faceCutInSetCaptionName(s32 slot, const char **captionName);
 
-/* Starts the sounds of a pair of actors from their script rows. The first row plays its second and third arguments; when
- * the second actor has a row too, both play their second argument and the caption comes from the pair code. */
-void roboScriptPairSoundPlay(const BattleActor *first, const BattleActor *second) {
+/* Plays the strategy change lines of the one or two E.S. that were changed. With one row it plays that picture and
+ * its voice line; with two, both pictures play on the two sides and the shared caption comes from the pair code. */
+void roboStrategyLinesPlay(const BattleActor *first, const BattleActor *second) {
     const RoboIndexRow *firstRow;
     const RoboIndexRow *secondRow;
-    const SoundSlotImage *resolvedSecond;
-    const char **resolvedThird;
+    const FaceCutInImage *facePicture;
+    const char **voiceLine;
 
     firstRow = roboScriptIndexRowGet(first);
     secondRow = roboScriptIndexRowGet(second);
@@ -434,17 +434,17 @@ void roboScriptPairSoundPlay(const BattleActor *first, const BattleActor *second
         return;
     }
     if (secondRow == 0) {
-        resolvedSecond = roboScriptApplySecond(firstRow->secondArg);
-        resolvedThird = roboScriptApplyThird(firstRow->thirdArg);
-        soundSlotStart(0, resolvedSecond, resolvedThird, 2);
+        facePicture = roboFacePictureGet(firstRow->pictureIndex);
+        voiceLine = roboVoiceLineGet(firstRow->lineIndex);
+        faceCutInStart(0, facePicture, voiceLine, 2);
         return;
     }
-    resolvedSecond = roboScriptApplySecond(firstRow->secondArg);
-    soundSlotStart(0, resolvedSecond, 0, 2);
-    resolvedSecond = roboScriptApplySecond(secondRow->secondArg);
-    soundSlotStart(1, resolvedSecond, 0, 1);
-    resolvedThird = roboScriptApplyThird(gRoboKaoguraPairCodes[firstRow->pairIndex][secondRow->pairIndex]);
-    soundSlotSetCaptionName(0, resolvedThird);
+    facePicture = roboFacePictureGet(firstRow->pictureIndex);
+    faceCutInStart(0, facePicture, 0, 2);
+    facePicture = roboFacePictureGet(secondRow->pictureIndex);
+    faceCutInStart(1, facePicture, 0, 1);
+    voiceLine = roboVoiceLineGet(gRoboKaoguraPairCodes[firstRow->pairIndex][secondRow->pairIndex]);
+    faceCutInSetCaptionName(0, voiceLine);
 }
 
 /* Returns the entry of gRoboKaoguraEntryTable for index 1..21, or 0 when out of range. */
@@ -468,16 +468,18 @@ const char *const *roboNameListGet(s32 nameIndex) {
 
 const RoboNameEntry *roboNameEntryGet(s32 entryIndex);
 
-/* Applies the second script argument: resolves it with roboScriptSecondArgResolve and passes it to roboNameEntryGet. */
-const SoundSlotImage *roboScriptApplySecond(s32 scriptArg) {
-    return (const SoundSlotImage *) roboNameEntryGet(roboScriptSecondArgResolve(scriptArg));
+/* Gets the face picture entry: resolves the index with roboFacePictureIndexResolve (it changes with the story for Dinah)
+ * and passes it to roboNameEntryGet. */
+const FaceCutInImage *roboFacePictureGet(s32 scriptArg) {
+    return (const FaceCutInImage *) roboNameEntryGet(roboFacePictureIndexResolve(scriptArg));
 }
 
 const char *const *roboNameListGet(s32 nameIndex);
 
-/* Applies the third script argument: resolves it with roboScriptThirdArgResolve and passes it to roboNameListGet. */
-const char **roboScriptApplyThird(s32 scriptArg) {
-    return (const char **) roboNameListGet(roboScriptThirdArgResolve(scriptArg));
+/* Gets the voice line names: resolves the index with roboVoiceLineIndexResolve (Dinah's line changes with the story)
+ * and passes it to roboNameListGet. */
+const char **roboVoiceLineGet(s32 scriptArg) {
+    return (const char **) roboNameListGet(roboVoiceLineIndexResolve(scriptArg));
 }
 
 /* Zeroes the script buffer. */

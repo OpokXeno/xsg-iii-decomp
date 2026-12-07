@@ -1,30 +1,29 @@
 #include "common.h"
-#include "main/tu007.h"
+#include "main/xgl_pad.h"
 #include "ov02/battle_data_records.h"
 #include "ov02/item_pool_bonus.h"
 #include "ov02/battle_turn_order.h"
 #include "ov02/exp_record.h"
 #include "ov02/battle_inventory.h"
 #include "ov02/battle_text.h"
-#include "ov02/mons_slot_run.h"
+#include "ov02/battleMapRecords.h"
 #include "ov02/data_vpad.h"
 #include "ov02/battle_task.h"
 #include "ov02/boost_gauge.h"
 #include "ov02/battle_advance.h"
 #include "ov02/calc_hit.h"
 #include "shared.h"
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 #include "main/battle_shared.h"
 #include "ov02/robo.h"
 #include "ov02/battle_stat_flags.h"
 #include "ov02/battle_sound_slots.h"
 #include "ov02/battle_roster.h"
-#include "ov02/targeting_slot.h"
-#include "ov02/unit_tbl.h"
+#include "ov02/cursor_memory.h"
 
 void keyBuffClear(void);
 void counterSetNonNegative(int mode);
-void menuWepSpPanelReset(void);
+void turnOrderReset(void);
 /* Pad mode (set by dataVPadModeSet) and the pad data word of the virtual pad (tu030). */
 extern int padMode;
 extern short padData;
@@ -105,20 +104,20 @@ int vpadMenuInput(void) {
 }
 
 int sceneStateDispatch(int);
-int vpadChannelsSetEnabled(int);
-int stateFlag0010Set(int);
-int stateFlag0080Set(int);
-void vpadActorSet(int value);
+int hudCommandMenuSetOpen(int);
+int hudFadingTextSetVisible(int);
+int hudQueuedTextSetVisible(int);
+void cellMarkerSetActor(int value);
 
-/* Enables the virtual pad for a unit: builds its top menu, sets vpadChannelsSetEnabled and state flags 0x10 and 0x80, stores
+/* Enables the virtual pad for a unit: builds its top menu, sets hudCommandMenuSetOpen and state flags 0x10 and 0x80, stores
  * the actor and dispatches the scene state of top line 0. */
 void battleUnitVPadEnable(BattleUnit *battleUnit) {
     vpadMenuBuild(battleUnit);
-    vpadChannelsSetEnabled(1);
-    stateFlag0010Set(1);
-    stateFlag0080Set(1);
-    vpadActorSet((int) battleUnit->motionActor);
-    sceneStateDispatch(targetingSlotGet(battleUnit, 0)->line);
+    hudCommandMenuSetOpen(1);
+    hudFadingTextSetVisible(1);
+    hudQueuedTextSetVisible(1);
+    cellMarkerSetActor((int) battleUnit->motionActor);
+    sceneStateDispatch(cursorMemoryGet(battleUnit, 0)->line);
 }
 
 static VPadMenuSlot gVPadMenuSlots[8];
@@ -130,18 +129,18 @@ s8 vpadSlotValueGet(BattleUnit *battleUnit) {
 
     vpadSlotIndex = vpadMenuInputVertical();
     if (gVPadMenuSlots[vpadSlotIndex].isUsable != 0) {
-        targetingSlotSet(battleUnit, 0, vpadSlotIndex, 0);
+        cursorMemorySet(battleUnit, 0, vpadSlotIndex, 0);
         return gVPadSlotIds[vpadSlotIndex];
     }
     return 0;
 }
 
-/* Turns the virtual pad off: vpadChannelsSetEnabled and state flags 0x10 and 0x80 cleared, stored actor cleared. */
+/* Turns the virtual pad off: hudCommandMenuSetOpen and state flags 0x10 and 0x80 cleared, stored actor cleared. */
 void vpadDisableChannels(void) {
-    vpadChannelsSetEnabled(0);
-    stateFlag0010Set(0);
-    stateFlag0080Set(0);
-    vpadActorSet(0);
+    hudCommandMenuSetOpen(0);
+    hudFadingTextSetVisible(0);
+    hudQueuedTextSetVisible(0);
+    cellMarkerSetActor(0);
 }
 
 void sceneStateBlocksClear(void);
@@ -187,7 +186,7 @@ void vpadMenuBuild(BattleUnit *battleUnit)
     }
     gVPadMenuSlots[0].isUsable = 1;
     for (entryId = 1; entryId < 0x58; entryId++) {
-        if (battleItemFlagIsSet(key, entryId) != 0) {
+        if (techAttackIsLearned(key, entryId) != 0) {
             gVPadMenuSlots[VPAD_TOP_LINE_ITEM].isUsable = 1;
             break;
         }
@@ -196,7 +195,7 @@ void vpadMenuBuild(BattleUnit *battleUnit)
         gVPadMenuSlots[VPAD_TOP_LINE_ITEM].isUsable = 0;
     }
     for (entryId = 1; entryId < 0x58; entryId++) {
-        if (slotFlagIsSet(key, entryId) != 0) {
+        if (etherIsLearned(key, entryId) != 0) {
             gVPadMenuSlots[VPAD_TOP_LINE_SLOT].isUsable = 1;
             break;
         }
@@ -208,7 +207,7 @@ void vpadMenuBuild(BattleUnit *battleUnit)
         int mask = 0xA;
 
         if (battleItemCountGet(entryId) != 0) {
-            if ((battleSlotGet(entryId)->readyFlags & mask) == mask) {
+            if ((battleItemRecordGet(entryId)->readyFlags & mask) == mask) {
                 gVPadMenuSlots[VPAD_TOP_LINE_BATTLE_SLOT].isUsable = 1;
                 break;
             }
@@ -218,7 +217,7 @@ void vpadMenuBuild(BattleUnit *battleUnit)
         gVPadMenuSlots[VPAD_TOP_LINE_BATTLE_SLOT].isUsable = 0;
     }
     for (entryId = 1; entryId < 0x36; entryId++) {
-        if (battleActionKeyIsHeld(key, entryId) != 0) {
+        if (specialAttackIsLearned(key, entryId) != 0) {
             gVPadMenuSlots[VPAD_TOP_LINE_ACTION].isUsable = 1;
             break;
         }
@@ -229,7 +228,7 @@ void vpadMenuBuild(BattleUnit *battleUnit)
     } else {
         gVPadMenuSlots[VPAD_TOP_LINE_RESERVE].isUsable = 0;
     }
-    if ((gSbThreadBlock.threadFlags & 2) || (battleUnit->targetingFlags & BATTLE_UNIT_FACING_AWAY)) {
+    if ((gBattleRequest.battleFlags & 2) || (battleUnit->targetingFlags & BATTLE_UNIT_FACING_AWAY)) {
         gVPadMenuSlots[7].isUsable = 0;
     } else {
         gVPadMenuSlots[7].isUsable = 1;
@@ -240,7 +239,7 @@ void vpadMenuBuild(BattleUnit *battleUnit)
 static struct FadeTask * gVPadTask;
 
 /* Claims a battle task for the virtual pad, keeps it in gVPadTask and sets its update to vpadTickAll. Returns 0
- * when no task is free. */
+ * when no task is free; when a task is claimed the function ends without a return value. */
 int vpadTaskStart(void) {
     struct FadeTask *task = battleTaskClaim();
 
@@ -259,40 +258,40 @@ void vpadTickAll(void) {
     vpadBoostGaugesUpdate();
 }
 
-void vpadSetSubMode(int mode, int bitOn);
+void hudPartyPanelSetVisible(int mode, int bitOn);
 
-int stateFlag0020Set(int);
+int hudBoostGaugesSetVisible(int);
 
-int vpadActionEntriesSet(int);
+int hudBoostPromptsSetOpen(int);
 
-/* Stops the virtual pad: clears the three sub-modes of vpadSetSubMode, releases its task and clears flag 0x20 and
- * vpadActionEntriesSet. */
+/* Stops the virtual pad: clears the three sub-modes of hudPartyPanelSetVisible, releases its task and clears flag 0x20 and
+ * hudBoostPromptsSetOpen. */
 void vpadTaskStop(void) {
     int i;
 
     if (gVPadTask != 0) {
         for (i = 0; i < 3; i++) {
-            vpadSetSubMode(i + 1, 0);
+            hudPartyPanelSetVisible(i + 1, 0);
         }
         battleTaskRelease(gVPadTask);
         gVPadTask = 0;
     }
-    stateFlag0020Set(0);
-    vpadActionEntriesSet(0);
+    hudBoostGaugesSetVisible(0);
+    hudBoostPromptsSetOpen(0);
 }
 
-int stateFlag0008Set(int);
+int hudTurnLaneSetVisible(int);
 
-/* Sets state flags 0x8 and 0x20 on. */
-void xglStudioMainCameraEnable(void) {
-    stateFlag0008Set(1);
-    stateFlag0020Set(1);
+/* Sets the scene state flags 0x8 and 0x20 on together. Nothing to do with the studio camera. */
+void vpadSceneFlagsSet(void) {
+    hudTurnLaneSetVisible(1);
+    hudBoostGaugesSetVisible(1);
 }
 
-/* Sets state flags 0x8 and 0x20 off. */
-void xglStudioMainCameraMove(void) {
-    stateFlag0008Set(0);
-    stateFlag0020Set(0);
+/* Sets the scene state flags 0x8 and 0x20 off together. Nothing to do with the studio camera or a move. */
+void vpadSceneFlagsClear(void) {
+    hudTurnLaneSetVisible(0);
+    hudBoostGaugesSetVisible(0);
 }
 
 /* Fills a stats snapshot from one unit: name, hp, ep, break gauge, row masks, resist bytes and the unk_24 word. */
@@ -335,10 +334,10 @@ void vpadPartyStatsUpdate(void) {
         do {
             unitEntry = unitTable[i];
             if (unitEntry == 0 || (unitEntry->targetingFlags & 0x4000)) {
-                vpadSetSubMode(i + 1, 0);
+                hudPartyPanelSetVisible(i + 1, 0);
             } else {
                 vpadStatSnapshotFill(unitEntry, &gVPadPartyStats);
-                vpadSetSubMode(i + 1, 1);
+                hudPartyPanelSetVisible(i + 1, 1);
                 sceneSlotParamApply(i + 1, &gVPadPartyStats);
             }
             i++;
@@ -397,17 +396,17 @@ s32 vpadInfoLevelGet(void) {
 void dataVPadReset(void) {
     counterSetNonNegative(0);
     keyBuffClear();
-    menuWepSpPanelReset();
+    turnOrderReset();
 }
 
 /* Lookup keys of the live units, 32 ints: keyBuffClear rebuilds them. */
 static int gBattleUnitLookupKeys[32];
 
-void menuWepSpPanelApplySlots(int *list);
+void turnOrderApplyKeys(int *list);
 
 /* Rebuilds the key list: zeroes the buffer, copies the lookup key of every live unit into it in table order, then walks it. */
 /* Rebuilds the key list: zeroes the buffer, copies the lookup key of every live unit into it in table order, then
- * passes it to menuWepSpPanelApplySlots. */
+ * passes it to turnOrderApplyKeys. */
 void keyBuffClear(void) {
     int *keyListCursor;
     int i;
@@ -422,13 +421,13 @@ void keyBuffClear(void) {
             keyListCursor++;
         }
     }
-    menuWepSpPanelApplySlots(gBattleUnitLookupKeys);
+    turnOrderApplyKeys(gBattleUnitLookupKeys);
 }
 
-void menuWepSpPanelResetTable(int entry, int panelKind);
+void turnOrderSetKind(int entry, int panelKind);
 
 /* Walks the unit table once: remembers the panel index of the counter unit, feeds one record per live unit to
- * menuWepSpPanelResetTable with a panelKind (4 for untargetable units, 3 when the unit is broken, 2 before / 1 after
+ * turnOrderSetKind with a panelKind (4 for untargetable units, 3 when the unit is broken, 2 before / 1 after
  * the counter unit otherwise), then sets the counter from remaining or the counter panel index (useRemaining). */
 void vpadTurnOrderPanelUpdate(int useRemaining) {
     int i;
@@ -456,14 +455,14 @@ void vpadTurnOrderPanelUpdate(int useRemaining) {
                     panelKind = (i < remaining) ? 2 : 1;
                 }
             }
-            menuWepSpPanelResetTable(panelIndex, panelKind);
+            turnOrderSetKind(panelIndex, panelKind);
             panelIndex++;
         }
     }
     counterSetNonNegative(useRemaining > 0 ? remaining : counterPanelIndex);
 }
 
-void menuWepSpPanelSetAltState(int requestedState);
+void turnOrderBoostDrop(int requestedState);
 
 /* Clears the unit's panel entry (kind 4), and when the unit sits in a cell of the 2 by 2 table, sets the alternate
  * state of the panel (kept: the loop bounds of the table are 2). */
@@ -473,42 +472,42 @@ void vpadUnitPanelClear(BattleUnit *battleUnit) {
 
     for (i = 0; i < battleUnitCount(); i++) {
         if (battleUnitGet(i) == battleUnit) {
-            menuWepSpPanelResetTable(i, 4);
+            turnOrderSetKind(i, 4);
         }
     }
 
     for (i = 0; i < 2; i++) {
         for (col = 0; col < 2; col++) {
-            if (battleTableCellGet(i, col) == battleUnit) {
-                menuWepSpPanelSetAltState(battleUnit->stats->lookupKey >= BATTLE_UNIT_COUNT);
+            if (boostGridCellGet(i, col) == battleUnit) {
+                turnOrderBoostDrop(battleUnit->stats->lookupKey >= BATTLE_UNIT_COUNT);
             }
         }
     }
 }
 
-/* Enables the action entries (vpadActionEntriesSet with 1). */
+/* Enables the action entries (hudBoostPromptsSetOpen with 1). */
 void vpadActionEnable(void) {
-    vpadActionEntriesSet(1);
+    hudBoostPromptsSetOpen(1);
 }
 
-/* Disables the action entries (vpadActionEntriesSet with 0). */
+/* Disables the action entries (hudBoostPromptsSetOpen with 0). */
 void vpadActionDisable(void) {
-    vpadActionEntriesSet(0);
+    hudBoostPromptsSetOpen(0);
 }
 
-int menuWepSpPanelSetActive(int, short, int);
+int turnOrderBoostWait(int, short, int);
 
 /* Binds the lookup key of a unit to a wep/sp panel; mode 1 passes 0 as the flag, every other mode 1. */
 void vpadBindLookupKey(BattleUnit *battleUnit, int wepSpPanelIndex, int panelMode) {
-    menuWepSpPanelSetActive(wepSpPanelIndex, battleUnit->stats->lookupKey, panelMode != 1);
+    turnOrderBoostWait(wepSpPanelIndex, battleUnit->stats->lookupKey, panelMode != 1);
 }
 
-int menuWepSpPanelSetLimitState(int);
-int menuWepSpPanelSetLimitIndex(int);
+int turnOrderBoostEnter(int);
+int turnOrderBoostCancel(int);
 
 /* limitReached is 1 when the unit's lookup key is at least BATTLE_UNIT_COUNT (kept: the compare with the zeroed local
- * is the original shape). The count argument is not used here. Broken units call menuWepSpPanelSetLimitState, the
- * others menuWepSpPanelSetLimitIndex. */
+ * is the original shape). The count argument is not used here. Broken units call turnOrderBoostEnter, the
+ * others turnOrderBoostCancel. */
 void vpadApplyCountLimit(BattleUnit *battleUnit, s32 limitCount)
 {
     int limitReached;
@@ -517,10 +516,10 @@ void vpadApplyCountLimit(BattleUnit *battleUnit, s32 limitCount)
     limitReached = (battleUnit->stats->lookupKey < BATTLE_UNIT_COUNT) == limitReached;
     if (unitIsBroken(battleUnit) != 0)
     {
-        menuWepSpPanelSetLimitState(limitReached);
+        turnOrderBoostEnter(limitReached);
         return;
     }
-    menuWepSpPanelSetLimitIndex(limitReached);
+    turnOrderBoostCancel(limitReached);
 }
 
 /* Four words of a boost gauge snapshot: progress, progressMax (100), stock, maxStock. */

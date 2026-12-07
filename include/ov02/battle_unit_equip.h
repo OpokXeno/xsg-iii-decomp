@@ -4,7 +4,7 @@
 
 #include "ov02/battle_data_records.h"
 
-#include "ov02/tu060.h"
+#include "ov02/unit_tbl.h"
 #include "shared.h"
 
 void battleEntryWeaponEquip(s32 key, s32 value, s32 index);
