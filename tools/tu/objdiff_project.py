@@ -65,7 +65,14 @@ class Tools:
 
     def addresses(self, unit):
         if unit not in self.linked:
-            self.linked[unit] = linked_addresses(self.root, unit)
+            found = linked_addresses(self.root, unit)
+            # A renamed data label no longer states its address (D_XXXXXXXX), and a
+            # string literal leaves no symbol in the linked image: the name table
+            # still places it.
+            names = read(self.root / 'config/symbols/data-names.json').get('units', {}).get(unit, {})
+            for address, name in names.items():
+                found.setdefault(name, int(address, 16))
+            self.linked[unit] = found
         return self.linked[unit]
 
     def assemble_data(self, source, output, cwd):
@@ -147,6 +154,7 @@ class Tools:
         named_words(output)
         data_words(target, output, self.addresses(unit))
         gp_relocation_kinds(target, output)
+        zero_tails(self, target, output, cwd)
         data_padding(target, output)
         interior = interior_labels(target, output)
         if interior:
@@ -154,6 +162,7 @@ class Tools:
             run([self.objcopy, *[f'--strip-symbol={name}' for name in interior], target, stripped], cwd)
             stripped.replace(target)
         section_tails(target, output)
+        identical_labels(self, target, output, cwd)
 
 
 R_MIPS_32, R_MIPS_HI16, R_MIPS_LO16, R_MIPS_GPREL16, R_MIPS_LITERAL = 2, 5, 6, 7, 8
@@ -383,11 +392,16 @@ def section_words(path):
 
 def carve_report(compiled):
     """The split report of a compiled object: {input section: [placed piece]}, or None."""
+    # A split the build no longer makes stays on disk: only one at least as new
+    # as the compiled object is the current one.
+    def current(name):
+        return name.is_file() and name.with_suffix('').is_file() and (
+            name.with_suffix('').stat().st_mtime >= compiled.stat().st_mtime)
     for name in (compiled.with_suffix('.carved.o.json'), compiled.with_suffix('.allocated.carved.o.json')):
-        if name.is_file():
+        if current(name):
             return name.with_suffix(''), read(name)
     allocated = compiled.parents[3] / 'c' / compiled.parent.name / f'{compiled.stem}.allocated.carved.o.json'
-    if allocated.is_file():
+    if current(allocated):
         return allocated.with_suffix(''), read(allocated)
     return None
 
@@ -797,6 +811,77 @@ def data_padding(target_path, base_path):
         if section.type == 8 or not any(tail):  # SHT_NOBITS or zero fill
             struct.pack_into('<I', data, symtab.offset + 16 * symbol.index + 8, size)
     target_path.write_bytes(bytes(data))
+
+
+def zero_tails(tools, target_path, base_path, cwd):
+    """Grow a data section of the source object to the target's size over zero fill.
+
+    The original section runs to the next object's alignment; the compiled
+    section stops at its last byte and the link adds the zeros. Where the
+    target's extra bytes are all zero, the source section gets the same zeros."""
+    target, base = Elf(target_path.read_bytes()), Elf(base_path.read_bytes())
+    twins = {s.name: s for s in base.sections}
+    updates, relocated = [], []
+    for section in target.sections:
+        twin = twins.get(section.name)
+        if (twin is None or section.name == '.text' or section.flags & 2 == 0 or section.type == 8
+                or twin.type == 8 or twin.size >= section.size):
+            continue
+        if any(target.section_bytes(section)[twin.size:]):
+            continue
+        # Only where a target label runs past the compiled end (data_padding trims
+        # the rest), and never under relocations, which update-section would drop.
+        if not any(s.shndx == section.index and s.type == 1 and s.value + s.size > twin.size
+                   for s in target.symbols):
+            continue
+        if any(r.name == '.rel' + section.name or r.name == '.rela' + section.name for r in base.sections):
+            # update-section would drop the relocations: a relocatable link keeps them.
+            relocated.append((section.name, section.size))
+            continue
+        fill = base_path.with_suffix('.%s.fill' % section.name.strip('.').replace('.', '_'))
+        fill.write_bytes(base.section_bytes(twin) + bytes(section.size - twin.size))
+        updates.append(f'--update-section={section.name}={fill}')
+    if updates:
+        padded = base_path.with_suffix('.padded.o')
+        run([tools.objcopy, *updates, base_path, padded], cwd)
+        padded.replace(base_path)
+        for f in base_path.parent.glob(base_path.stem + '.*.fill'):
+            f.unlink()
+    if relocated:
+        script = base_path.with_suffix('.tails.ld')
+        script.write_text('SECTIONS {\n' + ''.join(
+            f'  {name} 0 : SUBALIGN(1) {{ *({name}) . = {size:#x}; }}\n' for name, size in relocated) + '}\n')
+        padded = base_path.with_suffix('.padded.o')
+        run([tools.ld, '-EL', '-m', 'elf32lr5900', '-r', '-T', script, '-o', padded, base_path], cwd)
+        padded.replace(base_path)
+
+
+def identical_labels(tools, target_path, base_path, cwd):
+    """Label a data section the source object leaves unlabelled where its bytes are the target's.
+
+    A compiler literal ($LC) is gone from the object, so objdiff has nothing to
+    pair with the target's label; when the whole section is byte-identical and
+    the source has no data symbol in it, the target's labels name the same bytes."""
+    target, base = Elf(target_path.read_bytes()), Elf(base_path.read_bytes())
+    twins = {s.name: s for s in base.sections}
+    added = []
+    for section in target.sections:
+        twin = twins.get(section.name)
+        if (twin is None or section.name == '.text' or section.flags & 2 == 0 or section.type == 8
+                or twin.type == 8 or section.size != twin.size
+                or target.section_bytes(section) != base.section_bytes(twin)):
+            continue
+        if any(s.shndx == twin.index and s.type == 1 for s in base.symbols):
+            continue
+        for s in target.symbols:
+            if s.shndx == section.index and s.type == 1 and not s.name.endswith('.NON_MATCHING'):
+                added.append((s.name, section.name, s.value, s.size))
+    if added:
+        named = base_path.with_suffix('.labels.o')
+        run([tools.objcopy, *[f'--add-symbol={n}={sec}:{off:#x},local,object' for n, sec, off, _ in added],
+             base_path, named], cwd)
+        named.replace(base_path)
+        symbol_sizes(base_path, {n: size for n, _, _, size in added if size})
 
 
 def section_tails(target_path, base_path):
